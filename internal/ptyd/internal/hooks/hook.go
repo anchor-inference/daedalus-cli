@@ -11,7 +11,7 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/ascorblack/daedalus/ptyd/internal/config"
+	"github.com/anchor-inference/daedalus-cli/internal/ptyd/internal/config"
 )
 
 // hookSlack is how much longer than its hold `ptyd hook` waits for the listener before giving up.

@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/ascorblack/daedalus/ptyd/internal/config"
+	"github.com/anchor-inference/daedalus-cli/internal/ptyd/internal/config"
 )
 
 func names(b Browse) []string {

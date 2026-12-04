@@ -1,7 +1,7 @@
 // Package exec is the local executor: the shell and file calls the server sends down the device
 // connection, run on this machine inside the folder each session is bound to.
 //
-// The handlers are ptyd's (github.com/ascorblack/daedalus/ptyd/sidechan): the same exec.run, with its
+// The handlers are ptyd's (github.com/anchor-inference/daedalus-cli/internal/ptyd/sidechan): the same exec.run, with its
 // process groups, timeouts and output caps, and the same fs.stat, fs.list and fs.read, with their deny
 // list and their checks against a symbolic link swapped in between the check and the open. What is
 // this package's own is the jail around them (one folder per session, as written and as resolved) and
@@ -22,10 +22,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ascorblack/daedalus/ptyd/sidechan"
+	"github.com/anchor-inference/daedalus-cli/internal/ptyd/sidechan"
 )
 
-// Error codes, ptyd's and JSON-RPC's (docs/architecture/terminals.md). The numbers are the contract.
+// Error codes, ptyd's and JSON-RPC's (docs/architecture/terminals.md in the Daedalus repository).
+// The numbers are the contract.
 const (
 	CodeInvalidParams  = -32602
 	CodeMethodNotFound = -32601

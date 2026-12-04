@@ -1,7 +1,7 @@
 // Package device is the outbound device connection: one WebSocket to the server's relay, down which
 // the server sends the shell and file calls of the sessions whose hands are on this machine.
 //
-// What it promises (docs/architecture/cli.md, "Disconnects"): a call is never run twice. Every call
+// What it promises (docs/contract.md, "Disconnects"): a call is never run twice. Every call
 // is filed under its request id before it starts, and stays filed, with its result once it has one,
 // for fifteen minutes after it ends. A drop does not cancel what is running. On the next hello the
 // device lists what it still holds (running or done); the server collects a finished result with
@@ -30,8 +30,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/ascorblack/daedalus/cli/internal/exec"
-	"github.com/ascorblack/daedalus/cli/internal/guard"
+	"github.com/anchor-inference/daedalus-cli/internal/exec"
+	"github.com/anchor-inference/daedalus-cli/internal/guard"
 )
 
 // Protocol is the relay protocol this client speaks.

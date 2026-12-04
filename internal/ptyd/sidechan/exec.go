@@ -17,9 +17,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ascorblack/daedalus/ptyd/internal/config"
-	"github.com/ascorblack/daedalus/ptyd/internal/memcap"
-	"github.com/ascorblack/daedalus/ptyd/internal/procenv"
+	"github.com/anchor-inference/daedalus-cli/internal/ptyd/internal/config"
+	"github.com/anchor-inference/daedalus-cli/internal/ptyd/internal/memcap"
+	"github.com/anchor-inference/daedalus-cli/internal/ptyd/internal/procenv"
 )
 
 // Errors every side channel may answer with; the RPC layer gives each its code.

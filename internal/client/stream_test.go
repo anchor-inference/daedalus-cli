@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ascorblack/daedalus/cli/internal/client"
-	"github.com/ascorblack/daedalus/cli/internal/fakeserver"
+	"github.com/anchor-inference/daedalus-cli/internal/client"
+	"github.com/anchor-inference/daedalus-cli/internal/fakeserver"
 )
 
 func TestStreamResumesAfterADropWithoutLossOrRepeat(t *testing.T) {

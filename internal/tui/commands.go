@@ -8,7 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/ascorblack/daedalus/cli/internal/tui/theme"
+	"github.com/anchor-inference/daedalus-cli/internal/tui/theme"
 )
 
 // builtins are the slash commands this client answers itself. Server commands and skills are merged

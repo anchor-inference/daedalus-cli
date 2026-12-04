@@ -8,7 +8,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/ascorblack/daedalus/cli/internal/tui/theme"
+	"github.com/anchor-inference/daedalus-cli/internal/tui/theme"
 )
 
 // Render draws lines at width, at most max rows (max <= 0 draws them all).

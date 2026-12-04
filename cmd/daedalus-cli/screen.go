@@ -4,9 +4,9 @@ import (
 	"context"
 	"io"
 
-	"github.com/ascorblack/daedalus/cli/internal/app"
-	"github.com/ascorblack/daedalus/cli/internal/config"
-	"github.com/ascorblack/daedalus/cli/internal/tui"
+	"github.com/anchor-inference/daedalus-cli/internal/app"
+	"github.com/anchor-inference/daedalus-cli/internal/config"
+	"github.com/anchor-inference/daedalus-cli/internal/tui"
 )
 
 func startRequest(resume string, cont bool, prompt string) tui.StartRequest {

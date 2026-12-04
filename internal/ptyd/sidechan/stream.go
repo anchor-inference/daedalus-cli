@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ascorblack/daedalus/ptyd/internal/config"
+	"github.com/anchor-inference/daedalus-cli/internal/ptyd/internal/config"
 )
 
 // StreamRequest is one exec.stream: a program kept running with its standard streams bridged to the

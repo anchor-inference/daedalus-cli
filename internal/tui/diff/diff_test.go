@@ -7,7 +7,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/ascorblack/daedalus/cli/internal/tui/theme"
+	"github.com/anchor-inference/daedalus-cli/internal/tui/theme"
 )
 
 func numbered(n int) string {

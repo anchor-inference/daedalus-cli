@@ -9,7 +9,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/ascorblack/daedalus/cli/internal/tui"
+	"github.com/anchor-inference/daedalus-cli/internal/tui"
 )
 
 func main() {

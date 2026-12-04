@@ -7,7 +7,7 @@ import (
 	"strconv"
 )
 
-// The routes of docs/architecture/cli.md that exist for this client: who the device is, the sessions
+// The routes of docs/contract.md that exist for this client: who the device is, the sessions
 // it may open, its guard, and its presence.
 
 // Device is a paired device as the server describes it.

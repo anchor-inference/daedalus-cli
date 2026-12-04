@@ -14,12 +14,12 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/ascorblack/daedalus/cli/internal/app"
-	"github.com/ascorblack/daedalus/cli/internal/auth"
-	"github.com/ascorblack/daedalus/cli/internal/client"
-	"github.com/ascorblack/daedalus/cli/internal/config"
-	"github.com/ascorblack/daedalus/cli/internal/device"
-	"github.com/ascorblack/daedalus/cli/internal/exec"
+	"github.com/anchor-inference/daedalus-cli/internal/app"
+	"github.com/anchor-inference/daedalus-cli/internal/auth"
+	"github.com/anchor-inference/daedalus-cli/internal/client"
+	"github.com/anchor-inference/daedalus-cli/internal/config"
+	"github.com/anchor-inference/daedalus-cli/internal/device"
+	"github.com/anchor-inference/daedalus-cli/internal/exec"
 )
 
 func newFlags(cmd string) (*flag.FlagSet, *globals) {

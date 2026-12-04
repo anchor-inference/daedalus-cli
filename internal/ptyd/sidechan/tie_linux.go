@@ -3,7 +3,7 @@ package sidechan
 import (
 	"syscall"
 
-	"github.com/ascorblack/daedalus/ptyd/internal/memcap"
+	"github.com/anchor-inference/daedalus-cli/internal/ptyd/internal/memcap"
 )
 
 // parentDeathPerThread says the parent-death signal is bound to the starting thread (Run pins it).

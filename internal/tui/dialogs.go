@@ -11,8 +11,8 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/ascorblack/daedalus/cli/internal/tui/diff"
-	"github.com/ascorblack/daedalus/cli/internal/tui/textedit"
+	"github.com/anchor-inference/daedalus-cli/internal/tui/diff"
+	"github.com/anchor-inference/daedalus-cli/internal/tui/textedit"
 )
 
 // dialog is anything that takes the prompt's place to ask the person something: a permission

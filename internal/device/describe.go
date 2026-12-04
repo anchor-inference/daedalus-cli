@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/ascorblack/daedalus/cli/internal/guard"
+	"github.com/anchor-inference/daedalus-cli/internal/guard"
 )
 
 // serverPrelude is what the server writes before every shell command it sends (daedalus/host/

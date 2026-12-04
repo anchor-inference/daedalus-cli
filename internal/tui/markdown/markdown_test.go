@@ -6,7 +6,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/ascorblack/daedalus/cli/internal/tui/theme"
+	"github.com/anchor-inference/daedalus-cli/internal/tui/theme"
 )
 
 // These mirror the host's tests of the Telegram flattening (tests/unit/test_telegram_render.py):

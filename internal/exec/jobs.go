@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ascorblack/daedalus/ptyd/sidechan"
+	"github.com/anchor-inference/daedalus-cli/internal/ptyd/sidechan"
 )
 
 // Jobs are commands this machine keeps running past the call that started them: an exec.run that

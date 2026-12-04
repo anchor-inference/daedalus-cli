@@ -2,7 +2,7 @@
 # Builds daedalus-cli for the six release targets and packs each into the archive the install
 # scripts download, then writes their SHA256SUMS:
 #
-#   cli/scripts/package.sh <version> <out folder>
+#   scripts/package.sh <version> <out folder>
 #
 #   daedalus-cli-linux-amd64.tar.gz     daedalus-cli + LICENSE
 #   daedalus-cli-linux-arm64.tar.gz
@@ -11,9 +11,9 @@
 #   daedalus-cli-windows-amd64.zip      daedalus-cli.exe + LICENSE
 #   daedalus-cli-windows-arm64.zip
 #
-# The release workflow (.github/workflows/cli.yml, called by desktop.yml on a desktop-v* tag) runs
-# exactly this, and the release puts the six archives into its own SHA256SUMS beside the desktop
-# files, so the one signature over that file covers them too. A tarball, not a zip, for Linux and
+# The CI workflow (.github/workflows/ci.yml) runs exactly this and keeps the archives as the run's
+# artifact; the desktop releases that carried the client put them into their own SHA256SUMS, under
+# the one signature over that file. A tarball, not a zip, for Linux and
 # macOS: it keeps the executable's mode. The archives are flat - the files at the top, no folder -
 # and every file in them carries the commit's time and no owner, so the same commit packs into the
 # same bytes on any machine with GNU tar, gzip and zip.
@@ -22,7 +22,7 @@ set -eu
 [ $# -eq 2 ] || { echo "usage: $0 <version> <out folder>" >&2; exit 2; }
 version=$1
 here=$(cd "$(dirname "$0")/.." && pwd)
-licence="$here/../LICENSE"
+licence="$here/LICENSE"
 [ -f "$licence" ] || { echo "package.sh: no LICENSE at the repository's root" >&2; exit 1; }
 for tool in go tar gzip zip sha256sum; do
   command -v "$tool" >/dev/null 2>&1 || { echo "package.sh: $tool is needed" >&2; exit 1; }

@@ -26,6 +26,9 @@ it down that socket. The client never listens on a port.
 This document is the contract between the server and the client. A change to either side that is not
 a change here is a defect on the side that drifted.
 
+The server's side lives in the Daedalus repository: paths here such as `daedalus/…`, `miniapp/…`,
+`tests/…` and `docs/architecture/…` name files there. The client's side is this repository.
+
 ## Names other parts depend on
 
 | What | Value |
@@ -583,9 +586,9 @@ a resumed session reports its guard for display.
 
 ## Where each part lives
 
-| Part | Where | State |
-|---|---|---|
-| Pairing, devices, tokens, the door, scope, presence, the kind, `/api/models`, `/api/cli/*` except the relay, the guard and wait registry (`RemoteControl.set_guard`, `set_waiting`, `linked`) | `daedalus/remote/`, `daedalus/extensions/remote.py`, `daedalus/extensions/api_remote.py` | in place |
-| The relay, the device link as an `ExecBackend` and `DeviceFS`, binding a session's hands, the pause, the plan note in the turn context | the relay's unit; it authenticates through the door (`request.scope["daedalus.device"]`), admits a connection with `RemoteControl.may_link(device, client)` (else `4429`), reports it with `RemoteControl.linked(device, sessions, client=…)` / `unlinked(device, client=…)` (which keep `disconnected_at` and announce `device.connection`, so the relay publishes neither), routes a call to `RemoteControl.carrier(device, session)`, parks with `set_waiting`, and closes a revoked device's link from `Devices.revoked_hooks` | to come |
-| The client | `cli/` (Go) | to come |
-| The Remote tab and mark, the approval card, Settings → Devices | `miniapp/` | to come |
+| Part | Where |
+|---|---|
+| Pairing, devices, tokens, the door, scope, presence, the kind, `/api/models`, `/api/cli/*`, the guard and wait registry | Daedalus: `daedalus/remote/`, `daedalus/extensions/remote.py`, `daedalus/extensions/api_remote.py` |
+| The relay, the device link as an `ExecBackend` and `DeviceFS`, binding a session's hands, the pause, the plan note in the turn context | Daedalus: `daedalus/remote/relay.py`, `daedalus/remote/hands.py`, `daedalus/extensions/api_remote_relay.py` |
+| The Remote tab and mark, the approval card, Settings → Devices | Daedalus: `miniapp/` |
+| The client | this repository |

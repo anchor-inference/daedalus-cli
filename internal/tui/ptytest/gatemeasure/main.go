@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ascorblack/daedalus/cli/internal/tui/ptytest"
+	"github.com/anchor-inference/daedalus-cli/internal/tui/ptytest"
 )
 
 func main() {

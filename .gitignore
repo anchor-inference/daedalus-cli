@@ -1,0 +1,4 @@
+# What scripts/package.sh and a plain `go build` leave behind.
+dist/
+/daedalus-cli
+/daedalus-cli.exe

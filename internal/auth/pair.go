@@ -9,7 +9,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/ascorblack/daedalus/cli/internal/client"
+	"github.com/anchor-inference/daedalus-cli/internal/client"
 )
 
 // DeviceInfo is what pairing tells the server about this machine.

@@ -1,0 +1,68 @@
+# Tested on the three systems and built for six targets on every change. The six archives
+# scripts/package.sh makes (daedalus-cli-<os>-<arch>.tar.gz for Linux and macOS, .zip for Windows)
+# are kept as the run's artifact, daedalus-cli.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Format
+        if: runner.os == 'Linux'
+        run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      # The race detector needs cgo, which the Windows runner's toolchain is not set up for; there
+      # the tests run without it.
+      - name: Test with the race detector
+        if: runner.os != 'Windows'
+        run: go test -race ./...
+      - name: Test
+        if: runner.os == 'Windows'
+        run: go test ./...
+
+  build:
+    needs: [test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build and pack every target
+        run: |
+          version="0.1.0-dev+${GITHUB_SHA::12}"
+          echo "VERSION=$version" >>"$GITHUB_ENV"
+          scripts/package.sh "$version" dist
+      - name: The Linux build runs and names its version
+        run: |
+          mkdir -p "$RUNNER_TEMP/unpacked"
+          tar -xzf dist/daedalus-cli-linux-amd64.tar.gz -C "$RUNNER_TEMP/unpacked"
+          test "$(tar -tzf dist/daedalus-cli-linux-amd64.tar.gz | LC_ALL=C sort | tr '\n' ' ')" = "LICENSE daedalus-cli "
+          test "$(unzip -Z1 dist/daedalus-cli-windows-amd64.zip | LC_ALL=C sort | tr '\n' ' ')" = "LICENSE daedalus-cli.exe "
+          "$RUNNER_TEMP/unpacked/daedalus-cli" version | tee "$RUNNER_TEMP/said"
+          test "$(cat "$RUNNER_TEMP/said")" = "daedalus-cli $VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: daedalus-cli
+          path: dist/
+          if-no-files-found: error

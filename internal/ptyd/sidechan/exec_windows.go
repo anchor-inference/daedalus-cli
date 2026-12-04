@@ -7,8 +7,8 @@ import (
 	"os/exec"
 	"sync"
 
-	"github.com/ascorblack/daedalus/ptyd/internal/memcap"
-	"github.com/ascorblack/daedalus/ptyd/internal/ptyproc"
+	"github.com/anchor-inference/daedalus-cli/internal/ptyd/internal/memcap"
+	"github.com/anchor-inference/daedalus-cli/internal/ptyd/internal/ptyproc"
 )
 
 // procGroup is a program run by exec.run and everything it starts: on Windows a job object, the one

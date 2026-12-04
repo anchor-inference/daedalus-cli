@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	lexec "github.com/ascorblack/daedalus/cli/internal/exec"
+	lexec "github.com/anchor-inference/daedalus-cli/internal/exec"
 )
 
 // envHelper makes the test binary a stand-in for the client: it ties an executor the way main does

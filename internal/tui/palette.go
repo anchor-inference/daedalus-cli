@@ -9,7 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/ascorblack/daedalus/cli/internal/tui/files"
+	"github.com/anchor-inference/daedalus-cli/internal/tui/files"
 )
 
 // completion is the list under the prompt: slash commands while the prompt starts with `/`, file

@@ -20,7 +20,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/ascorblack/daedalus/ptyd/internal/containment"
+	"github.com/anchor-inference/daedalus-cli/internal/ptyd/internal/containment"
 )
 
 // hooks are the parts of the system a test replaces: a scratch directory stands in for the cgroup

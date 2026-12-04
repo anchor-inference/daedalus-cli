@@ -20,13 +20,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ascorblack/daedalus/cli/internal/auth"
-	"github.com/ascorblack/daedalus/cli/internal/client"
-	"github.com/ascorblack/daedalus/cli/internal/config"
-	"github.com/ascorblack/daedalus/cli/internal/device"
-	"github.com/ascorblack/daedalus/cli/internal/exec"
-	"github.com/ascorblack/daedalus/cli/internal/guard"
-	"github.com/ascorblack/daedalus/cli/internal/tui"
+	"github.com/anchor-inference/daedalus-cli/internal/auth"
+	"github.com/anchor-inference/daedalus-cli/internal/client"
+	"github.com/anchor-inference/daedalus-cli/internal/config"
+	"github.com/anchor-inference/daedalus-cli/internal/device"
+	"github.com/anchor-inference/daedalus-cli/internal/exec"
+	"github.com/anchor-inference/daedalus-cli/internal/guard"
+	"github.com/anchor-inference/daedalus-cli/internal/tui"
 )
 
 // Kind is the session kind of a conversation started here.

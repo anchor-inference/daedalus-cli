@@ -3,7 +3,7 @@
 A terminal for a Daedalus server. The agent, its memory, skills and model keys stay on the server; the
 tools of a conversation started here run on this machine, in the folder the client was started in,
 through one outbound connection. The client never listens on a port. `dae` is the same binary under a
-shorter name. The contract with the server is [`docs/architecture/cli.md`](../docs/architecture/cli.md).
+shorter name. The contract with the server is [`docs/contract.md`](docs/contract.md).
 
 ```sh
 daedalus-cli login http://<host>:<port>    # pair: a code and a QR code to approve in the app or Telegram
@@ -16,37 +16,30 @@ dae status | dae sessions | dae doctor | dae logout
 
 ## Installing
 
+From a clone, on Linux and macOS (needs Go; `PREFIX` moves the folder from `~/.local/bin`):
+
 ```sh
-curl -fsSL https://raw.githubusercontent.com/anchor-inference/daedalus/main/cli/scripts/install.sh | sh
+scripts/install.sh --from-source
 ```
+
+On Windows the same puts `daedalus-cli.exe` and `dae.exe`, a hard link to it, into
+`%LOCALAPPDATA%\Programs\daedalus-cli` and adds that folder to your PATH:
 
 ```powershell
-irm https://raw.githubusercontent.com/anchor-inference/daedalus/main/cli/scripts/install.ps1 | iex
+scripts\install.ps1 -FromSource
 ```
 
-The client is released with the desktop application: every `desktop-vX.Y.Z` release on GitHub carries
-it, in six archives that hold the program and `LICENSE` at the top level:
+`install.sh <file>` and `install.ps1 -Binary <file>` install a binary you already have.
 
-| Archive | Holds |
-|---|---|
-| `daedalus-cli-linux-amd64.tar.gz`, `daedalus-cli-linux-arm64.tar.gz` | `daedalus-cli` |
-| `daedalus-cli-darwin-amd64.tar.gz`, `daedalus-cli-darwin-arm64.tar.gz` | `daedalus-cli` |
-| `daedalus-cli-windows-amd64.zip`, `daedalus-cli-windows-arm64.zip` | `daedalus-cli.exe` |
-
-They are listed in the release's `SHA256SUMS`, which the project's release key signs together with
-the tag (`SHA256SUMS.sig`, [`desktop/SIGNING.md`](../desktop/SIGNING.md)). The install scripts take the
-newest release, refuse it unless that signature verifies (they need OpenSSL 3; Git for Windows ships
-one), check the archive against `SHA256SUMS`, and only then install:
-
-- `install.sh` (Linux, macOS) puts `daedalus-cli` into `~/.local/bin` (`PREFIX` moves it) and `dae` as a
-  link to it. `--tag desktop-vX.Y.Z` takes that release instead, `--from-source` builds the checkout
-  the script is in (needs Go), and a path installs a binary you already have.
-- `install.ps1` (Windows) puts `daedalus-cli.exe` and `dae.exe`, a hard link to it, into
-  `%LOCALAPPDATA%\Programs\daedalus-cli` and adds that folder to your PATH. `-Tag`, `-FromSource` and
-  `-Binary <file>` do the same as above; under `irm | iex`, `$env:DAEDALUS_CLI_TAG` picks the release.
-
-By hand: download the archive and `SHA256SUMS`, check it (`sha256sum -c --ignore-missing SHA256SUMS`),
-verify the signature as `desktop/SIGNING.md` shows, and unpack the program anywhere on your PATH.
+The client used to be built in the Daedalus repository and published with the desktop application: the
+releases `desktop-v0.23.0` to `desktop-v0.25.0` of `anchor-inference/daedalus` carry it in six archives
+(`daedalus-cli-<os>-<arch>.tar.gz` for Linux and macOS, `.zip` for Windows, on `amd64` and `arm64`),
+listed in the release's `SHA256SUMS`, which the project's release key signs together with the tag
+(`SHA256SUMS.sig`; the key is in `scripts/install.sh`). The scripts still install from such a release,
+refusing it unless that signature verifies (they need OpenSSL 3; Git for Windows ships one) and the
+archive matches `SHA256SUMS`: `install.sh --tag desktop-v0.25.0`, `install.ps1 -Tag desktop-v0.25.0`.
+Desktop releases after the move do not carry the client, and this repository does not publish one of
+its own yet, so the scripts' default, the newest desktop release, finds no archive there and says so.
 
 ## Local guards
 
@@ -132,8 +125,16 @@ before trying again.
 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=0.1.0" -o daedalus-cli ./cmd/daedalus-cli
 scripts/install.sh --from-source            # build and install daedalus-cli and dae into ~/.local/bin
 scripts/install.ps1 -Binary .\daedalus-cli.exe  # Windows: install, with dae.exe as a hard link
-scripts/package.sh 0.23.0 dist              # the six release archives and their SHA256SUMS
+scripts/package.sh 0.23.0 dist              # the six archives and their SHA256SUMS
 ```
 
-The build is static and needs no cgo, for Linux, macOS and Windows on amd64 and arm64. The shell and file
-calls are ptyd's own handlers (`../ptyd/sidechan`), imported rather than copied.
+The build is static and needs no cgo, for Linux, macOS and Windows on amd64 and arm64. The CI workflow
+(`.github/workflows/ci.yml`) tests it on the three systems and packs the six archives as the run's
+artifact.
+
+The shell and file calls are the Daedalus terminal daemon's own handlers: `internal/ptyd` is a copy of
+the daemon's `ptyd/sidechan` and the packages it needs (`internal/config`, `internal/containment`,
+`internal/hooks`, `internal/memcap`, `internal/procenv`, `internal/ptyproc`, `proto/events`,
+`proto/procstat`), carried here with their history when the client moved out of the Daedalus
+repository. Only the import paths differ. A fix to those handlers on one side is a fix to bring to the
+other: the daemon serves the same `exec.run` and `fs.*` on the server's machine.

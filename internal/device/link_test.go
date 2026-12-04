@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ascorblack/daedalus/cli/internal/client"
-	"github.com/ascorblack/daedalus/cli/internal/device"
-	"github.com/ascorblack/daedalus/cli/internal/exec"
-	"github.com/ascorblack/daedalus/cli/internal/fakeserver"
-	"github.com/ascorblack/daedalus/cli/internal/guard"
+	"github.com/anchor-inference/daedalus-cli/internal/client"
+	"github.com/anchor-inference/daedalus-cli/internal/device"
+	"github.com/anchor-inference/daedalus-cli/internal/exec"
+	"github.com/anchor-inference/daedalus-cli/internal/fakeserver"
+	"github.com/anchor-inference/daedalus-cli/internal/guard"
 )
 
 type rig struct {

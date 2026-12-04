@@ -8,7 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/ascorblack/daedalus/cli/internal/tui/textedit"
+	"github.com/anchor-inference/daedalus-cli/internal/tui/textedit"
 )
 
 // key routes one key press. The order is the order of precedence: the transcript view owns the

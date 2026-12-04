@@ -14,7 +14,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/ascorblack/daedalus/ptyd/internal/memcap"
+	"github.com/anchor-inference/daedalus-cli/internal/ptyd/internal/memcap"
 )
 
 // A Windows terminal is a pseudoconsole (ConPTY): a console host the system runs for the program,

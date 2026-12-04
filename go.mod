@@ -1,6 +1,6 @@
-module github.com/ascorblack/daedalus/cli
+module github.com/anchor-inference/daedalus-cli
 
-// The Go of ptyd, whose side channels this module serves on the operator's machine.
+// The Go of the terminal daemon, whose side channels this module carries a copy of (internal/ptyd).
 go 1.26.0
 
 require (
@@ -9,16 +9,17 @@ require (
 	charm.land/glamour/v2 v2.0.1
 	charm.land/lipgloss/v2 v2.0.6
 	github.com/alecthomas/chroma/v2 v2.14.0
-	// exec.run and fs.*, the same handlers the terminal daemon serves, run here in the folder the
-	// operator started the client in.
-	github.com/ascorblack/daedalus/ptyd v0.0.0
 	// The terminal's escape sequences, and the screen emulator the interface's tests read frames with.
 	github.com/charmbracelet/x/ansi v0.11.9
 	github.com/charmbracelet/x/vt v0.1.0
 	// The device connection: an outbound WebSocket, context-aware and without dependencies of its own.
 	github.com/coder/websocket v1.8.14
-	// The pty the interface's tests run the program in.
+	// A pty: the one the side channels' commands run in, and the one the interface's tests run the
+	// program in.
 	github.com/creack/pty v1.1.24
+	// Windows: the pseudoconsole, job objects and access lists the side channels need, which the
+	// standard library leaves out.
+	golang.org/x/sys v0.48.0
 	// The pairing QR code printed in the terminal.
 	rsc.io/qr v0.2.0
 )
@@ -46,8 +47,5 @@ require (
 	github.com/yuin/goldmark-emoji v1.0.5 // indirect
 	golang.org/x/net v0.39.0 // indirect
 	golang.org/x/sync v0.22.0 // indirect
-	golang.org/x/sys v0.48.0 // indirect
 	golang.org/x/text v0.24.0 // indirect
 )
-
-replace github.com/ascorblack/daedalus/ptyd => ../ptyd

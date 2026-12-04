@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ascorblack/daedalus/cli/internal/client"
-	"github.com/ascorblack/daedalus/cli/internal/guard"
-	"github.com/ascorblack/daedalus/cli/internal/tui"
+	"github.com/anchor-inference/daedalus-cli/internal/client"
+	"github.com/anchor-inference/daedalus-cli/internal/guard"
+	"github.com/anchor-inference/daedalus-cli/internal/tui"
 )
 
 func TestLocalGuardAsksThroughTheScreen(t *testing.T) {

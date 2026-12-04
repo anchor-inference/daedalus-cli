@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/ascorblack/daedalus/cli/internal/tether"
+	"github.com/anchor-inference/daedalus-cli/internal/tether"
 )
 
 // TestMain lets this test binary be the watchdog the commands under test start (tether.Start runs

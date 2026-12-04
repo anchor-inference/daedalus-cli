@@ -12,8 +12,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/ascorblack/daedalus/ptyd/internal/config"
-	"github.com/ascorblack/daedalus/ptyd/internal/hooks"
+	"github.com/anchor-inference/daedalus-cli/internal/ptyd/internal/config"
+	"github.com/anchor-inference/daedalus-cli/internal/ptyd/internal/hooks"
 )
 
 // validSocket is what a socket in a launch's dial directory may be called: one name, never a path,

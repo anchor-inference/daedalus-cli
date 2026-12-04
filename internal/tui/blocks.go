@@ -8,9 +8,9 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/ascorblack/daedalus/cli/internal/tui/diff"
-	"github.com/ascorblack/daedalus/cli/internal/tui/markdown"
-	"github.com/ascorblack/daedalus/cli/internal/tui/theme"
+	"github.com/anchor-inference/daedalus-cli/internal/tui/diff"
+	"github.com/anchor-inference/daedalus-cli/internal/tui/markdown"
+	"github.com/anchor-inference/daedalus-cli/internal/tui/theme"
 )
 
 // blockKind is what one entry of the transcript is.

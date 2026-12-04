@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ascorblack/daedalus/cli/internal/tui/ptytest"
+	"github.com/anchor-inference/daedalus-cli/internal/tui/ptytest"
 )
 
 // These tests run the real program, the demo command on the fake backend, in a pseudo-terminal and

@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ascorblack/daedalus/cli/internal/auth"
-	"github.com/ascorblack/daedalus/cli/internal/client"
-	"github.com/ascorblack/daedalus/cli/internal/fakeserver"
+	"github.com/anchor-inference/daedalus-cli/internal/auth"
+	"github.com/anchor-inference/daedalus-cli/internal/client"
+	"github.com/anchor-inference/daedalus-cli/internal/fakeserver"
 )
 
 func TestPairingHandsTheTokenOnce(t *testing.T) {

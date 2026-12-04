@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ascorblack/daedalus/ptyd/internal/config"
+	"github.com/anchor-inference/daedalus-cli/internal/ptyd/internal/config"
 )
 
 // Reply is the host's answer to a held post.

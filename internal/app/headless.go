@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ascorblack/daedalus/cli/internal/tui"
+	"github.com/anchor-inference/daedalus-cli/internal/tui"
 )
 
-// Exit codes of headless mode (`daedalus-cli -p`). They are the contract with scripts; cli/README.md
+// Exit codes of headless mode (`daedalus-cli -p`). They are the contract with scripts; README.md
 // lists them.
 const (
 	ExitOK = 0

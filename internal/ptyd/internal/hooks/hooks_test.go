@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ascorblack/daedalus/ptyd/internal/config"
-	"github.com/ascorblack/daedalus/ptyd/proto/events"
+	"github.com/anchor-inference/daedalus-cli/internal/ptyd/internal/config"
+	"github.com/anchor-inference/daedalus-cli/internal/ptyd/proto/events"
 )
 
 // recorder is the event log's stand-in: it keeps what was published and wakes whoever waits.

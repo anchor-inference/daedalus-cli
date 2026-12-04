@@ -1,6 +1,6 @@
 // Package fakeserver is a Daedalus server small enough to reason about, for the client's tests: the
 // pairing routes, the session routes and their stream, the global event stream and the device relay
-// of docs/architecture/cli.md, with an agent whose turn is a function the test writes. It keeps the
+// of docs/contract.md, with an agent whose turn is a function the test writes. It keeps the
 // server's side of the disconnect rules (hold a call while the relay is down, collect a finished
 // result with device.result, never send a call twice), so the client's side can be tested against
 // them, and it can drop any connection on command.

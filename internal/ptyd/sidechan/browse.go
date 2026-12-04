@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ascorblack/daedalus/ptyd/internal/config"
+	"github.com/anchor-inference/daedalus-cli/internal/ptyd/internal/config"
 )
 
 // BrowseEntry is one folder of an fs.browse answer. Path is the folder as written below the listed

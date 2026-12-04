@@ -9,8 +9,8 @@ import (
 	"os/signal"
 	"strings"
 
-	"github.com/ascorblack/daedalus/cli/internal/guard"
-	"github.com/ascorblack/daedalus/cli/internal/tui"
+	"github.com/anchor-inference/daedalus-cli/internal/guard"
+	"github.com/anchor-inference/daedalus-cli/internal/tui"
 )
 
 // Plain is the line-mode screen: one line in, the answer streamed out, approvals asked as a y/n

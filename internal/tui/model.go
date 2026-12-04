@@ -18,10 +18,10 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/ascorblack/daedalus/cli/internal/tui/files"
-	"github.com/ascorblack/daedalus/cli/internal/tui/markdown"
-	"github.com/ascorblack/daedalus/cli/internal/tui/textedit"
-	"github.com/ascorblack/daedalus/cli/internal/tui/theme"
+	"github.com/anchor-inference/daedalus-cli/internal/tui/files"
+	"github.com/anchor-inference/daedalus-cli/internal/tui/markdown"
+	"github.com/anchor-inference/daedalus-cli/internal/tui/textedit"
+	"github.com/anchor-inference/daedalus-cli/internal/tui/theme"
 )
 
 // Options configure one run of the interface.

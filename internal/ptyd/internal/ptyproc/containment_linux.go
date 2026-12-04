@@ -6,7 +6,7 @@ import (
 	"errors"
 	"syscall"
 
-	"github.com/ascorblack/daedalus/ptyd/internal/memcap"
+	"github.com/anchor-inference/daedalus-cli/internal/ptyd/internal/memcap"
 )
 
 func containmentAttrs(attrs *syscall.SysProcAttr, spec Spec) error {

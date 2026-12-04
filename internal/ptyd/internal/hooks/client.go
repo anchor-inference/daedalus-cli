@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/ascorblack/daedalus/ptyd/internal/config"
+	"github.com/anchor-inference/daedalus-cli/internal/ptyd/internal/config"
 )
 
 // postSlack is how much longer than its hold a post may take: connecting, and the host's reply

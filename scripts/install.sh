@@ -2,17 +2,15 @@
 # Installs daedalus-cli and its short name, dae, into a folder on PATH. The short name is a link to
 # the same binary, not a second build: whatever name it is started under, it is one program.
 #
-#   curl -fsSL https://raw.githubusercontent.com/anchor-inference/daedalus/main/cli/scripts/install.sh | sh
-#
-#   install.sh                          the newest release's build for this machine (the default)
+#   install.sh                          the newest desktop release's build for this machine
 #   install.sh --tag desktop-v0.23.0    that release's build instead
 #   install.sh --from-source            build from the checkout this script is in (needs Go)
 #   install.sh ./daedalus-cli           a binary already built or downloaded
 #   PREFIX=/usr/local/bin install.sh    another folder than ~/.local/bin
 #
-# The client is released with the desktop application: every desktop-vX.Y.Z release carries
+# The desktop releases desktop-v0.23.0 to desktop-v0.25.0 of the Daedalus repository carry
 # daedalus-cli-<os>-<arch>.tar.gz for Linux and macOS (and a .zip for Windows, which install.ps1
-# takes), listed in the release's SHA256SUMS. This picks the newest such release exactly as the
+# takes), listed in the release's SHA256SUMS; later ones do not (README.md, "Installing"). This picks the newest such release exactly as the
 # desktop installer does, checks the release's signature over its tag and SHA256SUMS by the
 # project's release key, then the archive against SHA256SUMS, and only then unpacks and installs.
 # The signature proves who published the release; the checksum catches a broken download.
@@ -22,8 +20,8 @@
 set -eu
 
 # The release keys this installer trusts: signify public keys (the base64 line), one per line, the
-# same as desktop/install.sh and the launcher (desktop/signing.go, desktop/SIGNING.md): the project's
-# release key, id df535393fa2485a1 (minisign shows it as A18524FA935353DF). This script, arriving by
+# same as the Daedalus repository's desktop/install.sh and launcher (desktop/SIGNING.md there): the
+# project's release key, id df535393fa2485a1 (minisign shows it as A18524FA935353DF). This script, arriving by
 # `curl | sh` over TLS unsigned, cannot vouch for itself: compare the key fingerprint it prints with
 # the one published outside GitHub (SIGNING.md).
 release_keys="RWTfU1OT+iSFoaxGzNfGzkwHdVs2o8WmnCzBUo/LBUw2L4ssGN4xYx/2"
@@ -90,7 +88,7 @@ if [ "$mode" = source ]; then
   # pipe: there is nothing to build there.
   case "$0" in
     */*) here=$(cd "$(dirname "$0")/.." && pwd) ;;
-    *) fail "--from-source builds the checkout this script is in; run it as cli/scripts/install.sh from a clone" ;;
+    *) fail "--from-source builds the checkout this script is in; run it as scripts/install.sh from a clone" ;;
   esac
   [ -f "$here/cmd/daedalus-cli/main.go" ] || fail "$here is not daedalus-cli's source folder"
   command -v go >/dev/null 2>&1 || fail "Go is needed to build from source (https://go.dev/dl); or install a release without --from-source"
@@ -109,7 +107,7 @@ fi
 case "$(uname -s)" in
   Linux) os=linux ;;
   Darwin) os=darwin ;;
-  *) fail "this script covers Linux and macOS; on Windows run install.ps1 (see cli/README.md)" ;;
+  *) fail "this script covers Linux and macOS; on Windows run install.ps1 (see README.md)" ;;
 esac
 case "$(uname -m)" in
   x86_64 | amd64) arch=amd64 ;;

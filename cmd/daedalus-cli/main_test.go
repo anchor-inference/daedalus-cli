@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ascorblack/daedalus/cli/internal/auth"
-	"github.com/ascorblack/daedalus/cli/internal/config"
-	"github.com/ascorblack/daedalus/cli/internal/fakeserver"
+	"github.com/anchor-inference/daedalus-cli/internal/auth"
+	"github.com/anchor-inference/daedalus-cli/internal/config"
+	"github.com/anchor-inference/daedalus-cli/internal/fakeserver"
 )
 
 // harness is a machine with daedalus-cli configured against a fake server, working in a project

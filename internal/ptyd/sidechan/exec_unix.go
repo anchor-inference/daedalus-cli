@@ -7,7 +7,7 @@ import (
 	"os/exec"
 	"syscall"
 
-	"github.com/ascorblack/daedalus/ptyd/internal/ptyproc"
+	"github.com/anchor-inference/daedalus-cli/internal/ptyd/internal/ptyproc"
 )
 
 // procGroup is a program run by exec.run and everything it starts: on Unix its process group.

@@ -1,9 +1,7 @@
 # Installs daedalus-cli.exe and its short name, dae.exe, for the current user. dae.exe is a hard link
 # to the same file, not a second build: whatever name it is started under, it is one program.
 #
-#   irm https://raw.githubusercontent.com/anchor-inference/daedalus/main/cli/scripts/install.ps1 | iex
-#
-#   install.ps1                          the newest release's build for this machine (the default)
+#   install.ps1                          the newest desktop release's build for this machine
 #   install.ps1 -Tag desktop-v0.23.0     that release's build instead
 #   install.ps1 -FromSource              build from the checkout this script is in (needs Go)
 #   install.ps1 -Binary .\daedalus-cli.exe   a binary already built or downloaded
@@ -29,8 +27,8 @@
 
 $ErrorActionPreference = 'Stop'
 
-# The release keys this installer trusts, the same as desktop\install.ps1 and the launcher
-# (desktop/signing.go, desktop/SIGNING.md): the project's release key, id df535393fa2485a1 (minisign
+# The release keys this installer trusts, the same as the Daedalus repository's desktop\install.ps1
+# and launcher (desktop/SIGNING.md there): the project's release key, id df535393fa2485a1 (minisign
 # shows it as A18524FA935353DF). Windows PowerShell has no Ed25519 of its own; the check uses
 # OpenSSL 3 (on PATH, or the one Git for Windows ships) and without it the installer refuses.
 $ReleaseKeys = @('RWTfU1OT+iSFoaxGzNfGzkwHdVs2o8WmnCzBUo/LBUw2L4ssGN4xYx/2')
@@ -149,7 +147,7 @@ function Install-DaedalusCli([string[]]$arguments) {
     try {
         if ($fromSource) {
             # The checkout this script is in; under `irm | iex` there is none.
-            if (-not $PSScriptRoot) { Fail '-FromSource builds the checkout this script is in; run cli\scripts\install.ps1 from a clone.' }
+            if (-not $PSScriptRoot) { Fail '-FromSource builds the checkout this script is in; run scripts\install.ps1 from a clone.' }
             $source = Split-Path -Parent $PSScriptRoot
             if (-not (Test-Path (Join-Path $source 'cmd\daedalus-cli\main.go'))) { Fail "$source is not daedalus-cli's source folder." }
             if (-not (Get-Command go -ErrorAction SilentlyContinue)) { Fail 'Go is needed to build from source (https://go.dev/dl); or install a release without -FromSource.' }

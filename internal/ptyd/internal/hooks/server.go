@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ascorblack/daedalus/ptyd/internal/config"
+	"github.com/anchor-inference/daedalus-cli/internal/ptyd/internal/config"
 )
 
 // validName is what a hook's name may be (the last segment of its URL): Claude's event names,

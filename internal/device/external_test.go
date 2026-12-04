@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ascorblack/daedalus/cli/internal/device"
-	"github.com/ascorblack/daedalus/cli/internal/exec"
-	"github.com/ascorblack/daedalus/cli/internal/guard"
+	"github.com/anchor-inference/daedalus-cli/internal/device"
+	"github.com/anchor-inference/daedalus-cli/internal/exec"
+	"github.com/anchor-inference/daedalus-cli/internal/guard"
 )
 
 // TestServeAnExternalRelay is this client's half of an end-to-end run against a real server's relay,

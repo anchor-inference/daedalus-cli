@@ -7,7 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/ascorblack/daedalus/cli/internal/tui/markdown"
+	"github.com/anchor-inference/daedalus-cli/internal/tui/markdown"
 )
 
 // applyEvent folds one backend event into the transcript. replay is true for history being drawn

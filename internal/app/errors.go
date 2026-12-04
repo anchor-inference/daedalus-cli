@@ -5,8 +5,8 @@ import (
 	"net"
 	"net/url"
 
-	"github.com/ascorblack/daedalus/cli/internal/auth"
-	"github.com/ascorblack/daedalus/cli/internal/client"
+	"github.com/anchor-inference/daedalus-cli/internal/auth"
+	"github.com/anchor-inference/daedalus-cli/internal/client"
 )
 
 // ErrNotPaired is a profile with no token: the device was never paired, or logged out.
