@@ -265,7 +265,7 @@ verify_release() {
     "OpenSSL "[3-9].*) with=verify_openssl ;;
     *)
       perl -MMath::BigInt -MDigest::SHA -MMIME::Base64 -e 'Math::BigInt->new(2)->as_bin eq "0b10" or exit 1' >/dev/null 2>&1 ||
-        fail "checking the release's signature needs OpenSSL 3 (the package openssl) or Perl, and neither is here; nothing was installed"
+        fail "checking the release's signature needs OpenSSL 3 or Perl with its standard modules. Install one and run this again: the package openssl (apt, dnf or apk), or where that is still 1.x, perl (apt) or perl-core (dnf or yum). Nothing was installed"
       with=verify_perl
       ;;
   esac

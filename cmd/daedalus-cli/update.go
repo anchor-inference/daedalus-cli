@@ -90,6 +90,10 @@ func cmdUpdate(args []string, stdout, stderr io.Writer) int {
 	if err := update.Replace(staged, folder); err != nil {
 		return fail(stderr, fmt.Errorf("the update was not installed: %w", err))
 	}
+	if want == version {
+		fmt.Fprintf(stdout, "dae %s is installed again.\n", want)
+		return 0
+	}
 	fmt.Fprintf(stdout, "dae %s is installed in place of %s. Conversations that are open go on with %[2]s.\n", want, version)
 	return 0
 }
