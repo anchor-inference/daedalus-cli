@@ -37,9 +37,11 @@ type Provider struct {
 }
 
 type ProviderCheck struct {
-	OK     bool   `json:"ok"`
-	Models []any  `json:"models"`
-	Error  string `json:"error"`
+	OK bool `json:"ok"`
+	// Models is how many it offers; nil when it does not say.
+	Models *int `json:"models"`
+	// Error is the problem as a failed turn has it.
+	Error *Problem `json:"error"`
 }
 
 type Model struct {
@@ -296,8 +298,11 @@ type UserMessage struct {
 	ClientID string `json:"client_id"`
 	Text     string `json:"text"`
 	Display  string `json:"display"`
-	Images   int    `json:"images"`
-	At       int64  `json:"at"`
+	Images   []struct {
+		Mime string `json:"mime"`
+		Name string `json:"name"`
+	} `json:"images"`
+	At int64 `json:"at"`
 }
 
 type MessageText struct {
@@ -433,15 +438,18 @@ type TurnStarted struct {
 	At    int64  `json:"at"`
 }
 
+// Problem is what went wrong, with the reason in the protocol's words.
+type Problem struct {
+	Reason   string `json:"reason"`
+	Message  string `json:"message"`
+	Provider string `json:"provider"`
+}
+
 type TurnEnded struct {
-	RunID   string `json:"run_id"`
-	Outcome string `json:"outcome"`
-	Error   *struct {
-		Reason   string `json:"reason"`
-		Message  string `json:"message"`
-		Provider string `json:"provider"`
-	} `json:"error"`
-	At         int64 `json:"at"`
-	DurationMs int64 `json:"duration_ms"`
-	Usage      Usage `json:"usage"`
+	RunID      string   `json:"run_id"`
+	Outcome    string   `json:"outcome"`
+	Error      *Problem `json:"error"`
+	At         int64    `json:"at"`
+	DurationMs int64    `json:"duration_ms"`
+	Usage      Usage    `json:"usage"`
 }
