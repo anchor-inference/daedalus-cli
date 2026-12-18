@@ -83,7 +83,7 @@ func (p *pager) view(m *Model) []string {
 	var left string
 	switch {
 	case p.typing:
-		return append(append(rows, m.rule(t.Faint(), "")), "  "+t.Fg(t.Palette.Suggestion).Render("/")+p.query+t.Style().Reverse(true).Render(" "))
+		return append(append(rows, m.rule(nil, "")), "  "+t.Fg(t.Palette.Suggestion).Render("/")+p.query+t.Style().Reverse(true).Render(" "))
 	case p.query != "" && len(p.hits) == 0:
 		left = "nothing matches " + p.query + sep + "esc to close"
 	case p.query != "":
@@ -98,7 +98,7 @@ func (p *pager) view(m *Model) []string {
 		right = fmt.Sprintf("%d%% ", p.port.entry*100/n)
 	}
 	footer := joinEnds("  "+t.Dim().Render(ansi.Truncate(left, max(m.width-8, 8), t.Glyphs.Ellipsis)), t.Faint().Render(right), m.width)
-	return append(append(rows, m.rule(t.Faint(), "")), footer)
+	return append(append(rows, m.rule(nil, "")), footer)
 }
 
 // mark shows where the rows in view hold the query.

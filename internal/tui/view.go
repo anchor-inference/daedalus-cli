@@ -44,7 +44,7 @@ func (m *Model) renderContext(width int, expanded bool) renderContext {
 }
 
 func (m *Model) header() header {
-	h := header{name: m.options.AgentName, version: m.options.Version, model: m.modelName(), account: m.session.Account, folder: shortPath(m.cwdForDisplay())}
+	h := header{name: m.options.AgentName, version: m.options.Version, model: m.modelName(), effort: m.session.Effort, account: m.session.Account, folder: shortPath(m.cwdForDisplay()), branch: m.branch}
 	if h.version != "" && h.version[0] >= '0' && h.version[0] <= '9' {
 		h.version = "v" + h.version
 	}
@@ -645,33 +645,47 @@ func (m *Model) typed(e *textedit.Editor, width int, placeholder string) []strin
 }
 
 // rule is a line across the window in a colour, with a label near its right end.
-func (m *Model) rule(shade lipgloss.Style, label string) string {
+func (m *Model) rule(shade *lipgloss.Style, label string) string {
 	dash := m.theme.Glyphs.Rule
+	if shade == nil {
+		// Nothing to warn of: the product's own colours.
+		if label == "" || m.width < ansi.StringWidth(label)+12 {
+			return m.theme.Glow(strings.Repeat(dash, m.width))
+		}
+		at := m.width - ansi.StringWidth(label) - 5
+		return m.theme.GlowPart(strings.Repeat(dash, at), 0, m.width) + " " + m.theme.GlowPart(label, at+1, m.width) + " " + m.theme.GlowPart(strings.Repeat(dash, 3), m.width-3, m.width)
+	}
 	if label == "" || m.width < ansi.StringWidth(label)+12 {
 		return shade.Render(strings.Repeat(dash, m.width))
 	}
 	return shade.Render(strings.Repeat(dash, m.width-ansi.StringWidth(label)-5)) + " " + shade.Render(label) + " " + shade.Render(strings.Repeat(dash, 3))
 }
 
-func (m *Model) promptShade() lipgloss.Style {
+// promptShade is the colour of the prompt's rules in a mode that has one; nil is the ordinary state.
+func (m *Model) promptShade() *lipgloss.Style {
 	t := m.theme
+	shade := t.Style()
 	switch {
 	case m.shell:
-		return t.Fg(t.Palette.ShellBorder)
+		shade = t.Fg(t.Palette.ShellBorder)
+	case m.guard == GuardAsk:
+		shade = t.Fg(t.Palette.Border)
 	case m.guard == GuardPlan:
-		return t.Fg(t.Palette.Plan)
+		shade = t.Fg(t.Palette.Plan)
 	case m.guard == GuardEdits:
-		return t.Fg(t.Palette.Edits)
+		shade = t.Fg(t.Palette.Edits)
 	case m.guard == GuardBypass:
-		return t.Fg(t.Palette.Bypass)
+		shade = t.Fg(t.Palette.Bypass)
+	default:
+		return nil
 	}
-	return t.Fg(t.Palette.Border)
+	return &shade
 }
 
 // promptBox is the input between its two rules, and where the cursor sits in it.
 func (m *Model) promptBox() (lines []string, cursorRow, cursorCol int) {
 	t := m.theme
-	marker, mark := t.Glyphs.Prompt, t.Fg(t.Palette.Text)
+	marker, mark := t.Glyphs.Prompt, t.Fg(t.Palette.Accent).Bold(true)
 	if m.shell {
 		marker, mark = t.Glyphs.Bang, t.Fg(t.Palette.ShellBorder)
 	}
@@ -819,7 +833,7 @@ func (m *Model) footerRow() string {
 		}
 		left += part
 	}
-	return joinEnds(left, m.contextMeter()+" ", m.width)
+	return joinEnds(left, m.contextMeter(m.width-ansi.StringWidth(left)-2)+" ", m.width)
 }
 
 func (m *Model) jobsLabel() string {
@@ -856,27 +870,52 @@ func (m *Model) guardMark() string {
 	return t.Fg(t.Palette.Auto).Render(g.Play + " auto mode on")
 }
 
-// contextMeter names the model and how much room is left in its window, louder as it runs out.
-func (m *Model) contextMeter() string {
+// gaugeCells is the length of the meter of the window.
+const gaugeCells = 6
+
+// contextMeter names the model, what the conversation has cost and how much room is left in its
+// window, louder as that runs out. In a narrow window the less telling parts give way.
+func (m *Model) contextMeter(room int) string {
 	t := m.theme
-	name := m.modelName()
-	if m.session.Effort != "" && name != "" {
-		name += " " + t.Glyphs.Separator + " " + m.session.Effort
+	sep := t.Faint().Render(" " + t.Glyphs.Separator + " ")
+	var model, effort, cost, gauge string
+	if name := m.modelName(); name != "" {
+		model = t.Fg(t.Palette.Code).Render(name)
+		if m.session.Effort != "" {
+			effort = t.Dim().Render(m.session.Effort)
+		}
 	}
-	if m.usage.ContextWindow <= 0 {
-		return t.Faint().Render(name)
+	if m.usage.CostUSD >= 0.01 {
+		cost = t.Dim().Render(fmt.Sprintf("$%.2f", m.usage.CostUSD))
 	}
-	left := max(100-m.usage.ContextTokens*100/m.usage.ContextWindow, 0)
-	switch {
-	case left <= 10:
-		return t.Fg(t.Palette.Error).Render(fmt.Sprintf("%d%% of the window left %s /compact", left, t.Glyphs.Separator))
-	case left <= 20:
-		return t.Fg(t.Palette.Warning).Render(fmt.Sprintf("%d%% of the window left", left))
+	if m.usage.ContextWindow > 0 {
+		left := max(100-m.usage.ContextTokens*100/m.usage.ContextWindow, 0)
+		switch {
+		case left <= 10:
+			return t.Fg(t.Palette.Error).Render(fmt.Sprintf("%d%% of the window left %s /compact", left, t.Glyphs.Separator))
+		case left <= 20:
+			return t.Fg(t.Palette.Warning).Render(fmt.Sprintf("%d%% of the window left", left))
+		}
+		gauge = t.Dim().Render(fmt.Sprintf("%d%% left", left))
+		if !m.screenReader() {
+			full := min((left*gaugeCells+50)/100, gaugeCells)
+			gauge = t.Fg(t.Palette.Accent).Render(strings.Repeat(t.Glyphs.Gauge[0], full)) + t.Faint().Render(strings.Repeat(t.Glyphs.Gauge[1], gaugeCells-full)) + " " + gauge
+		}
 	}
-	if name != "" {
-		name += " " + t.Glyphs.Separator + " "
+	var line string
+	for _, parts := range [][]string{{model, effort, cost, gauge}, {model, effort, gauge}, {model, gauge}, {gauge}} {
+		line = ""
+		for _, p := range parts {
+			if p != "" && line != "" {
+				line += sep
+			}
+			line += p
+		}
+		if ansi.StringWidth(line) <= room {
+			break
+		}
 	}
-	return t.Faint().Render(fmt.Sprintf("%s%d%% left", name, left))
+	return line
 }
 
 // connLabel is the link to the server, when there is something to say about it.

@@ -232,7 +232,7 @@ func TestFramesPinThePlatformMarkers(t *testing.T) {
 	h := newHarness(t, 100, 30)
 	startTurn(h, "x")
 	h.apply(ToolStarted{ID: "t1", Name: "Read", Input: map[string]any{"path": "/work/project/a.go"}})
-	if !strings.Contains(h.plain(), "  Reading a.go\n  ⎿  a.go") {
+	if !strings.Contains(h.plain(), "● Reading a.go\n  ⎿  a.go") {
 		t.Fatalf("the pinned frame lacks the portable marker and the relative path:\n%s", h.plain())
 	}
 	mac := newHarness(t, 100, 30, func(o *Options) { o.Platform = "darwin" })

@@ -228,9 +228,9 @@ func styleConfig(t *theme.Theme) gansi.StyleConfig {
 		Heading: gansi.StyleBlock{
 			StylePrimitive: gansi.StylePrimitive{Bold: yes(), BlockSuffix: "\n"},
 		},
-		H1:            gansi.StyleBlock{StylePrimitive: gansi.StylePrimitive{Bold: yes(), Underline: yes()}},
-		H2:            gansi.StyleBlock{StylePrimitive: gansi.StylePrimitive{Bold: yes()}},
-		H3:            gansi.StyleBlock{StylePrimitive: gansi.StylePrimitive{Bold: yes()}},
+		H1:            gansi.StyleBlock{StylePrimitive: gansi.StylePrimitive{Bold: yes(), Underline: yes(), Color: color(p.Accent)}},
+		H2:            gansi.StyleBlock{StylePrimitive: gansi.StylePrimitive{Bold: yes(), Color: color(p.Accent)}},
+		H3:            gansi.StyleBlock{StylePrimitive: gansi.StylePrimitive{Bold: yes(), Color: color(p.Suggestion)}},
 		H4:            gansi.StyleBlock{StylePrimitive: gansi.StylePrimitive{Bold: yes()}},
 		H5:            gansi.StyleBlock{StylePrimitive: gansi.StylePrimitive{Bold: yes()}},
 		H6:            gansi.StyleBlock{StylePrimitive: gansi.StylePrimitive{Bold: yes(), Color: color(p.Secondary)}},

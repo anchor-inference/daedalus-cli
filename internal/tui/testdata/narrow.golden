@@ -1,20 +1,20 @@
-
- ▚▖ ▟▙ ▗▞  Daedalus
- ▝▜▛▘▝▜▛▘  claude-sonnet · http://127.0.0.1:8765
-   ▜▄▄▛    /work/project
+╭─ Daedalus ───────────────────────────────────────────────╮
+│                                                          │
+│   ▚▖ ▟▙ ▗▞   claude-sonnet · medium · http://127.0.0.1:… │
+│   ▝▜▛▘▝▜▛▘   /work/project                               │
+│     ▜▄▄▛     / commands  @ files  ! shell  ? shortcuts   │
+│                                                          │
+╰──────────────────────────────────────────────────────────╯
 
 ❯ a prompt long enough that it has to wrap inside a narrow
   window
 
-  Running a command · 3s
+● Running a command · 3s
   ⎿  $ go build ./... && go vet ./... && go test -race ./...
-
-
-
 
 ◢ Forging… (3s)
 
 ────────────────────────────────────────────────────────────
 ❯
 ────────────────────────────────────────────────────────────
-  ⏵⏵ auto mode on · esc to interrupt
+  ⏵⏵ auto mode on · esc to interrupt        ▰▰▰▰▰▱ 91% left

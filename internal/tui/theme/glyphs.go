@@ -40,6 +40,11 @@ type Glyphs struct {
 	ArrowDown  string
 	ArrowRight string
 	Rule       string
+	// Corners are those of a card, from the top left and by rows; Side is its upright.
+	Corners [4]string
+	Side    string
+	// Gauge is a cell of a meter, full and empty.
+	Gauge [2]string
 	// Dashed frames the quoted part of a dialog, Edge tops a panel.
 	Dashed string
 	Edge   string
@@ -84,6 +89,9 @@ var UnicodeGlyphs = Glyphs{
 	ArrowDown:  "↓",
 	ArrowRight: "→",
 	Rule:       "─",
+	Corners:    [4]string{"╭", "╮", "╰", "╯"},
+	Side:       "│",
+	Gauge:      [2]string{"▰", "▱"},
 	Dashed:     "╌",
 	Edge:       "▔",
 	Branch:     "├─",
@@ -123,6 +131,9 @@ var ASCIIGlyphs = Glyphs{
 	ArrowDown:  "v",
 	ArrowRight: "->",
 	Rule:       "-",
+	Corners:    [4]string{"+", "+", "+", "+"},
+	Side:       "|",
+	Gauge:      [2]string{"#", "."},
 	Dashed:     "-",
 	Edge:       "=",
 	Branch:     "|-",

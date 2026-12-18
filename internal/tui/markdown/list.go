@@ -104,13 +104,13 @@ func (r *Renderer) drawList(items []listItem, width int) string {
 		}
 		indent := strings.Repeat(" ", min(2*item.depth, width/2))
 		pad := indent + strings.Repeat(" ", ansi.StringWidth(marker))
-		base := t.Fg(t.Palette.Text)
+		sign := t.Fg(t.Palette.Accent)
 		if t.Plain {
-			base = t.Style()
+			sign = t.Style()
 		}
 		for i, row := range strings.Split(lipgloss.Wrap(r.inline(text, false), max(width-ansi.StringWidth(pad), 8), ""), "\n") {
 			if i == 0 {
-				out = append(out, indent+base.Render(marker)+row)
+				out = append(out, indent+sign.Render(marker)+row)
 			} else {
 				out = append(out, pad+row)
 			}

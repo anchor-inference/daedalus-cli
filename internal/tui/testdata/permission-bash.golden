@@ -1,15 +1,15 @@
-
- ▚▖ ▟▙ ▗▞  Daedalus
- ▝▜▛▘▝▜▛▘  claude-sonnet · http://127.0.0.1:8765
-   ▜▄▄▛    /work/project
+╭─ Daedalus ───────────────────────────────────────────────────────────────╮
+│                                                                          │
+│   ▚▖ ▟▙ ▗▞   claude-sonnet · medium · http://127.0.0.1:8765              │
+│   ▝▜▛▘▝▜▛▘   /work/project                                               │
+│     ▜▄▄▛     / commands  @ files  ! shell  ? shortcuts                   │
+│                                                                          │
+╰──────────────────────────────────────────────────────────────────────────╯
 
 ❯ run the tests
 
-  Running a command
+● Running a command
   ⎿  $ npm test
-
-
-
 
 
 

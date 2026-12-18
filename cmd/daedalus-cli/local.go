@@ -14,6 +14,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/term"
 
 	"github.com/anchor-inference/daedalus-cli/internal/app"
@@ -132,6 +133,31 @@ func (t *terminal) choose(prompt string, n, def int) (int, error) {
 		}
 		fmt.Fprintf(t.out, "  a number from 1 to %d, please\n", n)
 	}
+}
+
+// pick asks a question with a few answers and gives the number of the one chosen, from 1: with arrows
+// on a terminal, in lines to a screen reader or a terminal without cursor control.
+func (t *terminal) pick(q tui.StartQuestion) (int, error) {
+	dir, _ := config.Dir()
+	if t.interactive() && !strings.EqualFold(os.Getenv("TERM"), "dumb") && !(&tui.FileStore{Dir: dir}).LoadPrefs().ScreenReader {
+		q.Dir, q.Version = dir, version
+		n, err := tui.Choose(t.ctx, t.in, t.out, q)
+		if errors.Is(err, tui.ErrNotChosen) {
+			return 0, errLeft
+		}
+		return n + 1, err
+	}
+	fmt.Fprintf(t.out, "\n  %s\n\n", q.Title)
+	for _, line := range q.Body {
+		fmt.Fprintf(t.out, "  %s\n", line)
+	}
+	if len(q.Body) > 0 {
+		fmt.Fprintln(t.out)
+	}
+	for i, c := range q.Choices {
+		fmt.Fprintln(t.out, strings.TrimRight(fmt.Sprintf("  %2d. %-22s %s", i+1, c.Label, c.Note), " "))
+	}
+	return t.choose("\n  [1] > ", len(q.Choices), 1)
 }
 
 // localOptions are what every command about this machine's agent needs.
@@ -312,12 +338,15 @@ func oneRunServers(given []string) (map[string]any, error) {
 // askTrust asks about a folder nobody vouched for. What is in it acts on this machine: the agent
 // reads it and follows it, and its settings start programs.
 func askTrust(t *terminal, o *local.Options, places settings.Places) error {
-	fmt.Fprintf(t.out, "\n  Is this a project you created or trust?\n\n    %s\n\n  The agent will read, change and run what is in it.", o.Cwd)
-	if places.HasProjectSettings() {
-		fmt.Fprint(t.out, " It brings settings of its own, which may\n  allow commands, run hooks and start MCP servers.")
+	q := tui.StartQuestion{
+		Title:   "Is this a project you created or trust?",
+		Body:    []string{o.Cwd, "", "The agent will read, change and run what is in it."},
+		Choices: []tui.Choice{{Label: "Yes, I trust it"}, {Label: "Go on without the project's own settings"}, {Label: "No, leave"}},
 	}
-	fmt.Fprint(t.out, "\n\n  1. Yes, I trust it\n  2. Go on without the project's own settings\n  3. No, leave\n\n")
-	n, err := t.choose("  > ", 3, 0)
+	if places.HasProjectSettings() {
+		q.Body = append(q.Body, "It brings settings of its own, which may allow commands, run hooks and start MCP servers.")
+	}
+	n, err := t.pick(q)
 	if err != nil {
 		return err
 	}
@@ -355,7 +384,6 @@ func firstRun(ctx context.Context, t *terminal, b *local.Backend, o local.Option
 	if ready && !slices.ContainsFunc(providers, func(p tui.ProviderInfo) bool { return p.NeedsKey || p.KeyURL != "" }) && len(providers) == 1 {
 		return nil
 	}
-	fmt.Fprint(t.out, "\n  Welcome. The agent runs on this machine and needs a model: choose who provides it.\n")
 	return addProvider(ctx, t, b, providers, "")
 }
 
@@ -384,11 +412,11 @@ func addProvider(ctx context.Context, t *terminal, b *local.Backend, providers [
 			return usageError{fmt.Errorf("there is no provider %q; the known ones are %s. Others are written into config.json under `providers`", id, strings.Join(names, ", "))}
 		}
 		if id == "" {
-			fmt.Fprintln(t.out)
-			for i, p := range providers {
-				fmt.Fprintf(t.out, "  %2d. %-22s %s\n", i+1, p.Label, p.State())
+			q := tui.StartQuestion{Title: "Who provides the model?", Body: []string{"The agent runs on this machine, with your own key or a model server of yours."}}
+			for _, p := range providers {
+				q.Choices = append(q.Choices, tui.Choice{Label: p.Label, Note: p.State()})
 			}
-			n, err := t.choose("\n  > ", len(providers), 0)
+			n, err := t.pick(q)
 			if err != nil {
 				return err
 			}
@@ -460,11 +488,11 @@ func chooseModel(ctx context.Context, t *terminal, b *local.Backend, p tui.Provi
 	n := 1
 	if len(own) > 1 {
 		shown := own[:min(len(own), 12)]
-		fmt.Fprint(t.out, "\n  Which model? /model changes it later.\n\n")
-		for i, m := range shown {
-			fmt.Fprintf(t.out, "  %2d. %s\n", i+1, orID(m))
+		q := tui.StartQuestion{Title: "Which model?", Body: []string{"/model changes it later."}}
+		for _, m := range shown {
+			q.Choices = append(q.Choices, tui.Choice{Label: orID(m)})
 		}
-		if n, err = t.choose("\n  [1] > ", len(shown), 1); err != nil {
+		if n, err = t.pick(q); err != nil {
 			return err
 		}
 	}
@@ -489,11 +517,12 @@ func (s *session) find(ctx context.Context, name string, in io.Reader, out io.Wr
 			return "", errors.New("there is no conversation of this folder yet")
 		}
 		rows = rows[:min(len(rows), 15)]
-		for i, r := range rows {
-			fmt.Fprintf(out, "%3d  %-8s %s\n", i+1, since(r.Updated), titleOf(r))
+		q := tui.StartQuestion{Title: "Which conversation?"}
+		for _, r := range rows {
+			q.Choices = append(q.Choices, tui.Choice{Label: ansi.Truncate(titleOf(r), 52, "…"), Note: since(r.Updated)})
 		}
 		t := terminal{in: in, out: out, ctx: ctx}
-		n, err := t.choose("\nResume which? ", len(rows), 0)
+		n, err := t.pick(q)
 		if err != nil {
 			return "", errors.New("nothing was chosen")
 		}

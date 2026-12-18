@@ -371,38 +371,77 @@ func collapse(ctx renderContext, lines []string, style lipgloss.Style) []string 
 
 // header is what the start of a session shows beside the logo.
 type header struct {
-	name, version, model, account, folder string
+	name, version, model, effort, account, folder, branch string
 }
 
+// cardWidth is as wide as the card of the start gets; more would only be empty.
+const cardWidth = 76
+
+// drawWelcome is the card a conversation starts with: what is working here, where, and the four keys
+// that lead to everything else.
 func drawWelcome(ctx renderContext) []string {
 	t := ctx.theme
+	g := t.Glyphs
 	h := ctx.header
-	accent := t.Fg(t.Palette.Accent)
+	sep := t.Faint().Render(" " + g.Separator + " ")
+	var using []string
+	for i, part := range []string{h.model, h.effort, h.account} {
+		switch {
+		case part == "":
+		case i == 0:
+			using = append(using, t.Fg(t.Palette.Code).Render(part))
+		default:
+			using = append(using, t.Dim().Render(part))
+		}
+	}
+	folder := t.Fg(t.Palette.Text).Render(h.folder)
+	if h.branch != "" {
+		folder += sep + t.Fg(t.Palette.Accent).Render(h.branch)
+	}
 	title := t.Bold().Render(h.name)
 	if h.version != "" {
-		title += t.Dim().Render(" " + h.version)
+		title += " " + t.Dim().Render(h.version)
 	}
-	var using []string
-	for _, part := range []string{h.model, h.account} {
-		if part != "" {
-			using = append(using, part)
+	mark := ansi.StringWidth(g.Logo[0])
+	width := min(ctx.width, cardWidth)
+	if ctx.flat || width < mark+30 {
+		out := []string{title, strings.Join(using, sep), folder}
+		for i, line := range out {
+			out[i] = ansi.Truncate(line, max(ctx.width, 1), g.Ellipsis)
 		}
+		return out
 	}
-	lines := []string{title, t.Dim().Render(strings.Join(using, " "+t.Glyphs.Separator+" ")), t.Dim().Render(h.folder)}
-	if ctx.flat {
-		return lines
+	var keys []string
+	for _, k := range [][2]string{{"/", "commands"}, {"@", "files"}, {"!", "shell"}, {"?", "shortcuts"}} {
+		keys = append(keys, t.Fg(t.Palette.Suggestion).Bold(true).Render(k[0])+" "+t.Dim().Render(k[1]))
 	}
-	mark := ansi.StringWidth(t.Glyphs.Logo[0]) + 3
-	out := []string{""}
-	for i, line := range lines {
-		room := ctx.width - mark - 1
-		if room < 16 {
-			out = append(out, " "+ansi.Truncate(line, max(ctx.width-1, 1), t.Glyphs.Ellipsis))
-			continue
-		}
-		out = append(out, " "+accent.Render(t.Glyphs.Logo[i])+"  "+ansi.Truncate(line, room, t.Glyphs.Ellipsis))
+	const pad = 3
+	logo := func(i int) string { return t.Glow(g.Logo[i]) }
+	gap := strings.Repeat(" ", pad)
+	body := []string{
+		"",
+		gap + logo(0) + gap + strings.Join(using, sep),
+		gap + logo(1) + gap + folder,
+		gap + logo(2) + gap + strings.Join(keys, "  "),
+		"",
 	}
-	return out
+	return card(t, title, body, width)
+}
+
+// card frames lines, with a title set into its upper edge. The edge runs through the product's two
+// colours from left to right, so the uprights have the colours the rules meet them in.
+func card(t *theme.Theme, title string, body []string, width int) []string {
+	g := t.Glyphs
+	dashes := func(from, n int) string { return t.GlowPart(strings.Repeat(g.Rule, max(n, 0)), from, width) }
+	left, right := t.GlowPart(g.Side, 0, width), t.GlowPart(g.Side, width-1, width)
+	title = ansi.Truncate(title, max(width-8, 1), g.Ellipsis)
+	taken := 4 + ansi.StringWidth(title)
+	out := []string{t.GlowPart(g.Corners[0], 0, width) + dashes(1, 1) + " " + title + " " + dashes(taken, width-taken-1) + t.GlowPart(g.Corners[1], width-1, width)}
+	for _, line := range body {
+		line = ansi.Truncate(line, width-3, g.Ellipsis)
+		out = append(out, left+line+strings.Repeat(" ", width-2-ansi.StringWidth(line))+right)
+	}
+	return append(out, t.GlowPart(g.Corners[2], 0, width)+dashes(1, width-2)+t.GlowPart(g.Corners[3], width-1, width))
 }
 
 // band draws text on the faint background that marks what the person typed, over the whole width.
@@ -437,7 +476,7 @@ func drawUser(ctx renderContext, b *block) []string {
 	if b.images > 0 && !strings.Contains(text, "[Image #") {
 		text = strings.TrimSpace(text + fmt.Sprintf(" [%d %s]", b.images, plural(b.images, "image", "images")))
 	}
-	marker, style := t.Glyphs.Prompt+" ", t.Dim()
+	marker, style := t.Glyphs.Prompt+" ", t.Fg(t.Palette.Suggestion).Bold(true)
 	if rest, ok := strings.CutPrefix(text, "!"); ok && !strings.Contains(text, "\n") {
 		text, marker, style = strings.TrimSpace(rest), t.Glyphs.Bang+" ", t.Fg(t.Palette.ShellBorder)
 	}
@@ -456,7 +495,7 @@ func drawUser(ctx renderContext, b *block) []string {
 
 func drawAnswer(ctx renderContext, b *block) []string {
 	t := ctx.theme
-	marker, room := t.Fg(t.Palette.Text).Render(t.Glyphs.Bullet)+" ", ctx.width-gutter
+	marker, room := t.Fg(t.Palette.Suggestion).Render(t.Glyphs.Bullet)+" ", ctx.width-gutter
 	if ctx.flat {
 		// The speaker's name has a row of its own, so that the answer is wrapped and indented as ever.
 		marker, room = "", ctx.width
@@ -568,7 +607,7 @@ func callTitle(ctx renderContext, display, arg string) string {
 	if room := ctx.width - gutter - ansi.StringWidth(display) - 2; room > 4 {
 		arg = ansi.Truncate(arg, room, t.Glyphs.Ellipsis)
 	}
-	return title + t.Fg(t.Palette.Text).Render("("+arg+")")
+	return title + t.Faint().Render("(") + t.Fg(t.Palette.Code).Render(arg) + t.Faint().Render(")")
 }
 
 // drawTool is a call with a row of its own: its title, then its result.

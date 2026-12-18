@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/anchor-inference/daedalus-cli/internal/tui/theme"
 )
 
 // item is one entry of the transcript as it is shown: a block, or several that fold into one. What
@@ -171,6 +173,9 @@ func drawLooked(ctx renderContext, blocks []*block) []string {
 		}
 	}
 	summary := tally(ended)
+	if len(ended) == 1 {
+		summary = firstOf(didOne(ended[0], ctx.cwd, ctx.width-gutter), summary)
+	}
 	if d := thought(blocks); d > 0 {
 		head := "Thought for " + formatElapsed(d)
 		if summary != "" {
@@ -181,8 +186,16 @@ func drawLooked(ctx renderContext, blocks []*block) []string {
 	pad := strings.Repeat(" ", gutter)
 	var out []string
 	if summary != "" {
+		lead := t.Fg(t.Palette.Success).Render(t.Glyphs.Check) + " "
+		if len(ended) == 0 {
+			lead = t.Dim().Render(t.Glyphs.Thought) + " "
+		}
+		if ctx.flat {
+			lead = pad
+		}
 		for _, line := range wrapPlain(summary, ctx.width-gutter) {
-			out = append(out, pad+t.Dim().Render(line))
+			out = append(out, lead+countsOf(t, line))
+			lead = pad
 		}
 	}
 	if ctx.showThinking {
@@ -210,6 +223,61 @@ func drawLooked(ctx renderContext, blocks []*block) []string {
 		}
 	}
 	return out
+}
+
+// countsOf is a summary with its numbers, and what stands between backticks, brighter than the words
+// around them: how much was done and to what is what the eye looks for.
+func countsOf(t *theme.Theme, line string) string {
+	var b strings.Builder
+	for i, part := range strings.Split(line, "`") {
+		if i%2 == 1 {
+			b.WriteString(t.Fg(t.Palette.Code).Render(part))
+			continue
+		}
+		for part != "" {
+			n := strings.IndexAny(part, "0123456789")
+			if n < 0 {
+				n = len(part)
+			}
+			if n > 0 {
+				b.WriteString(t.Dim().Render(part[:n]))
+			}
+			part = part[n:]
+			// "12s" and "1m" are one figure.
+			if n = len(part) - len(strings.TrimLeft(strings.TrimLeft(part, "0123456789"), "smh")); n > 0 {
+				b.WriteString(t.Bold().Render(part[:n]))
+				part = part[n:]
+			}
+		}
+	}
+	return b.String()
+}
+
+// didOne says what a single call did by name, where "ran 1 command" would say less in as many words.
+// The name stands between backticks, for countsOf; "" leaves it to the tally.
+func didOne(c *toolCall, cwd string, width int) string {
+	_, arg := toolTitle(c.name, c.input, cwd)
+	verb := ""
+	switch kindOf(c.name) {
+	case kindShell:
+		verb = "Ran"
+	case kindRead:
+		verb = "Read"
+	case kindFetch:
+		verb = "Fetched"
+	case kindWeb:
+		verb, arg = "Searched the web for", stringArg(c.input, "query")
+	case kindSearch:
+		verb, arg = "Searched for", firstOf(stringArg(c.input, "pattern"), stringArg(c.input, "query"))
+	case kindSkill:
+		verb = "Read the skill"
+	}
+	arg = oneLine(strings.ReplaceAll(arg, "`", "'"))
+	if verb == "" || arg == "" {
+		return ""
+	}
+	// A third of the line is kept for the time it may have taken to think before.
+	return verb + " `" + ansi.Truncate(arg, max(width-len(verb)-24, 12), "…") + "`"
 }
 
 // failureLine is one failed call: what it was, and the first line of why. The rest is in the detailed
@@ -289,7 +357,11 @@ func drawLooking(ctx renderContext, blocks []*block) []string {
 		elapsed += fmt.Sprintf(" %s +%d done", t.Glyphs.Separator, done)
 	}
 	room := max(ctx.width-gutter-ansi.StringWidth(elapsed), 10)
-	out := []string{strings.Repeat(" ", gutter) + style.Render(ansi.Truncate(head, room, t.Glyphs.Ellipsis)) + t.Dim().Render(elapsed)}
+	lead := liveBullet(ctx) + " "
+	if ctx.flat {
+		lead = strings.Repeat(" ", gutter)
+	}
+	out := []string{lead + style.Render(ansi.Truncate(head, room, t.Glyphs.Ellipsis)) + t.Dim().Render(elapsed)}
 	inner := max(ctx.width-resultIndent, 10)
 	for i, c := range running {
 		if i == collapsedRows {
@@ -297,14 +369,15 @@ func drawLooking(ctx renderContext, blocks []*block) []string {
 			break
 		}
 		_, arg := toolTitle(c.name, c.input, ctx.cwd)
+		sign := ""
 		if kindOf(c.name) == kindShell {
-			arg = "$ " + arg
+			sign = t.Fg(t.Palette.ShellBorder).Render("$") + " "
 		}
 		prefix := hangPrefix(ctx)
 		if i > 0 {
 			prefix = strings.Repeat(" ", resultIndent)
 		}
-		out = append(out, prefix+t.Dim().Render(ansi.Truncate(arg, inner, t.Glyphs.Ellipsis)))
+		out = append(out, prefix+ansi.Truncate(sign+t.Fg(t.Palette.Code).Render(arg), inner, t.Glyphs.Ellipsis))
 	}
 	if len(running) == 1 && !first.finished {
 		if first.progress != "" {

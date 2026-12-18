@@ -1,12 +1,12 @@
-
- ▚▖ ▟▙ ▗▞  Daedalus
- ▝▜▛▘▝▜▛▘  claude-sonnet · http://127.0.0.1:8765
-   ▜▄▄▛    /work/project
+╭─ Daedalus ───────────────────────────────────────────────────────────────╮
+│                                                                          │
+│   ▚▖ ▟▙ ▗▞   claude-sonnet · medium · http://127.0.0.1:8765              │
+│   ▝▜▛▘▝▜▛▘   /work/project                                               │
+│     ▜▄▄▛     / commands  @ files  ! shell  ? shortcuts                   │
+│                                                                          │
+╰──────────────────────────────────────────────────────────────────────────╯
 
 ❯ refactor the store
-
-
-
 
 
 
@@ -21,4 +21,4 @@
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 ❯ Press up to edit queued messages
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  ⏵⏵ auto mode on · esc to interrupt                              claude-sonnet · medium · 91% left
+  ⏵⏵ auto mode on · esc to interrupt               claude-sonnet · medium · $0.14 · ▰▰▰▰▰▱ 91% left

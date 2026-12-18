@@ -1,11 +1,14 @@
-
- ▚▖ ▟▙ ▗▞  Daedalus
- ▝▜▛▘▝▜▛▘  claude-sonnet · http://127.0.0.1:8765
-   ▜▄▄▛    /work/project
+╭─ Daedalus ───────────────────────────────────────────────────────────────╮
+│                                                                          │
+│   ▚▖ ▟▙ ▗▞   claude-sonnet · medium · http://127.0.0.1:8765              │
+│   ▝▜▛▘▝▜▛▘   /work/project                                               │
+│     ▜▄▄▛     / commands  @ files  ! shell  ? shortcuts                   │
+│                                                                          │
+╰──────────────────────────────────────────────────────────────────────────╯
 
 ❯ run the whole suite
 
-  Ran 1 command
+✔ Ran go test ./...
 
 ● All 20 packages pass.
 
@@ -25,10 +28,7 @@
 
 
 
-
-
-
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 ❯
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  ⏵⏵ auto mode on · shift+tab to cycle                            claude-sonnet · medium · 91% left
+  ⏵⏵ auto mode on · shift+tab to cycle             claude-sonnet · medium · $0.14 · ▰▰▰▰▰▱ 91% left

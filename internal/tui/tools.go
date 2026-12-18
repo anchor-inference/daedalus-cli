@@ -81,7 +81,20 @@ func pathArg(input map[string]any) string {
 			return v
 		}
 	}
-	return ""
+	// Several edits in one call name their files one by one; those of one file are named by it.
+	path := ""
+	edits, _ := input["edits"].([]any)
+	for _, e := range edits {
+		edit, _ := e.(map[string]any)
+		switch p := pathArg(edit); {
+		case p == "" || p == path:
+		case path != "":
+			return ""
+		default:
+			path = p
+		}
+	}
+	return path
 }
 
 // mcpParts splits an MCP tool's name into its server and the tool.
