@@ -30,7 +30,7 @@ func (s *session) show(ctx context.Context, request tui.StartRequest, plain bool
 		newer = newRelease(ctx)
 	}
 	if plain {
-		p := &app.Plain{Backend: shown, Cwd: s.cwd, In: in, Out: out}
+		p := &app.Plain{Backend: shown, Cwd: s.cwd, In: in, Out: app.Safe(out)}
 		if err := p.Run(ctx, request); err != nil {
 			return err
 		}

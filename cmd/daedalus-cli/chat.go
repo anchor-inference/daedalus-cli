@@ -268,6 +268,10 @@ func cmdMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	}
 	if c.print {
+		stdout := stdout
+		if isTerminalWriter(stdout) {
+			stdout = app.Safe(stdout)
+		}
 		h := &app.Headless{Backend: s.Backend, Format: format, Stdout: stdout, Stderr: stderr, Verbose: c.verbose, Request: request}
 		if messages {
 			return h.RunStream(ctx, stdin)

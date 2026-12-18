@@ -333,7 +333,7 @@ func (p *Plain) draw(ev tui.Event) {
 			}
 		}
 	case tui.PlanProposed:
-		fmt.Fprintf(w, "\nThe plan:\n\n%s\n\n  y = approve and start · n = close it · or type what to change\n", e.Plan.Text)
+		fmt.Fprintf(w, "\nThe plan:\n\n%s\n\n  y = approve and go on in auto mode · n = close it · or type what to change\n", e.Plan.Text)
 	case tui.FileChanged:
 		fmt.Fprint(w, changed(e.Change))
 	case tui.MessageDiscarded:
