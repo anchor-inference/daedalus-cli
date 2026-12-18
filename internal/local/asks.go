@@ -119,7 +119,7 @@ func (b *Backend) toolCall(ctx context.Context, c engine.ToolCall) engine.ToolRe
 			return refusal(err.Error())
 		}
 	}
-	p.Call.Hook, p.Call.Granted, p.Call.Limit = c.Hook, c.Granted, limit(c)
+	p.Call.Hook, p.Call.Granted, p.Call.Limit = c.Hook, append(p.Call.Granted, c.Granted...), limit(c)
 	if p.First != nil {
 		first := *p.First
 		first.Hook, first.Limit = c.Hook, limit(c)
@@ -138,6 +138,9 @@ func (b *Backend) toolCall(ctx context.Context, c engine.ToolCall) engine.ToolRe
 	if !said.allowed {
 		return refusal(said.text)
 	}
+	if said.person && p.Agreed != nil {
+		p.Agreed()
+	}
 	p = rewritten
 	if said.input != nil {
 		// A hook put another input in its place. It allowed the call, which no deny rule has to accept.
@@ -150,6 +153,7 @@ func (b *Backend) toolCall(ctx context.Context, c engine.ToolCall) engine.ToolRe
 		}
 	}
 	r := p.Run(ctx)
+	r.Text = b.opt.Secrets.Clean(r.Text) // a component's tool knows nothing of them
 	out := engine.ToolResult{IsError: r.IsError, Meta: map[string]any{}}
 	if said.text != "" {
 		r.Text += "\n\nThe person allowed this and said: " + said.text
@@ -216,6 +220,8 @@ type word struct {
 	allowed bool
 	text    string
 	input   map[string]any
+	// person says that it was their yes, and not a rule's.
+	person bool
 }
 
 // permit decides about a call: by the rules, by a hook, by the person.
@@ -294,7 +300,7 @@ func (b *Backend) permit(ctx context.Context, call permission.Call, q question) 
 		b.remember(v)
 	}
 	b.emit(tui.PermissionResolved{ID: request.ID, Decision: "allow"})
-	return word{allowed: true, text: feedback}
+	return word{allowed: true, text: feedback, person: true}
 }
 
 // judge settles what needs nobody.

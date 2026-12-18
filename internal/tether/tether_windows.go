@@ -16,6 +16,9 @@ func Start() (*Tether, error) { return nil, nil }
 // Hold does nothing.
 func (t *Tether) Hold(int) func() { return func() {} }
 
+// HoldFolder does nothing.
+func (t *Tether) HoldFolder(string) func() { return func() {} }
+
 // Close does nothing.
 func (t *Tether) Close() {}
 
