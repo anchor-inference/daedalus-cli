@@ -51,6 +51,7 @@ var builtins = []Command{
 	{Name: "statusline", Description: "Set the command that draws your own line under the prompt", Args: "[command | off]"},
 	{Name: "keybindings", Description: "Open your keybindings.json"},
 	{Name: "vim", Description: "Switch vim editing in the prompt on or off"},
+	remoteBuiltin,
 	{Name: "login", Description: "Add a provider's key, or pair this terminal"},
 	{Name: "exit", Description: "Leave", Aliases: []string{"quit"}},
 }
@@ -252,6 +253,8 @@ func (m *Model) runSlash(line string) tea.Cmd {
 			text = "Vim editing is on; esc goes to NORMAL"
 		}
 		return tea.Batch(m.savePrefs(), m.answer(line, text))
+	case remoteBuiltin.Name:
+		return m.remoteCommand(args)
 	case "login":
 		return m.openLogin()
 	case "exit":

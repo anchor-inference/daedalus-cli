@@ -133,6 +133,7 @@ Flags of a conversation:
   --fork-session                  with -c or -r: go on in a copy
   --no-session-persistence        keep nothing of the conversation
   -n, --name TITLE                name the conversation
+  --remote-control [NAME]         show the conversation in the Daedalus app and answer it there (--rc)
   --plain                         line mode instead of the full screen
 
 A Daedalus server instead of this machine: the agent runs there, its tools here.
@@ -305,6 +306,13 @@ func permute(fs *flag.FlagSet, args []string) []string {
 		if f == nil {
 			continue
 		}
+		if _, ok := f.Value.(*optional); ok {
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				flags[len(flags)-1] = a + "=" + args[i+1]
+				i++
+			}
+			continue
+		}
 		if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && bf.IsBoolFlag() {
 			continue
 		}
@@ -316,6 +324,22 @@ func permute(fs *flag.FlagSet, args []string) []string {
 	// What followed a `--` may look like a flag and is none.
 	return append(append(flags, "--"), rest...)
 }
+
+// optional is a flag that may stand alone or take a value after it. Package flag has only one of the two,
+// so permute joins the value to the flag.
+type optional struct{ value *string }
+
+func (o *optional) String() string { return "" }
+
+func (o *optional) Set(s string) error {
+	if s == "true" {
+		s = "" // how package flag says that the flag stood alone
+	}
+	o.value = &s
+	return nil
+}
+
+func (o *optional) IsBoolFlag() bool { return true }
 
 func signalContext() (context.Context, context.CancelFunc) {
 	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

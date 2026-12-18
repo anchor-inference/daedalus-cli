@@ -275,7 +275,7 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 	writeJSON(w, 200, map[string]any{"device": map[string]any{"id": dev, "name": "test-device", "connected": connected},
-		"server": map[string]any{"version": "test", "contract": 1}, "sessions": ids})
+		"server": map[string]any{"version": "test", "contract": 2}, "sessions": ids})
 }
 
 func (s *Server) putGuard(w http.ResponseWriter, r *http.Request) {

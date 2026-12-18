@@ -19,11 +19,11 @@
 
 
 
-❯ /copy [N]                Copy the last answer, or the Nth from the end
-  /usage                   Show tokens and cost by model
-  /config                  Change the settings
-  /compact [what to keep]  Summarise the conversation to make room
-  /context                 Show what fills the context window
+❯ /copy [N]                     Copy the last answer, or the Nth from the end
+  /usage                        Show tokens and cost by model
+  /config                       Change the settings
+  /compact [what to keep]       Summarise the conversation to make room
+  /context                      Show what fills the context window
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 ❯ /co
 ────────────────────────────────────────────────────────────────────────────────────────────────────

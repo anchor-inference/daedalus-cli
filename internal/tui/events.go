@@ -129,6 +129,8 @@ func (m *Model) applyEvent(event Event, replay bool) tea.Cmd {
 		if closed && e.Via != "" && e.Via != "cli" {
 			m.flash("Answered in the " + e.Via)
 		}
+	case RemoteChanged:
+		m.remoteChanged(e.Status)
 	case QuestionAsked:
 		if replay {
 			return nil
@@ -136,10 +138,13 @@ func (m *Model) applyEvent(event Event, replay bool) tea.Cmd {
 		m.openQuestion(e.Question)
 		return m.notify("A question is waiting")
 	case QuestionResolved:
-		m.dropAsk(func(d dialog) bool {
+		open := m.dropAsk(func(d dialog) bool {
 			q, ok := d.(*questionDialog)
 			return ok && q.question.ID == e.ID
 		})
+		if open && e.Via != "" && e.Via != "cli" {
+			m.flash("Answered in the " + e.Via)
+		}
 	case PlanProposed:
 		if replay {
 			return nil

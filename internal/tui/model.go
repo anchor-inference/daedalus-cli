@@ -49,6 +49,8 @@ type Options struct {
 	Platform string
 	Store    Store
 	Start    StartRequest
+	// Remote, when set, turns remote control on at the start; the text is the session's name, or empty.
+	Remote *string
 	// Now is the clock; tests fix it so frames are reproducible.
 	Now func() time.Time
 	// Editor is the external editor for Ctrl+G; empty reads $VISUAL and $EDITOR.
@@ -304,7 +306,7 @@ func (m *Model) now() time.Time { return m.options.Now() }
 
 // Init starts the session and the event reader.
 func (m *Model) Init() tea.Cmd {
-	cmds := []tea.Cmd{m.startSession(m.options.Start), m.readEvents(), m.detectBranch(), m.loadCommands(), m.loadModels()}
+	cmds := []tea.Cmd{m.startSession(m.options.Start), m.readEvents(), m.detectBranch(), m.loadCommands(), m.loadModels(), m.startRemote()}
 	if m.options.Dark == nil {
 		cmds = append(cmds, tea.RequestBackgroundColor)
 	}
@@ -438,6 +440,8 @@ func (m *Model) animatedDialog() bool {
 		return d.waiting
 	case *providerDialog:
 		return d.checking
+	case *remoteDialog:
+		return m.remoteWaiting()
 	}
 	return false
 }
@@ -559,6 +563,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case commitMsg:
 		m.commitPending = false
 		return m, m.commit()
+	case remoteMsg:
+		return m, msg(m)
 	case loadMsg:
 		asker := m.dialog
 		return m, func() tea.Msg {

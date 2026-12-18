@@ -35,6 +35,9 @@ type session struct {
 	// local is the same backend when the agent runs on this machine.
 	local *local.Backend
 	end   func()
+	// remote is --remote-control with its name, nil without it; globals say where to connect.
+	remote  *string
+	globals globals
 }
 
 func (s *session) Close() { s.end() }

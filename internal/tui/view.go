@@ -778,7 +778,9 @@ func (m *Model) footerRow() string {
 	if label := m.connLabel(); label != "" {
 		parts = append(parts, label)
 	}
-	parts = append(parts, m.footerMarks()...)
+	if mark := m.remoteMark(); mark != "" {
+		parts = append(parts, mark)
+	}
 	if label := m.jobsLabel(); label != "" {
 		parts = append(parts, t.Dim().Render(label), t.Dim().Render("↓ to manage"))
 	}
@@ -806,9 +808,6 @@ func (m *Model) footerRow() string {
 	}
 	return joinEnds(left, m.contextMeter()+" ", m.width)
 }
-
-// footerMarks are the marks of features that stay on for the session.
-func (m *Model) footerMarks() []string { return nil }
 
 func (m *Model) jobsLabel() string {
 	shells, agents := m.runningJobs(), 0

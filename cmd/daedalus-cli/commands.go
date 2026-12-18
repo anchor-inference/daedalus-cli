@@ -418,8 +418,8 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return app.ExitCodeFor(err)
 	}
-	if me.Server.Contract != device.Protocol {
-		check("contract", fmt.Errorf("the server speaks contract %d, this client %d", me.Server.Contract, device.Protocol), "")
+	if me.Server.Contract != device.Contract {
+		check("contract", fmt.Errorf("the server speaks contract %d, this client %d", me.Server.Contract, device.Contract), "")
 	} else {
 		check("contract", nil, strconv.Itoa(me.Server.Contract))
 	}
