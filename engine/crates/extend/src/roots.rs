@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, PoisonError, RwLock};
 
 use serde_json::{Map, Value};
 
@@ -16,9 +17,48 @@ pub struct Roots {
     /// `None` when the account has no home: then nothing is read from `~/.claude`.
     pub home: Option<PathBuf>,
     pub env: Env,
-    /// What the client handed over at `initialize`: a web search key may be kept there.
-    pub credentials: BTreeMap<String, String>,
+    pub credentials: Keys,
     pub command_line: CommandLine,
+}
+
+/// What the client handed over: the keys of providers by their id, those of search services as
+/// `search:<id>`. Every copy is the same one, so a key given in the middle of a conversation counts
+/// from the next request on.
+#[derive(Clone, Default)]
+pub struct Keys(Arc<RwLock<BTreeMap<String, String>>>);
+
+impl Keys {
+    pub fn get(&self, name: &str) -> Option<String> {
+        let keys = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        keys.get(name).cloned()
+    }
+
+    /// `None` forgets it.
+    pub fn set(&self, name: &str, key: Option<String>) {
+        let mut keys = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        match key {
+            Some(key) => keys.insert(name.to_owned(), key),
+            None => keys.remove(name),
+        };
+    }
+
+    pub fn all(&self) -> BTreeMap<String, String> {
+        let keys = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        keys.clone()
+    }
+}
+
+impl From<BTreeMap<String, String>> for Keys {
+    fn from(keys: BTreeMap<String, String>) -> Self {
+        Self(Arc::new(RwLock::new(keys)))
+    }
+}
+
+/// The names only, as with the others.
+impl fmt::Debug for Keys {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_set().entries(self.all().keys()).finish()
+    }
 }
 
 /// What the person gave for this one run. It outweighs every file, and it is their own word: it
@@ -94,6 +134,8 @@ pub enum Scope {
     Builtin,
     /// The person's, in every project.
     User,
+    /// Of a package the person installed, after they saw what it brings.
+    Package,
     /// Checked in with the project.
     Project,
     /// The person's own, for this project alone.

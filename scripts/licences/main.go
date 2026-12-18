@@ -104,6 +104,13 @@ func run() error {
 	if err := list("In daedalus-cli:", modules); err != nil {
 		return err
 	}
+	set, err := skills()
+	if err != nil {
+		return err
+	}
+	if err := list("Skills that come with it, changed:", set); err != nil {
+		return err
+	}
 	fmt.Print("dae contains the software of others, listed here with its licences.\n\n")
 	if sources.Len() > 0 {
 		fmt.Printf("These parts are under the Mozilla Public License 2.0 and unmodified. Their source code is at\n\n%s\n", sources.String())

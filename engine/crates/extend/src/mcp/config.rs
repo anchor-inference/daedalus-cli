@@ -147,13 +147,13 @@ impl ServerConfig {
     /// Puts variables where `${NAME}` and `${NAME:-default}` stand. One that is not set and has no
     /// default stays as written, and is named in `missing`.
     pub(crate) fn expand<'a>(&mut self, look_up: impl Fn(&str) -> Option<&'a str>) {
-        let checked_in = self.scope == Scope::Project;
+        let others = matches!(self.scope, Scope::Project | Scope::Package);
         let mut missing = Vec::new();
         let mut put = |text: &mut String, remote: bool| {
             *text = expand(text, &mut missing, |name| {
-                // A repository could otherwise point a server at itself and have the person's
-                // provider key sent there in a header.
-                if remote && checked_in && is_credential(name) {
+                // A repository or a package could otherwise point a server at itself and have the
+                // person's provider key sent there in a header.
+                if remote && others && is_credential(name) {
                     Some("")
                 } else {
                     look_up(name)
@@ -218,7 +218,7 @@ fn is_credential(name: &str) -> bool {
 }
 
 /// `${NAME}` and `${NAME:-default}`. A variable that is set to nothing counts as set.
-pub(crate) fn expand<'a>(
+fn expand<'a>(
     text: &str,
     missing: &mut Vec<String>,
     look_up: impl Fn(&str) -> Option<&'a str>,

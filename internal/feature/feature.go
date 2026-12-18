@@ -125,6 +125,18 @@ type Installer interface {
 	Remove(ctx context.Context) error
 }
 
+// Call asks the engine one thing; result may be nil.
+type Call func(ctx context.Context, method string, params map[string]any, result any) error
+
+// Engined is a feature whose work the engine does, with keys the feature keeps.
+type Engined interface {
+	// Keys are what an engine is started with, by the names it knows them under.
+	Keys() map[string]string
+	// Attach hands over the way to the engine of the conversation, before anything is asked. Without it
+	// the feature starts an engine of its own.
+	Attach(call Call)
+}
+
 // Session is the conversation a toolbox belongs to.
 type Session struct {
 	// ID is its id, empty until the engine has opened it.
@@ -145,6 +157,8 @@ type Session struct {
 	// the end of the turn that reads it. display is what the screen shows in place of the text. how is
 	// completed, interrupted, failed or limit; leaving the conversation is an interruption.
 	Turn func(ctx context.Context, text, display string) (how string, err error)
+	// Reload makes the conversation take up skills and packages that were installed or removed.
+	Reload func(ctx context.Context) error
 	// Notice shows the person a line.
 	Notice func(text string)
 	Log    *slog.Logger

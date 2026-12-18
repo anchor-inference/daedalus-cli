@@ -562,14 +562,14 @@ func TestASkillIsSwitchedOffAndOn(t *testing.T) {
 	h.key("space")
 	h.golden("skills")
 	h.key("esc")
-	h.typeText("/rev")
-	h.lacks("Review the changes on this branch")
+	h.typeText("/rel")
+	h.lacks("Draft release notes")
 	h.key("esc", "ctrl+u")
 	h.typeText("/skills")
 	h.key("enter", "enter")
 	h.contains("Skills")
 	h.key("space", "enter")
-	if got := h.m.editor.Value(); got != "/review " {
+	if got := h.m.editor.Value(); got != "/release-notes " {
 		t.Fatalf("the prompt is %q", got)
 	}
 }

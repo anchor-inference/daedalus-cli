@@ -8,8 +8,11 @@ import (
 	"github.com/anchor-inference/daedalus-cli/internal/memory"
 	"github.com/anchor-inference/daedalus-cli/internal/programs"
 	"github.com/anchor-inference/daedalus-cli/internal/schedules"
+	"github.com/anchor-inference/daedalus-cli/internal/searxng"
 	"github.com/anchor-inference/daedalus-cli/internal/secrets"
 	"github.com/anchor-inference/daedalus-cli/internal/service"
+	"github.com/anchor-inference/daedalus-cli/internal/skills"
+	"github.com/anchor-inference/daedalus-cli/internal/websearch"
 )
 
 // Places are what the features are made with.
@@ -28,5 +31,8 @@ func All(p Places) []feature.Feature {
 		schedules.New(background, p.ConfigDir),
 		memory.Feature{Config: feature.Config{Dir: p.ConfigDir}},
 		Secrets{Keeper: p.Secrets},
+		skills.Feature{Store: skills.Store{ConfigDir: p.ConfigDir, DataDir: p.DataDir}},
+		websearch.New(p.ConfigDir, p.DataDir, p.Version, p.Store),
+		searxng.New(p.DataDir),
 	}
 }

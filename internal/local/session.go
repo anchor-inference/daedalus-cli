@@ -308,24 +308,6 @@ func (b *Backend) Commands(ctx context.Context) ([]tui.Command, error) {
 	return out, nil
 }
 
-func (b *Backend) Skills(ctx context.Context) ([]tui.SkillInfo, error) {
-	var found struct {
-		Skills []engine.SkillInfo `json:"skills"`
-	}
-	if err := b.call(ctx, "skills.list", nil, &found); err != nil {
-		return nil, err
-	}
-	out := make([]tui.SkillInfo, 0, len(found.Skills))
-	for _, s := range found.Skills {
-		out = append(out, tui.SkillInfo{Name: s.Name, Description: s.Description, Scope: s.Scope, Source: s.Path, Enabled: s.Enabled, Typed: s.Typed})
-	}
-	return out, nil
-}
-
-func (b *Backend) EnableSkill(ctx context.Context, name string, enabled bool) error {
-	return b.call(ctx, "skills.set_enabled", map[string]any{"name": name, "enabled": enabled}, nil)
-}
-
 func (b *Backend) RunCommand(ctx context.Context, line string) error {
 	name, args, _ := strings.Cut(strings.TrimPrefix(strings.TrimSpace(line), "/"), " ")
 	return b.call(ctx, "command.run", map[string]any{"name": name, "args": strings.TrimSpace(args), "client_id": b.newID("command")}, nil)

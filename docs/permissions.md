@@ -14,7 +14,8 @@ to do, except that plan mode is announced to it. A subagent's definition may nam
 
 In every mode it asks before it reads or changes files outside the folder (`--add-dir` and `/add-dir`
 add another), changes protected files (`.git`, shell profiles, its own settings), reads files that
-usually hold keys, or starts a program that acts on the whole machine. Deny rules always hold.
+usually hold keys, or starts a program that acts on the whole machine, among them `dae` itself when it
+installs a skill, a package or an MCP server. Deny rules always hold.
 `--dangerously-skip-permissions` is the only way to no questions at all; deny rules hold there too.
 
 **This is not a sandbox.** For the file tools the answer is exact. For a shell command it is a reading of

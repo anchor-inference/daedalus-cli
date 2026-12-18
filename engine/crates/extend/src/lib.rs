@@ -16,6 +16,7 @@ mod hooks;
 mod host;
 mod instructions;
 mod mcp;
+mod packages;
 mod process;
 mod roots;
 mod rules;
@@ -33,9 +34,9 @@ pub use hooks::{
 pub use host::{Ask, Fork, Gate, Host, Search, Verdict};
 pub use instructions::{Beside, InstructionFile};
 pub use mcp::{McpHub, ServerConfig, ServerInfo, ServerState, Toolbox, Transport};
-pub use roots::{CommandLine, Env, Notice, Roots, Scope};
+pub use roots::{CommandLine, Env, Keys, Notice, Roots, Scope};
 pub use skills::{Expand, Expanded, Kind, SKILL_METADATA_KEY, Skill};
-pub use web::{SearchConfig, WebConfig};
+pub use web::{Answered, Own, Searcher, Services, TimeRange, WebConfig};
 
 use instructions::Instructions;
 use roots::{Reader, folders, tidy};
@@ -49,10 +50,12 @@ pub struct Extensions {
     notices: Mutex<Vec<Notice>>,
     instructions: Mutex<Instructions>,
     skills: Mutex<Skills>,
-    agents: Vec<AgentDefinition>,
+    agents: Mutex<Vec<AgentDefinition>>,
+    trusted: bool,
+    reader: Reader,
     hooks: Arc<Hooks>,
     mcp: Arc<McpHub>,
-    search: Option<web::Engine>,
+    searcher: Arc<Searcher>,
 }
 
 /// A line of the person's menu: `commands.list`.
@@ -74,11 +77,14 @@ impl Extensions {
     /// `trusted` says the person has vouched for the folder. Without it the project contributes
     /// text alone: no hooks, servers, variables or permission rules, and no file from outside it.
     pub fn load(roots: Roots, trusted: bool) -> Arc<Self> {
+        let mut unread = Vec::new();
+        let packages = packages::load(&roots, &mut unread);
         let config::Loaded {
             config,
             mut notices,
             project_dir,
-        } = config::load(&roots, trusted);
+        } = config::load(&roots, trusted, &packages);
+        notices.extend(unread);
         let reader = Reader::new(&folders(&roots.cwd)[0], trusted);
         let instructions = Instructions::load(
             &roots,
@@ -86,8 +92,8 @@ impl Extensions {
             &config.instruction_excludes,
             &mut notices,
         );
-        let skills = Skills::load(&roots, reader.clone(), trusted, &mut notices);
-        let agents = agents::load(&roots, &reader, trusted, &mut notices);
+        let skills = Skills::load(&roots, reader.clone(), trusted, &packages, &mut notices);
+        let agents = agents::load(&roots, &reader, trusted, &packages, &mut notices);
         let hooks = Hooks::new(
             config.hooks.clone(),
             &project_dir,
@@ -95,21 +101,19 @@ impl Extensions {
             &config.env,
         );
         let mcp = McpHub::new(&config, &roots, &project_dir);
-        let search = web::Engine::choose(&config, &roots).unwrap_or_else(|why| {
-            let path = roots.config_dir.join("config.json");
-            notices.push(Notice::new(&path, None, format!("{why}: not used")));
-            None
-        });
+        let searcher = Arc::new(Searcher::new(&roots, &config.env));
         Arc::new(Self {
             project_dir,
             config,
             notices: Mutex::new(notices),
             instructions: Mutex::new(instructions),
             skills: Mutex::new(skills),
-            agents,
+            agents: Mutex::new(agents),
+            trusted,
+            reader,
             hooks: Arc::new(hooks),
             mcp,
-            search,
+            searcher,
             roots,
         })
     }
@@ -185,10 +189,72 @@ impl Extensions {
         held(&self.skills).list().to_vec()
     }
 
-    /// Turns a skill on or off, for this folder and from now on. What the system prompt of a running
+    /// Turns a skill on or off from now on: one of the project for this folder, any other everywhere. What the system prompt of a running
     /// conversation lists stays as it is, so that its cache does; one that is off does not start.
     pub fn set_skill(&self, name: &str, on: bool) -> Result<(), String> {
         held(&self.skills).set(name, on)
+    }
+
+    /// Reads skills, agents and packages again, because something was installed, changed or taken
+    /// away. What a package that is gone or off brought ends at once: its hooks are not called and its
+    /// servers stop. The rest of the configuration holds still, since the conversation began with it.
+    ///
+    /// Returns what is new, for the model; its system prompt stays as it is.
+    pub fn reload(&self) -> Option<String> {
+        let mut notices = Vec::new();
+        let packages = packages::load(&self.roots, &mut notices);
+        let config::Loaded { config, .. } = config::load(&self.roots, self.trusted, &packages);
+        self.hooks.replace_packaged(&config.hooks);
+        self.mcp.replace_packaged(&config.mcp_servers);
+        let mut skills = Skills::load(
+            &self.roots,
+            self.reader.clone(),
+            self.trusted,
+            &packages,
+            &mut notices,
+        );
+        let agents = agents::load(
+            &self.roots,
+            &self.reader,
+            self.trusted,
+            &packages,
+            &mut notices,
+        );
+        held(&self.notices).extend(notices);
+
+        let new_skills = {
+            let mut before = held(&self.skills);
+            let new = skills.since(&before);
+            *before = skills;
+            new
+        };
+        let before = std::mem::replace(&mut *held(&self.agents), agents.clone());
+        let mut parts = Vec::new();
+        if !new_skills.is_empty() {
+            let lines: Vec<String> = new_skills
+                .iter()
+                .map(|skill| skills::line(skill, usize::MAX))
+                .collect();
+            // A conversation that began without any skill has no tool to load one with.
+            let first = new_skills[0].path.display();
+            parts.push(format!(
+                "New skills can be used from now on, with the Skill tool (without that tool, read the \
+                 file itself, such as {first}):\n{}",
+                lines.join("\n")
+            ));
+        }
+        let new_agents: Vec<String> = agents
+            .iter()
+            .filter(|it| !before.iter().any(|was| was.name == it.name))
+            .map(|it| format!("- {}: {}", it.name, it.description))
+            .collect();
+        if !new_agents.is_empty() {
+            parts.push(format!(
+                "New agents for the Task tool:\n{}",
+                new_agents.join("\n")
+            ));
+        }
+        (!parts.is_empty()).then(|| parts.join("\n\n"))
     }
 
     /// What the person can type after a slash.
@@ -251,18 +317,15 @@ impl Extensions {
     }
 
     pub fn agents(&self) -> Vec<AgentDefinition> {
-        self.agents.clone()
+        held(&self.agents).clone()
     }
 
     /// An agent by its name, in whatever case: models write both `Explore` and `explore`.
     pub fn agent(&self, name: &str) -> Option<AgentDefinition> {
-        let exact = self.agents.iter().find(|agent| agent.name == name);
+        let agents = held(&self.agents);
+        let exact = agents.iter().find(|agent| agent.name == name);
         exact
-            .or_else(|| {
-                self.agents
-                    .iter()
-                    .find(|it| it.name.eq_ignore_ascii_case(name))
-            })
+            .or_else(|| agents.iter().find(|it| it.name.eq_ignore_ascii_case(name)))
             .cloned()
     }
 
@@ -272,12 +335,6 @@ impl Extensions {
 
     pub fn mcp(&self) -> Arc<McpHub> {
         self.mcp.clone()
-    }
-
-    /// Whether the person set up a search service. Otherwise `WebSearch` asks the host, and is of
-    /// use only with a model whose provider searches.
-    pub fn searches(&self) -> bool {
-        self.search.is_some()
     }
 
     /// `Skill` when there is one the model may start, `WebFetch` and `WebSearch`.
@@ -298,8 +355,9 @@ impl Extensions {
             host.clone(),
             allowed,
             &self.roots.env,
+            self.searcher.clone(),
         )));
-        tools.push(Arc::new(web::WebSearch::new(host, self.search.clone())));
+        tools.push(Arc::new(web::WebSearch::new(host, self.searcher.clone())));
         tools
     }
 

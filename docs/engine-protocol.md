@@ -42,9 +42,11 @@ Errors use JSON-RPC's `error` with a `code`, a `message` a person can read, and 
 | Method | Params → result |
 |---|---|
 | `initialize` | `{protocol: 1, client: {name, version, pid}, config_dir, data_dir, log_file?, credentials: {<provider id>: <key>}}` → `{protocol: 1, engine: {version, core_version}}`. `client.name` is how another process is told who holds a session: `dae`, or what a run nobody sits at is called |
-| `credentials.set` | `{provider, key}` (`key: null` forgets it) → `{}` |
+| `credentials.set` | `{provider, key}` (`key: null` forgets it) → `{}`. The key of a search service is that of `search:<id>`, here and in `credentials` of `initialize` |
 | `providers.list` | → `{providers: [{id, label, wire, configured, env, key_url, group, sign_in, note}]}`: every provider that could be used, and whether it has a credential. `group` is `plan`, `api` or `local`. With `sign_in` (`chatgpt`) the client signs the person in and hands over the access token as the key, again whenever it has a new one. Local servers are asked first, for at most a second and a half |
 | `providers.check` | `{provider, key?}` → `{ok, models?, error?}`: one cheap authenticated request; `models` is how many the provider lists, where it says |
+| `web.services` | → `{services: [{id, label, needs, key_url, variable, reads, ready, on, from, address, worked, fault}], reader}`: the search services, those that can be asked first and in their order. `needs` is `key`, `nothing`, `address` or `model`; `from` says where the key or the address is from: `stored`, `settings`, `installed` or the name of a variable; `fault` is `{why, at, until}` |
+| `web.search` | `{query, time_range?, allowed_domains?, blocked_domains?, service?, key?, session_id?}` → `{id, label, ms, results: [{title, url, snippet, date}], text, remark, passed: [{id, label, why, new, rest}]}`: a search as the agent would make it. With `service` only that one is asked; `key` is tried in place of its own and not kept. `text` is the report of the model's own search, in place of `results` |
 | `models.list` | `{session_id?}` → `{default, small, models: [Model]}`: the models of configured providers; with a session, of those its folder configures too. Those that list their own are asked again when their list is old, for at most a second and a half |
 | `session.open` | `{cwd, trusted, resume?: <id>, continue?: bool, fork?: bool, model?, effort?, tools: [ToolSpec], append_system_prompt?, headless?, ephemeral?, max_turns?, max_cost_usd?, deadline_ms?, answer_schema?, settings?, mcp_servers?, clean?: bool}` → `{session: SessionInfo, history: [Event], queue, todos, usage, context, goal: Goal \| null, goal_limits: GoalLimits}`. `goal_limits` is what a goal gets that names none. A session belongs to one process at a time: one that is open elsewhere is `busy`, and the message names the holder |
 | `session.close` | `{session_id}` → `{}`: what still runs is interrupted |
@@ -71,8 +73,9 @@ Errors use JSON-RPC's `error` with a `code`, a `message` a person can read, and 
 | `command.run` | `{session_id, name, args, client_id}` → `{}`: expands a custom command or a skill into a prompt and sends it. Commands it holds run as `Bash` calls of the client before it answers. A skill that asks for a conversation of its own runs as a subagent at the start of the turn |
 | `hook.run` | `{session_id, event: "PermissionRequest" \| "Notification", tool_name?, tool_input?, message?, title?, notification_type?}` → `{decision?: "allow" \| "deny", message?, input?}`: the hooks of a moment only the client sees, a question put to the person. It asks before it draws the question |
 | `agents.list`, `hooks.list`, `memory.files` | `{session_id}` → what is loaded and from which file |
-| `skills.list` | `{session_id}` → `{skills: [{name, description, scope, path, enabled, typed}]}`: those that are switched off too. `typed` is false for one that only the model starts |
-| `skills.set_enabled` | `{session_id, name, enabled}` → `{}`: kept per folder. One that is off is not listed for the model, is not in `commands.list` and does not start. The list in the system prompt of a running session stays as it is |
+| `skills.list` | `{session_id}` → `{skills: [{name, description, scope, path, package, enabled, typed}]}`: those that are switched off too. `typed` is false for one that only the model starts, `package` names the one that brought it |
+| `skills.set_enabled` | `{session_id, name, enabled}` → `{}`: kept for all folders when the skill is the person's, comes with `dae` or with a package, and per folder when it is the project's. One that is off is not listed for the model, is not in `commands.list` and does not start. The list in the system prompt of a running session stays as it is |
+| `extensions.reload` | `{session_id}` → `{}`: reads skills, commands, agents and packages again, with the hooks and MCP servers of packages. The next request tells the model what is new; the beginning of the conversation stays as it is |
 | `mcp.list` | `{session_id}` → `{servers: [{name, scope, state, tools, error?, needs_auth}]}` |
 | `mcp.restart`, `mcp.set_enabled`, `mcp.login` | `{session_id, name}`, with `enabled` for the second, kept per folder. `mcp.login` → `{url}`: the client opens it; the engine waits for the browser to come back on a loopback address and reports by `mcp.changed` |
 | `btw.ask` | `{session_id, text}` → `{text}`: a side question answered from the conversation and not added to it |
@@ -80,6 +83,9 @@ Errors use JSON-RPC's `error` with a `code`, a `message` a person can read, and 
 | `goal.set` | `{session_id, text, images?, client_id, context?, limits?: GoalLimits}` → `{goal: Goal}`: the goal replaces the one before, and its message is sent as `turn.send` does with `mode: "auto"`, shown as `/goal <text>`. Without `text` it puts `limits` on the goal there is and sends nothing |
 | `goal.pause`, `goal.resume`, `goal.clear` | `{session_id}` → `{goal: Goal \| null}`. A pause lets the running turn come to its end; `turn.interrupt` cuts it off and pauses too, between two turns as well. `goal.resume` begins a turn with the judge's last next step and counts the limits anew. `goal.clear` forgets the goal |
 | `shutdown` | → `{}`, then the process exits |
+
+The methods of skills, commands, agents, hooks and MCP servers answer without a conversation too: they then take
+`{cwd, trusted}` in the place of `session_id`.
 
 `$/cancel {id}` as a notification cancels a request in flight, in either direction; the cancelled
 request is answered with the reason `cancelled` by whoever was working on it, and the canceller
@@ -151,8 +157,8 @@ single item where a list belongs.
 `Model` is `{id, label, provider, context_window, max_output_tokens, efforts: [string],
 default_effort, images, search, plan, price: {input, output, cache_read, cache_write} | null}`, prices in dollars
 per million tokens. `id` is `<provider>/<model>`. `search` says that the
-provider can search the web itself: `WebSearch` is offered to such a model without a search service in
-the settings, and the search is a request of its own in `usage`. `plan` says that a subscription pays for it.
+provider can search the web itself: `WebSearch` may ask it, and the search is a request of its own in
+`usage`. `plan` says that a subscription pays for it.
 
 `SessionInfo` is `{id, title, cwd, branch, model, effort, created_at}`.
 

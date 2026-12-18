@@ -15,11 +15,16 @@ one; `/login` and `/logout` do the same in a conversation, and `/doctor` shows t
 Then it asks whether the standard settings will do, or you choose what is on and what is installed. `dae setup`
 asks both again, and [`/components`](components.md) changes the second at any time.
 
+The agent searches the web without a key. `/websearch` adds services, puts them in order and tries them:
+[the web](web.md).
+
 In a folder you have not used before it asks whether you trust the project. Until you do, the project's
 own settings can only narrow what is allowed: its allow rules, hooks, variables and MCP servers are left
 out. `-p` never asks; it goes on without them and says so.
 
-`/skills` lists the skills and switches one off or on for the folder, as `/mcp` does with servers. After a
+`/skills` lists the [skills](skills.md), switches one off or on, and installs others. `/packages` does so for
+[packages](packages.md), which bring skills, commands, agents, hooks and MCP servers, such as the plugins
+for Claude Code. `/mcp` switches servers for the folder. After a
 turn the empty prompt shows, dim, what you may want to say next, and Tab or → takes it over. The small model
 is asked for it, and only when that costs at most a fiftieth of the turn; `/config` turns it off.
 

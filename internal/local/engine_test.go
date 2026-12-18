@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -658,7 +659,7 @@ func TestASkillThatIsOffIsNotTold(t *testing.T) {
 	}
 	next, _ := start(t, o, script(), tui.StartRequest{})
 	skills, err := next.Skills(next.ctx())
-	if err != nil || len(skills) != 1 || skills[0].Enabled {
+	if i := slices.IndexFunc(skills, func(s tui.SkillInfo) bool { return s.Name == "ship" }); err != nil || i < 0 || skills[i].Enabled {
 		t.Fatalf("%+v %v", skills, err)
 	}
 	next.send("ship it")

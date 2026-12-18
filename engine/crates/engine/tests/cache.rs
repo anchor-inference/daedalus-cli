@@ -239,7 +239,8 @@ fn the_beginning_of_every_conversation_is_small() {
     let tools = request["tools"].to_string().len() / 4;
     let messages = request["messages"].to_string().len() / 4;
     println!("{names:?}: about {tools} tokens; system prompt and first message: about {messages}");
-    assert_eq!(names, ["AskUser", "Task", "TodoWrite", "WebFetch"]);
+    let own = ["AskUser", "Task", "TodoWrite", "WebFetch", "WebSearch"];
+    assert_eq!(names, own);
     assert!(
         tools < 1_600,
         "the engine's tools take about {tools} tokens"

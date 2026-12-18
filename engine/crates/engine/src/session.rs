@@ -420,12 +420,11 @@ impl Session {
     /// The extensions' tools that are in the model's list, or those that are not.
     fn brought_by_extensions(&self, listed: bool) -> Vec<Arc<dyn Hand>> {
         let cx = host::outside();
-        let searches = !self.extensions.searches();
         let tools = self.offered.tools().into_iter();
         tools
             .chain(self.engine.scripted_tools())
             .filter(|tool| tool.always_load() == listed)
-            .filter_map(|tool| ExtensionTool::new(tool, &cx, searches).ok())
+            .filter_map(|tool| ExtensionTool::new(tool, &cx).ok())
             .map(|tool| Arc::new(tool) as Arc<dyn Hand>)
             .collect()
     }
@@ -583,6 +582,17 @@ impl Session {
         Ok(())
     }
 
+    /// Take up skills, agents and packages that were installed, changed or removed since.
+    pub fn reload_extensions(&self) {
+        if let Some(news) = self.extensions.reload() {
+            self.note(news);
+        }
+        for notice in self.extensions.notices() {
+            let notice = json!({"level": "warning", "text": notice.to_string()});
+            self.emit("notice", notice);
+        }
+    }
+
     /// Put other notes at the end of the system prompt. It is asked for when a session opens, where it
     /// costs nothing. Later it makes the provider read the conversation anew, so the client does it
     /// only after a summary, or when the person wants something gone from the prompt.
@@ -619,7 +629,7 @@ impl Session {
         let tool = found.or_else(|| {
             scripted.find(|tool| tool.name(&cx).is_ok_and(|its_name| its_name == name))
         })?;
-        let tool = ExtensionTool::new(tool, &cx, !self.extensions.searches()).ok()?;
+        let tool = ExtensionTool::new(tool, &cx).ok()?;
         Some(Arc::new(tool))
     }
 
