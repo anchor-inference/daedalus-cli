@@ -312,8 +312,8 @@ func drawLooking(ctx renderContext, blocks []*block) []string {
 				out = append(out, strings.Repeat(" ", resultIndent)+t.Faint().Render(ansi.Truncate(printableLine(line), inner, t.Glyphs.Ellipsis)))
 			}
 		}
-		if ctx.canBackground && kindOf(first.name) == kindShell && ctx.now.Sub(first.started) >= 5*time.Second {
-			out = append(out, strings.Repeat(" ", resultIndent)+t.Faint().Render("(ctrl+b to run in the background)"))
+		if ctx.background != "" && kindOf(first.name) == kindShell && ctx.now.Sub(first.started) >= 5*time.Second {
+			out = append(out, strings.Repeat(" ", resultIndent)+t.Faint().Render("("+ctx.background+" to run in the background)"))
 		}
 	}
 	return out

@@ -15,24 +15,31 @@ import (
 )
 
 func (m *Model) renderContext(width int, expanded bool) renderContext {
-	_, canBackground := m.backend.(JobKeeper)
+	background := ""
+	if _, ok := m.backend.(JobKeeper); ok {
+		background = m.keyFor("Task", "task:background")
+		if background == "ctrl+b" && m.options.Platform == "" && os.Getenv("TMUX") != "" {
+			// tmux keeps the first for itself.
+			background = "ctrl+b ctrl+b"
+		}
+	}
 	return renderContext{
-		width:         width,
-		theme:         m.theme,
-		look:          m.look,
-		md:            m.md,
-		cwd:           m.cwdForDisplay(),
-		expanded:      expanded,
-		detailed:      expanded,
-		verbose:       m.prefs.Verbose,
-		showThinking:  m.prefs.ShowThinking,
-		blink:         m.still() || m.frame%10 < 6,
-		canBackground: canBackground,
-		asking:        blocking(m.dialog),
-		now:           m.now(),
-		agentName:     m.options.AgentName,
-		header:        m.header(),
-		flat:          m.screenReader(),
+		width:        width,
+		theme:        m.theme,
+		look:         m.look,
+		md:           m.md,
+		cwd:          m.cwdForDisplay(),
+		expanded:     expanded,
+		detailed:     expanded,
+		verbose:      m.prefs.Verbose,
+		showThinking: m.prefs.ShowThinking,
+		blink:        m.still() || m.frame%10 < 6,
+		background:   background,
+		asking:       blocking(m.dialog),
+		now:          m.now(),
+		agentName:    m.options.AgentName,
+		header:       m.header(),
+		flat:         m.screenReader(),
 	}
 }
 

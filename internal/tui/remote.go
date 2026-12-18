@@ -218,13 +218,14 @@ func (d *remoteDialog) view(m *Model) []string {
 		body = append(body, text.Render("Show this session in your Daedalus app and answer it from there."),
 			dim.Render("The agent, its tools and your model keys stay on this machine."), "",
 			text.Render("Address of your Daedalus:"))
-		rows, _, _ := d.address.Render(max(m.width-8, 10))
-		for _, row := range rows {
-			body = append(body, t.Fg(t.Palette.Suggestion).Render(t.Glyphs.Prompt)+" "+row)
+		for i, row := range m.typed(d.address, max(m.width-8, 10), "http://<host>:<port>, as you open it in the browser") {
+			lead := "  "
+			if i == 0 {
+				lead = t.Fg(t.Palette.Suggestion).Render(t.Glyphs.Prompt) + " "
+			}
+			body = append(body, lead+row)
 		}
-		if d.address.Empty() {
-			body = append(body, t.Faint().Render("  http://<host>:<port>, as you open it in the browser"))
-		} else if len(d.servers) > 0 && d.servers[0].Local && d.address.Value() == d.servers[0].Address {
+		if !d.address.Empty() && len(d.servers) > 0 && d.servers[0].Local && d.address.Value() == d.servers[0].Address {
 			body = append(body, dim.Render("  found on this machine"))
 		}
 		if d.err != "" {

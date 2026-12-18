@@ -126,11 +126,12 @@ type renderContext struct {
 	cwd      string
 	expanded bool
 	// detailed is the Ctrl+O transcript: everything in full, with times.
-	detailed      bool
-	verbose       bool
-	showThinking  bool
-	blink         bool
-	canBackground bool
+	detailed     bool
+	verbose      bool
+	showThinking bool
+	blink        bool
+	// background is the key that moves the running command there, "" when nothing can be moved.
+	background string
 	// asking is true while a question to the person is open: what looks like it runs waits for them.
 	asking    bool
 	now       time.Time
@@ -521,8 +522,8 @@ func drawShell(ctx renderContext, b *block) []string {
 		if d := ctx.now.Sub(b.tool.started); d >= 2*time.Second {
 			note += " " + formatElapsed(d)
 		}
-		if ctx.canBackground {
-			note += " " + t.Glyphs.Separator + " ctrl+b to run in the background"
+		if ctx.background != "" {
+			note += " " + t.Glyphs.Separator + " " + ctx.background + " to run in the background"
 		}
 		return append(out, hangPrefix(ctx)+t.Dim().Render(note))
 	}
