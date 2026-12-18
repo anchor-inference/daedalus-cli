@@ -181,7 +181,8 @@ are read: one of ours never hides one of Claude Code's. Scalars and single varia
 later wins, `null` forgets. The lists of `permissions` and `hooks` add up, and an entry that is there
 twice counts once. Of 1, 3 and 4 only `hooks`, `env`, `permissions`, `disableAllHooks`,
 `claudeMdExcludes` and `disabledMcpjsonServers` are taken. `read_claude_settings` is read from
-`config.json` and from 7 alone, default true. MCP servers: `mcp_servers` of 2, then `.mcp.json` from the root
+`config.json` and from 7 alone, default true. MCP servers: the person's own in `~/.claude.json`
+(unless `read_claude_settings` is false), then `mcp_servers` of 2, then `.mcp.json` from the root
 down, then the folder's own entries in `~/.claude.json` (unless `read_claude_settings` is false), then
 `mcp_servers` of 5 to 7, then those of `session.open`; a later entry replaces one of the same name
 whole.

@@ -281,8 +281,12 @@ func TestMCPCommands(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ".mcp.json"), []byte(`{"mcpServers":{"shared":{"command":"serve"}}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	theirs, _ := json.Marshal(m{"mcpServers": m{"everywhere": m{"command": "kept"}}, "projects": m{root: m{"mcpServers": m{"here": m{"command": "kept-here"}}}}})
+	if err := os.WriteFile(filepath.Join(filepath.Dir(root), ".claude.json"), theirs, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	list := ok("mcp", "list")
-	for _, want := range []string{"files", "npx -y server --root .", "docs", "https://example.com/mcp", "shared", "not used until you trust"} {
+	for _, want := range []string{"files", "npx -y server --root .", "docs", "https://example.com/mcp", "shared", "not used until you trust", "everywhere", "kept-here"} {
 		if !strings.Contains(list, want) {
 			t.Errorf("no %q in\n%s", want, list)
 		}

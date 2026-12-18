@@ -154,12 +154,20 @@ pub(crate) fn load(roots: &Roots, trusted: bool) -> Loaded {
 
     let mut config = Config::default();
     let mut without_hooks = false;
-    let mut servers: BTreeMap<String, ServerConfig> = BTreeMap::new();
+    let kept = if claude {
+        claude_json(roots)
+    } else {
+        Value::Null
+    };
+    // The person's own are there in every folder. Their hooks may count on them: one that shortens
+    // what a command printed tells the model to fetch the rest from a server kept here.
+    let mut servers = kept_servers(&kept, Scope::User);
     let mut disabled = Vec::new();
     let mut project_servers = trusted.then(|| {
         let mut found = checked_in(&folders, &mut notices);
-        if claude {
-            found.extend(folder_servers(&folders, roots));
+        for folder in &folders {
+            let project = &kept["projects"][folder.to_string_lossy().as_ref()];
+            found.extend(kept_servers(project, Scope::Local));
         }
         found
     });
@@ -503,31 +511,26 @@ fn listed(
         .collect()
 }
 
-/// The servers `claude mcp add` keeps for one folder in `~/.claude.json`. Nothing else of that file
-/// is looked at.
-fn folder_servers(folders: &[PathBuf], roots: &Roots) -> BTreeMap<String, ServerConfig> {
-    let mut servers = BTreeMap::new();
-    let Some(home) = &roots.home else {
-        return servers;
-    };
-    let Ok(text) = std::fs::read_to_string(home.join(".claude.json")) else {
-        return servers;
-    };
-    let Ok(value) = serde_json::from_str::<Value>(&text) else {
-        return servers;
-    };
-    for folder in folders {
-        let entries = value
-            .get("projects")
-            .and_then(|projects| projects.get(folder.to_string_lossy().as_ref()))
-            .and_then(|project| project.get("mcpServers"))
-            .and_then(Value::as_object);
-        for (name, entry) in entries.into_iter().flatten() {
-            let server = ServerConfig::read(name, entry, Scope::Local);
-            servers.insert(name.clone(), server);
-        }
-    }
-    servers
+/// `~/.claude.json`, where `claude mcp add` keeps the servers of the person and those of one folder.
+/// Nothing else of that file is looked at, and it is Claude Code's own: one that cannot be read is no
+/// notice here.
+fn claude_json(roots: &Roots) -> Value {
+    let text = roots
+        .home
+        .as_ref()
+        .and_then(|home| std::fs::read_to_string(home.join(".claude.json")).ok());
+    text.and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// The servers in one part of that file.
+fn kept_servers(part: &Value, scope: Scope) -> BTreeMap<String, ServerConfig> {
+    let entries = part["mcpServers"].as_object();
+    entries
+        .into_iter()
+        .flatten()
+        .map(|(name, entry)| (name.clone(), ServerConfig::read(name, entry, scope)))
+        .collect()
 }
 
 /// A file that is not there is nothing; one that is broken is a notice with the line.
@@ -852,8 +855,11 @@ mod tests {
         let repo = folder.path("repo");
         folder.write(
             ".claude.json",
-            &serde_json::json!({"projects": {repo.to_string_lossy(): {"mcpServers":
-                {"d": {"type": "http", "url": "https://d.example/mcp"}}}}})
+            &serde_json::json!({
+                "mcpServers": {"b": {"command": "theirs"}, "e": {"command": "e"}},
+                "projects": {repo.to_string_lossy(): {"mcpServers":
+                    {"d": {"type": "http", "url": "https://d.example/mcp"}}}}
+            })
             .to_string(),
         );
         folder.write(
@@ -871,8 +877,21 @@ mod tests {
                 ("a", Scope::Project, true),
                 ("b", Scope::User, true),
                 ("c", Scope::Project, false),
-                ("d", Scope::Local, true)
+                ("d", Scope::Local, true),
+                ("e", Scope::User, true)
             ]
         );
+        assert!(
+            matches!(&servers[1].transport, crate::mcp::Transport::Stdio { command, .. } if command == "b"),
+            "config.json lies over what Claude Code keeps"
+        );
+
+        let names = |trusted| -> Vec<String> {
+            let servers = load(&folder.roots("repo"), trusted).config.mcp_servers;
+            servers.into_iter().map(|it| it.name).collect()
+        };
+        assert_eq!(names(false), vec!["a", "b", "e"], "the person's own alone");
+        folder.write("config/config.json", r#"{"read_claude_settings": false}"#);
+        assert_eq!(names(true), vec!["a", "c"]);
     }
 }

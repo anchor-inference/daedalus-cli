@@ -248,6 +248,28 @@ func mcpServers(p settings.Places) ([]serverEntry, error) {
 		}
 		return nil
 	}
+	// Claude Code's own file is no place to complain about: one that cannot be read has no servers.
+	theirs := func(scope string, inside ...string) {
+		if !p.ReadsClaude() {
+			return
+		}
+		o, err := config.ReadObject(p.ClaudeFile())
+		for _, key := range append(inside, "mcpServers") {
+			if err != nil {
+				return
+			}
+			o, err = o.Object(key)
+		}
+		if err != nil {
+			return
+		}
+		for _, n := range o.Keys() {
+			var raw json.RawMessage
+			o.Get(n, &raw)
+			found = append(found, serverEntry{name: n, scope: scope, file: p.ClaudeFile(), raw: raw})
+		}
+	}
+	theirs(permission.ScopeUser)
 	user, _ := p.File(permission.ScopeUser)
 	if err := read(user, "mcp_servers", permission.ScopeUser, true); err != nil {
 		return nil, err
@@ -257,6 +279,10 @@ func mcpServers(p settings.Places) ([]serverEntry, error) {
 		if err := read(shared, "mcpServers", permission.ScopeProject, false); err != nil {
 			return nil, err
 		}
+	}
+	theirs(permission.ScopeLocal, "projects", p.Project())
+	if p.Cwd != p.Project() {
+		theirs(permission.ScopeLocal, "projects", p.Cwd)
 	}
 	for _, scope := range []string{permission.ScopeProject, permission.ScopeLocal} {
 		path, _ := p.File(scope)
