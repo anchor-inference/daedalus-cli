@@ -33,6 +33,7 @@ sha2 = "0.10"
 htmd = "0.8"
 # Pages that are not UTF-8 are still common outside English.
 encoding_rs = "0.8"
+jiff = "0.2"
 
 # `npx` is `npx.cmd` there, and only the full path of a script starts it.
 [target.'cfg(windows)'.dependencies]

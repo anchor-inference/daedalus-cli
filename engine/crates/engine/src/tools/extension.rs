@@ -11,22 +11,17 @@ use protocore::ports::{CallCx, PortError};
 use dae_extend::SKILL_METADATA_KEY;
 
 use super::{Call, Hand, Outcome};
-use crate::models::Model;
 
 pub struct ExtensionTool {
     tool: Arc<dyn Tool>,
     definition: ToolDefinition,
     parallel: bool,
     read_only: bool,
-    /// Offered only to a model whose provider searches the web.
-    searches: bool,
 }
 
 impl ExtensionTool {
-    /// `searches` says that `WebSearch` has no service of its own.
-    pub fn new(tool: Arc<dyn Tool>, cx: &CallCx, searches: bool) -> Result<Self, PortError> {
+    pub fn new(tool: Arc<dyn Tool>, cx: &CallCx) -> Result<Self, PortError> {
         Ok(Self {
-            searches: searches && tool.name(cx)? == "WebSearch",
             definition: tool.definition(cx)?,
             parallel: tool.is_concurrent_safe(cx)?,
             read_only: !tool.is_destructive(cx)? && tool.is_concurrent_safe(cx)?,
@@ -45,10 +40,6 @@ impl Hand for ExtensionTool {
     }
     fn read_only(&self) -> bool {
         self.read_only
-    }
-
-    fn fits(&self, model: &Model) -> bool {
-        !self.searches || model.search
     }
 
     async fn call(&self, call: Call) -> Outcome {

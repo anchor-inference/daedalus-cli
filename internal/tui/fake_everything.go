@@ -133,6 +133,7 @@ type FakeLocal struct {
 	*Fake
 	stored     map[string]bool
 	components []components.Component
+	searches   *fakeSearches
 }
 
 func NewFakeLocal(cwd string) *FakeLocal {

@@ -41,9 +41,11 @@ impl Host for Engine {
         std::fs::read_to_string(path).map_err(|error| error.to_string())
     }
 
-    async fn search(&self, _: &str, _: Search) -> Result<String, String> {
+    async fn search(&self, _: &str, _: Search) -> Result<Option<String>, String> {
         Err("no search".to_owned())
     }
+
+    fn notice(&self, _: &str) {}
 
     async fn fork(&self, _: Fork) -> Result<String, String> {
         Err("no subagents".to_owned())

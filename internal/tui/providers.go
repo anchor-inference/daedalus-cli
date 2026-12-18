@@ -26,6 +26,7 @@ type OwnAgent interface {
 	Compactor
 	Importer
 	ComponentKeeper
+	WebSearcher
 }
 
 // SignInAttempt is one sign-in under way.

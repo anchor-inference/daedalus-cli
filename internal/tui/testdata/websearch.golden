@@ -1,0 +1,34 @@
+│   ▚▖ ▟▙ ▗▞   claude-sonnet · medium · http://127.0.0.1:8765              │
+│   ▝▜▛▘▝▜▛▘   /work/project                                               │
+│     ▜▄▄▛     / commands  @ files  ! shell  ? shortcuts                   │
+│                                                                          │
+╰──────────────────────────────────────────────────────────────────────────╯
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Web search
+
+  The agent's searches go to the first of these. One that does not answer is left for the next.
+
+    Try a search            see who answers, with what and how fast
+
+  Asked in this order
+    Brave Search            answered 5m ago, its key is stored
+  ❯ Exa                     has reached its limit (429), uses EXA_API_KEY
+    The model's own search  where the provider of the model has one
+
+  Switched off
+    Keenable                works without a key
+
+  Not set up
+    Serper                  needs a key
+    Jina                    needs a key
+    SearXNG                 needs an address, or its component
+
+  Pages that WebFetch cannot read by itself
+    Read by                 nobody
+
+  Exa has reached its limit (429): Too many requests this minute
+  The others are asked first for 50s more.
+  Get a key at https://dashboard.exa.ai/api-keys
+
+  enter to check · shift+up/down to move · space to switch off · e for the key · esc to close

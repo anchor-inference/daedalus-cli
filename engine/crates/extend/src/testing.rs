@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -54,6 +55,7 @@ pub(crate) enum Asked {
     Shell(String, Vec<String>),
     Read(PathBuf),
     Search(Search),
+    Notice(String),
     Fork(Fork),
 }
 
@@ -63,6 +65,7 @@ pub(crate) struct ScriptedHost {
     verdict: Mutex<Verdict>,
     small: Mutex<VecDeque<Result<String, String>>>,
     asked: Mutex<Vec<Asked>>,
+    searches: AtomicBool,
 }
 
 impl ScriptedHost {
@@ -71,6 +74,7 @@ impl ScriptedHost {
             verdict: Mutex::new(verdict),
             small: Mutex::default(),
             asked: Mutex::default(),
+            searches: AtomicBool::new(true),
         })
     }
 
@@ -80,6 +84,11 @@ impl ScriptedHost {
 
     pub(crate) fn refusing(why: &str) -> Arc<Self> {
         Self::new(Verdict::Deny(Some(why.to_owned())))
+    }
+
+    /// From now on the provider of the model has no search.
+    pub(crate) fn without_search(&self) {
+        self.searches.store(false, Ordering::Relaxed);
     }
 
     pub(crate) fn small(&self, answer: Result<String, String>) {
@@ -128,9 +137,14 @@ impl Host for ScriptedHost {
         std::fs::read_to_string(path).map_err(|error| error.to_string())
     }
 
-    async fn search(&self, _: &str, search: Search) -> Result<String, String> {
+    async fn search(&self, _: &str, search: Search) -> Result<Option<String>, String> {
         self.note(Asked::Search(search));
-        Ok("found".into())
+        let searches = self.searches.load(Ordering::Relaxed);
+        Ok(searches.then(|| "found".into()))
+    }
+
+    fn notice(&self, text: &str) {
+        self.note(Asked::Notice(text.to_owned()));
     }
 
     async fn fork(&self, fork: Fork) -> Result<String, String> {

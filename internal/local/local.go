@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -237,6 +238,11 @@ func New(opt Options) (*Backend, error) {
 		b.emit(tui.Notice{Level: tui.NoticeWarning, Text: n})
 	}
 	go b.keepSignedIn()
+	for _, f := range opt.Features {
+		if e, ok := f.(feature.Engined); ok {
+			e.Attach(b.global)
+		}
+	}
 	b.keeper = components.New(opt.Features, feature.Config{Dir: opt.ConfigDir}, opt.Installs)
 	if opt.Installs != nil && !opt.Headless {
 		go b.watchInstalls(opt.Installs.All())
@@ -350,6 +356,11 @@ func (b *Backend) credentials() map[string]string {
 			continue
 		}
 		keys[id] = key
+	}
+	for _, f := range b.opt.Features {
+		if e, ok := f.(feature.Engined); ok {
+			maps.Copy(keys, e.Keys())
+		}
 	}
 	return keys
 }
