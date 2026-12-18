@@ -259,7 +259,7 @@ func TestFailuresSwitchItOff(t *testing.T) {
 		s.ran("x", n)
 		s.ran("train", n)
 	}
-	if one := s.one("x"); one.On || one.Standing() != "off: failed 5 times in a row" {
+	if one := s.one("x"); one.On || one.Standing() != "switched off: failed 5 times in a row" {
 		t.Errorf("%+v, %s", one, one.Standing())
 	}
 	if one := s.one("train"); !one.On {

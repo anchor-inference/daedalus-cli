@@ -728,7 +728,7 @@ func (k *Keeper) change(s *Schedule, c Change) (any, error) {
 		}
 	}
 	if c.On != nil && !*c.On {
-		next.On, next.Off, next.Next = false, "switched off", time.Time{}
+		next.On, next.Off, next.Next = false, "", time.Time{}
 	}
 	*s = next
 	k.save()

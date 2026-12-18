@@ -119,7 +119,7 @@ func (m *Model) backgroundList(from Background, page BackgroundPage) (*picker, t
 	}
 	p.choose = func(m *Model, item pickItem) tea.Cmd {
 		row := item.value.(BackgroundRow)
-		out := &panel{title: row.Name, loading: true, loaded: showText}
+		out := &panel{title: row.Name, back: m.dialog, loading: true, loaded: showText}
 		m.dialog = out
 		return m.load("detail", func(ctx context.Context) (any, error) { return from.Detail(ctx, page, row.Name) })
 	}

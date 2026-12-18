@@ -396,5 +396,5 @@ func (s *Schedule) Standing() string {
 			return s.Runs[n-1].How + " " + said(s.Runs[n-1].Due)
 		}
 	}
-	return "off: " + s.Off
+	return strings.TrimSuffix("switched off: "+s.Off, ": ")
 }
