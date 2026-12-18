@@ -350,6 +350,21 @@ async fn a_list_of_parameters_is_read() {
     assert_eq!(efforts("claude"), (String::new(), None));
 }
 
+#[tokio::test]
+async fn a_busy_host_behind_a_router_is_told_from_a_limit() {
+    let server = MockServer::start().await;
+    let refusal = json!({"error": {"message": "Provider returned error", "code": 429}});
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(429).set_body_json(refusal))
+        .mount(&server)
+        .await;
+    let catalogue = catalogue("openrouter", &server.uri(), json!({"models": ["a/b:free"]}));
+    let opened = catalogue.open("openrouter/a/b:free", "s").unwrap();
+    let (_, error) = stream(&opened, request(vec![user("Hi.")])).await;
+    let told = error.unwrap().to_string();
+    assert!(told.contains("host takes no more requests"), "{told}");
+}
+
 /// Whether a model must think, may, or takes levels is three different things in OpenRouter's list.
 #[tokio::test]
 async fn a_model_that_must_think_is_not_told_to_stop() {

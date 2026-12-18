@@ -334,6 +334,9 @@ impl Guard {
     }
 }
 
+/// All that OpenRouter's message says when the host behind it refused. A limit of its own it names.
+const UPSTREAM: &str = "Provider returned error";
+
 /// Some providers answer a wrong key as a malformed request, and a plan that is used up as too many
 /// requests for the moment.
 pub(crate) fn read_again(error: &mut LlmError) {
@@ -345,6 +348,13 @@ pub(crate) fn read_again(error: &mut LlmError) {
         if let Some(verdict) = &mut error.classified {
             verdict.retryable = false;
         }
+    }
+    if error.kind == LlmErrorKind::RateLimit && error.message.contains(UPSTREAM) {
+        error.message = error.message.replace(
+            UPSTREAM,
+            "the model's host takes no more requests for the moment; \
+             try again in a minute, or choose another model with /model",
+        );
     }
     if error.message.contains("does not yet include access") {
         // Z.AI answers 429 for a model the plan does not have: no wait changes that.
