@@ -836,19 +836,70 @@ func (m *Model) openHooks() tea.Cmd {
 	return m.load("hooks", func(ctx context.Context) (any, error) { return lister.Hooks(ctx) })
 }
 
-func (m *Model) openSkills() {
-	p := &picker{title: "Skills", filterable: true, empty: "No skills were found. They are folders with a SKILL.md, here or in your own skills folder.", footer: "enter to use one " + m.theme.Glyphs.Separator + " esc to close"}
-	for _, c := range m.commands {
-		if c.Source == CommandSkill {
-			p.items = append(p.items, pickItem{label: "/" + c.Name, detail: c.Description, right: c.Scope, value: c.Name})
-		}
-	}
+// openSkills lists the skills, to use one or, where the backend can, to switch it off and on.
+func (m *Model) openSkills() tea.Cmd {
+	sep := " " + m.theme.Glyphs.Separator + " "
+	p := &picker{title: "Skills", filterable: true, empty: "No skills were found. They are folders with a SKILL.md, here or in your own skills folder.", footer: "enter to use one" + sep + "esc to close"}
+	m.dialog = p
 	p.choose = func(m *Model, item pickItem) tea.Cmd {
+		s := item.value.(SkillInfo)
+		if !s.Enabled || !s.Typed {
+			return nil
+		}
 		m.closeDialog()
-		m.editor.SetValue("/" + item.value.(string) + " ")
+		m.editor.SetValue("/" + s.Name + " ")
 		return nil
 	}
-	m.dialog = p
+	keeper, ok := m.backend.(SkillKeeper)
+	if !ok {
+		for _, c := range m.commands {
+			if c.Source == CommandSkill {
+				p.items = append(p.items, pickItem{label: "/" + c.Name, detail: c.Description, right: c.Scope, value: SkillInfo{Name: c.Name, Enabled: true, Typed: true}})
+			}
+		}
+		return nil
+	}
+	p.loading, p.footer = true, "enter to use one"+sep+"space to switch on or off"+sep+"esc to close"
+	reload := m.load("skills", func(ctx context.Context) (any, error) { return keeper.Skills(ctx) })
+	p.loaded = func(m *Model, p *picker, data any) {
+		skills, _ := data.([]SkillInfo)
+		p.items = nil
+		for _, s := range skills {
+			item := pickItem{label: s.Name, detail: s.Description, right: s.Scope, value: s}
+			if s.Typed {
+				item.label = "/" + s.Name
+			}
+			if !s.Enabled {
+				item.right = "off"
+			}
+			p.items = append(p.items, item)
+		}
+	}
+	p.extra = func(m *Model, msg tea.KeyPressMsg, item *pickItem) (tea.Cmd, bool) {
+		if item == nil || msg.String() != "space" {
+			return nil, false
+		}
+		s := item.value.(SkillInfo)
+		return func() tea.Msg {
+			if err := keeper.EnableSkill(m.ctx, s.Name, !s.Enabled); err != nil {
+				return dialogMsg{kind: "skills", err: err}
+			}
+			// One that is off is not in the menu of commands either.
+			return thenMsg(func(m *Model) tea.Cmd { return tea.Batch(reload, m.loadCommands()) })
+		}, true
+	}
+	p.below = func(m *Model, item *pickItem) []string {
+		s := item.value.(SkillInfo)
+		out := append([]string{""}, m.fact("From", shortPath(s.Source), 10)...)
+		switch {
+		case !s.Enabled:
+			out = append(out, m.fact("Off", "in this folder: it does not start, and the next conversation is not told of it", 10)...)
+		case !s.Typed:
+			out = append(out, m.fact("Starts", "by the model alone", 10)...)
+		}
+		return out
+	}
+	return reload
 }
 
 func (m *Model) openMemory() tea.Cmd {

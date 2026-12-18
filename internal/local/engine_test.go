@@ -648,3 +648,41 @@ func TestAModelThatDoesNotExistCanBePutRightFromHere(t *testing.T) {
 		t.Fatalf("%+v", e)
 	}
 }
+
+func TestASkillThatIsOffIsNotTold(t *testing.T) {
+	o := home(t)
+	skill := filepath.Join(o.Cwd, ".claude", "skills", "ship", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(skill), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(skill, []byte("---\ndescription: Ships it\n---\nShip."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := func() m {
+		return m{"replies": m{"main": []m{says("", call("Skill", m{"skill": "ship"})), says("Without it, then.")}}}
+	}
+	p, _ := start(t, o, script(), tui.StartRequest{})
+	if err := p.EnableSkill(p.ctx(), "ship", false); err != nil {
+		t.Fatal(err)
+	}
+	p.send("ship it")
+	p.ended()
+	r := p.requests()
+	if !strings.Contains(r[1], "switched the skill") {
+		t.Fatalf("the skill ran: %s", r[1])
+	}
+	// The running conversation keeps its beginning, and with it its cache; the next one has another.
+	if !strings.Contains(r[1], "Ships it") {
+		t.Fatal("the system prompt changed in the middle of a session")
+	}
+	next, _ := start(t, o, script(), tui.StartRequest{})
+	skills, err := next.Skills(next.ctx())
+	if err != nil || len(skills) != 1 || skills[0].Enabled {
+		t.Fatalf("%+v %v", skills, err)
+	}
+	next.send("ship it")
+	next.ended()
+	if strings.Contains(next.requests()[0], "Ships it") {
+		t.Fatal("the next conversation is told of it")
+	}
+}

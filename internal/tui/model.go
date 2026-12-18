@@ -566,7 +566,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case commitMsg:
 		m.commitPending = false
 		return m, m.commit()
-	case remoteMsg:
+	case thenMsg:
 		return m, msg(m)
 	case loadMsg:
 		asker := m.dialog

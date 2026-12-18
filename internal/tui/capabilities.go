@@ -27,6 +27,7 @@ type Everything interface {
 	SessionKeeper
 	GuardLister
 	Doctor
+	SkillKeeper
 }
 
 // Doctor answers /doctor: whether what a conversation needs is there, each part with what is wrong.
@@ -78,6 +79,22 @@ type MCPKeeper interface {
 	// LoginMCP starts a server's sign-in and returns the address to open, empty when the backend has
 	// opened the browser itself.
 	LoginMCP(ctx context.Context, name string) (string, error)
+}
+
+// SkillKeeper lists every skill, and switches one off and on for this folder.
+type SkillKeeper interface {
+	Skills(ctx context.Context) ([]SkillInfo, error)
+	EnableSkill(ctx context.Context, name string, enabled bool) error
+}
+
+// SkillInfo is one skill. One with Typed false is the model's alone to start.
+type SkillInfo struct {
+	Name        string
+	Description string
+	Scope       string
+	Source      string
+	Enabled     bool
+	Typed       bool
 }
 
 // AgentLister lists the agents a subagent can be started as.

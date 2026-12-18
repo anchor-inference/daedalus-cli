@@ -20,6 +20,7 @@ mod process;
 mod roots;
 mod rules;
 mod skills;
+mod switches;
 #[cfg(test)]
 mod testing;
 mod web;
@@ -184,12 +185,18 @@ impl Extensions {
         held(&self.skills).list().to_vec()
     }
 
+    /// Turns a skill on or off, for this folder and from now on. What the system prompt of a running
+    /// conversation lists stays as it is, so that its cache does; one that is off does not start.
+    pub fn set_skill(&self, name: &str, on: bool) -> Result<(), String> {
+        held(&self.skills).set(name, on)
+    }
+
     /// What the person can type after a slash.
     pub fn commands(&self) -> Vec<CommandInfo> {
         let mut commands: Vec<CommandInfo> = held(&self.skills)
             .list()
             .iter()
-            .filter(|skill| skill.for_person)
+            .filter(|skill| skill.for_person && skill.on)
             .map(|skill| CommandInfo {
                 name: skill.name.clone(),
                 description: skill.description.clone(),
@@ -214,6 +221,9 @@ impl Extensions {
             .filter(|skill| skill.for_person)
             .cloned();
         if let Some(skill) = skill {
+            if !skill.on {
+                return Err(skills::off(&skill.name));
+            }
             let text = self.expand_skill(&skill, &request).await?;
             return Ok(Expanded {
                 text,
@@ -234,6 +244,7 @@ impl Extensions {
     pub async fn skill_text(&self, request: Expand<'_>) -> Result<String, String> {
         let skill = held(&self.skills).get(request.name).cloned();
         match skill {
+            Some(skill) if !skill.on => Err(skills::off(&skill.name)),
             Some(skill) => self.expand_skill(&skill, &request).await,
             None => Err(format!("There is no skill `{}`.", request.name)),
         }
@@ -275,7 +286,7 @@ impl Extensions {
         if held(&self.skills)
             .list()
             .iter()
-            .any(|skill| skill.for_model)
+            .any(|skill| skill.for_model && skill.on)
         {
             tools.push(Arc::new(SkillTool {
                 extensions: self.clone(),

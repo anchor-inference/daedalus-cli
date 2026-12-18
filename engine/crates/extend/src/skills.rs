@@ -1,7 +1,7 @@
 //! Skills and custom commands. They are one thing in two places: a command is a skill of one file,
 //! written for a person to start.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -20,6 +20,7 @@ use crate::hooks::HookTable;
 use crate::host::{Call, Fork, Host, arguments, definition};
 use crate::instructions::path_globs;
 use crate::roots::{Notice, Reader, Roots, Scope, Unread, files_below, folders, relative};
+use crate::switches::Switches;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -48,6 +49,8 @@ pub struct Skill {
     /// The agent whose own conversation it runs in, for `context: fork`.
     pub fork: Option<String>,
     pub path: PathBuf,
+    /// The person has not switched it off here.
+    pub on: bool,
     pub(crate) hooks: HookTable,
     /// The folder's name, which starts it as well when `name` says something else.
     alias: String,
@@ -74,6 +77,14 @@ pub(crate) struct Skills {
     project: PathBuf,
     reader: Reader,
     trusted: bool,
+    switches: Switches,
+    /// What was switched when the session began or in it, for skills that are found later.
+    switched: BTreeMap<String, bool>,
+}
+
+/// What somebody is told who asks for a skill that is off.
+pub(crate) fn off(name: &str) -> String {
+    format!("The skill `{name}` is switched off here. /skills switches it on.")
 }
 
 impl Skills {
@@ -84,7 +95,10 @@ impl Skills {
         notices: &mut Vec<Notice>,
     ) -> Self {
         let folders = folders(&roots.cwd);
+        let switches = Switches::new(&roots.data_dir, "skills", &folders[0]);
         let mut this = Self {
+            switched: switches.read(),
+            switches,
             list: Vec::new(),
             scanned: HashSet::new(),
             project: folders[0].clone(),
@@ -190,8 +204,18 @@ impl Skills {
                     _ => continue,
                 }
             }
+            skill.on = self.switched.get(&skill.name).copied().unwrap_or(true);
             self.list.push(skill);
         }
+    }
+
+    pub(crate) fn set(&mut self, name: &str, on: bool) -> Result<(), String> {
+        let skill = self.list.iter_mut().find(|skill| skill.name == name);
+        let skill = skill.ok_or_else(|| format!("There is no skill `{name}`."))?;
+        self.switches.set(name, on)?;
+        self.switched.insert(name.to_owned(), on);
+        skill.on = on;
+        Ok(())
     }
 
     fn read(
@@ -291,6 +315,7 @@ impl Skills {
             for_person: document.flag("user-invocable").unwrap_or(true),
             fork: forks.then_some(agent),
             path: path.to_owned(),
+            on: true,
             hooks,
             alias: alias.to_owned(),
             when: When::default(),
@@ -332,7 +357,7 @@ impl Skills {
         for skill in self
             .list
             .iter_mut()
-            .filter(|it| !it.announced && it.for_model)
+            .filter(|it| !it.announced && it.for_model && it.on)
         {
             let below = skill
                 .when
@@ -362,7 +387,8 @@ impl Skills {
         let skills: Vec<&Skill> = self
             .list
             .iter()
-            .filter(|it| it.for_model && it.when.below.is_none() && it.when.paths.is_none())
+            .filter(|it| it.for_model && it.on)
+            .filter(|it| it.when.below.is_none() && it.when.paths.is_none())
             .collect();
         if skills.is_empty() {
             return None;
@@ -504,6 +530,12 @@ impl SkillTool {
                 "There is no skill `{name}`. Use a name from the list."
             ));
         };
+        if !skill.on {
+            return call.fail(format!(
+                "The person switched the skill `{}` off. Go on without it.",
+                skill.name
+            ));
+        }
         if !skill.for_model {
             return call.fail(format!(
                 "Only the person can start `{0}`: they type /{0}.",
@@ -813,6 +845,48 @@ mod tests {
             .map(|it| it.name)
             .collect();
         assert_eq!(names, ["ship"]);
+    }
+
+    #[tokio::test]
+    async fn a_skill_that_is_off_is_neither_told_nor_run() {
+        let folder = Folder::new();
+        let skill = "---\ndescription: it\n---\nDo it.";
+        folder.write("repo/.claude/skills/ship/SKILL.md", skill);
+        folder.write("repo/.claude/skills/lint/SKILL.md", skill);
+        let running = load(&folder, "repo", true);
+        running.set_skill("ship", false).unwrap();
+        assert!(running.set_skill("nothing", false).is_err());
+        let next = load(&folder, "repo", true);
+        assert_eq!(next.skill_index(1_000).unwrap(), "- lint: it");
+        let host = ScriptedHost::allowing();
+        for extensions in [&running, &next] {
+            let names: Vec<_> = extensions
+                .commands()
+                .into_iter()
+                .map(|it| it.name)
+                .collect();
+            assert_eq!(names, ["lint"]);
+            let refused = use_skill(extensions, host.clone(), json!({"skill": "ship"})).await;
+            assert!(refused.is_error && refused.content.contains("switched"));
+            let typed = Expand {
+                session_id: "s1",
+                name: "ship",
+                args: "",
+                effort: "",
+                host: &*host,
+            };
+            let refused = extensions.expand(typed).await.map(|it| it.text);
+            assert!(refused.unwrap_err().contains("/skills"));
+        }
+        assert!(host.asked().is_empty());
+
+        // Without any that the model may start there is no tool for them either.
+        next.set_skill("lint", false).unwrap();
+        let tools = load(&folder, "repo", true).tools(host);
+        assert_eq!(tools.len(), 2);
+        next.set_skill("ship", true).unwrap();
+        let index = load(&folder, "repo", true).skill_index(1_000);
+        assert_eq!(index.unwrap(), "- ship: it");
     }
 
     #[tokio::test]

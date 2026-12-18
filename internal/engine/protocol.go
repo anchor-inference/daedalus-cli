@@ -203,6 +203,16 @@ type CommandInfo struct {
 	Scope       string `json:"scope"`
 }
 
+// SkillInfo is a line of skills.list.
+type SkillInfo struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Scope       string `json:"scope"`
+	Path        string `json:"path"`
+	Enabled     bool   `json:"enabled"`
+	Typed       bool   `json:"typed"`
+}
+
 type MCPServer struct {
 	Name      string   `json:"name"`
 	Scope     string   `json:"scope"`

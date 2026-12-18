@@ -25,7 +25,8 @@ The first time, `dae` asks who provides the model. Providers whose key is alread
 Studio) stand first. A key you type is not shown, is checked with one cheap request and goes into the
 system's keychain, or into a file only you can read where there is none. `dae login <provider>` adds
 another, `dae logout <provider>` forgets one; `/login` and `/logout` do the same in a conversation, and
-`/doctor` shows there what `dae doctor` prints. Other providers are written into the configuration:
+`/doctor` shows there what `dae doctor` prints. `/skills` lists the skills and switches one off or on for the
+folder, as `/mcp` does with servers. Other providers are written into the configuration:
 
 ```sh
 dae config set providers.work '{"label": "Work", "base_url": "https://models.example.com/v1", "api_key_env": "WORK_KEY"}'

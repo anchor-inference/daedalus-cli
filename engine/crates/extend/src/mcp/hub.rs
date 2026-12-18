@@ -25,9 +25,9 @@ use super::oauth::{Login, TokenFile, signed_in};
 use super::schema::{parameters, plain, tool_name};
 use super::tools::Offered;
 use crate::config::Config;
-use crate::host::write_private;
 use crate::process::{Program, wrapped};
 use crate::roots::{Roots, Scope};
+use crate::switches::Switches;
 use crate::{CommandInfo, held};
 
 /// A package runner downloads the server the first time. `MCP_TIMEOUT` says otherwise.
@@ -72,6 +72,7 @@ pub struct McpHub {
     changes: watch::Sender<u64>,
     project: PathBuf,
     data_dir: PathBuf,
+    switches: Switches,
     startup: Duration,
     variables: Vec<(String, String)>,
     logins: Mutex<HashMap<String, tokio::task::AbortHandle>>,
@@ -126,8 +127,8 @@ enum Order {
 
 impl McpHub {
     pub(crate) fn new(config: &Config, roots: &Roots, project: &Path) -> Arc<Self> {
-        let switches = read_switches(&roots.data_dir);
-        let switches = switches.get(&*project.to_string_lossy());
+        let switches = Switches::new(&roots.data_dir, "mcp", project);
+        let switched = switches.read();
         let mut keys: Vec<String> = Vec::new();
         let changes = watch::Sender::new(0);
         // Set in the configuration's `env` as often as in the shell, in milliseconds.
@@ -146,9 +147,7 @@ impl McpHub {
         let startup = time("MCP_TIMEOUT").unwrap_or(STARTUP);
         let patience = time("MCP_TOOL_TIMEOUT").unwrap_or(CALL);
         let servers = config.mcp_servers.iter().map(|config| {
-            let switched = switches
-                .and_then(|servers| servers.get(&config.name))
-                .copied();
+            let switched = switched.get(&config.name).copied();
             let enabled = switched.unwrap_or(config.enabled);
             // `a.b` and `a b` are the same name to a provider.
             let mut key = plain(&config.name);
@@ -183,6 +182,7 @@ impl McpHub {
             servers: servers.collect(),
             changes,
             project: project.to_owned(),
+            switches,
             data_dir: roots.data_dir.clone(),
             startup,
             variables: config.env.clone().into_iter().collect(),
@@ -270,16 +270,7 @@ impl McpHub {
     /// Turns a server on or off, for this folder and from now on.
     pub fn set_enabled(&self, name: &str, enabled: bool) -> Result<(), String> {
         let server = self.server(name)?;
-        let mut switches = read_switches(&self.data_dir);
-        let folder = switches
-            .entry(self.project.to_string_lossy().into_owned())
-            .or_default();
-        folder.insert(server.config.name.clone(), enabled);
-        let path = switches_path(&self.data_dir);
-        let text = serde_json::to_vec_pretty(&switches).map_err(|error| error.to_string())?;
-        std::fs::create_dir_all(path.parent().unwrap_or(&path))
-            .and_then(|()| write_private(&path, &text))
-            .map_err(|error| format!("{} cannot be written: {error}", path.display()))?;
+        self.switches.set(&server.config.name, enabled)?;
         server.order(Order::Enable(enabled));
         Ok(())
     }
@@ -515,16 +506,6 @@ impl Server {
             self.order(Order::Restart(Some(connection)));
         }
     }
-}
-
-fn switches_path(data_dir: &Path) -> PathBuf {
-    data_dir.join("mcp").join("enabled.json")
-}
-
-/// Folder, then server, then whether the person turned it on or off there.
-fn read_switches(data_dir: &Path) -> BTreeMap<String, BTreeMap<String, bool>> {
-    let text = std::fs::read(switches_path(data_dir)).unwrap_or_default();
-    serde_json::from_slice(&text).unwrap_or_default()
 }
 
 /// What a server may ask the client.

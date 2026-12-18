@@ -395,8 +395,9 @@ impl Server {
                     .await?;
                 Ok(json!({}))
             }
-            "commands.list" | "agents.list" | "hooks.list" | "memory.files" | "mcp.list"
-            | "mcp.restart" | "mcp.set_enabled" | "mcp.login" => {
+            "commands.list" | "agents.list" | "hooks.list" | "memory.files" | "skills.list"
+            | "skills.set_enabled" | "mcp.list" | "mcp.restart" | "mcp.set_enabled"
+            | "mcp.login" => {
                 let asked: Named = params(value.clone())?;
                 let session = self.session(&asked.session_id)?;
                 let answer = session.extensions.call(method, &value).await;

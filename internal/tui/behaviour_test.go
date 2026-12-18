@@ -424,6 +424,25 @@ func TestLogoutForgetsAKeyOrThePairing(t *testing.T) {
 	h.contains("No key and no pairing is stored")
 }
 
+func TestASkillIsSwitchedOffAndOn(t *testing.T) {
+	h := newHarness(t, 100, 30)
+	h.typeText("/skills")
+	h.key("enter")
+	h.key("space")
+	h.golden("skills")
+	h.key("esc")
+	h.typeText("/rev")
+	h.lacks("Review the changes on this branch")
+	h.key("esc", "ctrl+u")
+	h.typeText("/skills")
+	h.key("enter", "enter")
+	h.contains("Skills")
+	h.key("space", "enter")
+	if got := h.m.editor.Value(); got != "/review " {
+		t.Fatalf("the prompt is %q", got)
+	}
+}
+
 func TestDoctorSaysWhatIsWrong(t *testing.T) {
 	h := newHarness(t, 100, 30)
 	h.typeText("/doctor")

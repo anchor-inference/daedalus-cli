@@ -85,6 +85,28 @@ func (f *Fake) startJob(command, description string) string {
 	return id
 }
 
+func (f *Fake) skills() []SkillInfo {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return []SkillInfo{
+		{Name: "review", Description: "Review the changes on this branch", Scope: "project", Source: "/work/project/.claude/skills/review/SKILL.md", Enabled: !f.skillsOff["review"], Typed: true},
+		{Name: "release-notes", Description: "Draft release notes from the commits since the last tag", Scope: "user", Source: "/home/you/.claude/skills/release-notes/SKILL.md", Enabled: !f.skillsOff["release-notes"], Typed: true},
+		{Name: "house-style", Description: "How text in this project is written", Scope: "project", Source: "/work/project/.claude/skills/house-style/SKILL.md", Enabled: !f.skillsOff["house-style"]},
+	}
+}
+
+func (f *Fake) Skills(context.Context) ([]SkillInfo, error) { return f.skills(), nil }
+
+func (f *Fake) EnableSkill(_ context.Context, name string, enabled bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.skillsOff == nil {
+		f.skillsOff = map[string]bool{}
+	}
+	f.skillsOff[name] = !enabled
+	return nil
+}
+
 func (f *Fake) Checkup(ctx context.Context) ([]Check, error) {
 	return []Check{
 		{Label: "version", OK: true, Text: "dae 0.1.0-dev (linux/amd64)"},

@@ -65,6 +65,8 @@ Errors use JSON-RPC's `error` with a `code`, a `message` a person can read, and 
 | `command.run` | `{session_id, name, args, client_id}` → `{}`: expands a custom command or a skill into a prompt and sends it. Commands it holds run as `Bash` calls of the client before it answers. A skill that asks for a conversation of its own runs as a subagent at the start of the turn |
 | `hook.run` | `{session_id, event: "PermissionRequest" \| "Notification", tool_name?, tool_input?, message?, title?, notification_type?}` → `{decision?: "allow" \| "deny", message?, input?}`: the hooks of a moment only the client sees, a question put to the person. It asks before it draws the question |
 | `agents.list`, `hooks.list`, `memory.files` | `{session_id}` → what is loaded and from which file |
+| `skills.list` | `{session_id}` → `{skills: [{name, description, scope, path, enabled, typed}]}`: those that are switched off too. `typed` is false for one that only the model starts |
+| `skills.set_enabled` | `{session_id, name, enabled}` → `{}`: kept per folder. One that is off is not listed for the model, is not in `commands.list` and does not start. The list in the system prompt of a running session stays as it is |
 | `mcp.list` | `{session_id}` → `{servers: [{name, scope, state, tools, error?, needs_auth}]}` |
 | `mcp.restart`, `mcp.set_enabled`, `mcp.login` | `{session_id, name}`, with `enabled` for the second, kept per folder. `mcp.login` → `{url}`: the client opens it; the engine waits for the browser to come back on a loopback address and reports by `mcp.changed` |
 | `btw.ask` | `{session_id, text}` → `{text}`: a side question answered from the conversation and not added to it |

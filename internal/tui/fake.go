@@ -52,6 +52,7 @@ type Fake struct {
 	usage     Usage
 	jobs      []Job
 	mcp       []MCPServer
+	skillsOff map[string]bool
 	rules     Permissions
 	plans     map[string]chan PlanDecision
 	// background is closed to move the command that runs to the background.
@@ -236,11 +237,13 @@ func (f *Fake) Answer(ctx context.Context, requestID string, answers []Answer) e
 }
 
 func (f *Fake) Commands(ctx context.Context) ([]Command, error) {
-	return []Command{
-		{Name: "review", Description: "Review the changes on this branch", Source: CommandSkill, Scope: "project"},
-		{Name: "release-notes", Description: "Draft release notes from the commits since the last tag", Source: CommandSkill, Args: "[version]", Scope: "user"},
-		{Name: "sync", Description: "Bring this folder up to date with the server", Source: CommandServer},
-	}, nil
+	var out []Command
+	for _, s := range f.skills() {
+		if s.Enabled && s.Typed {
+			out = append(out, Command{Name: s.Name, Description: s.Description, Source: CommandSkill, Scope: s.Scope, Args: map[string]string{"release-notes": "[version]"}[s.Name]})
+		}
+	}
+	return append(out, Command{Name: "sync", Description: "Bring this folder up to date with the server", Source: CommandServer}), nil
 }
 
 func (f *Fake) RunCommand(ctx context.Context, line string) error {

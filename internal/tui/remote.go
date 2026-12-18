@@ -113,8 +113,8 @@ func (m *Model) remoteCommand(args string) tea.Cmd {
 	})
 }
 
-// remoteMsg carries on with remote control on the update loop.
-type remoteMsg func(*Model) tea.Cmd
+// thenMsg goes on, on the update loop, with what was begun off it.
+type thenMsg func(*Model) tea.Cmd
 
 // startRemote is --remote-control: it connects where it can be known where to, and asks where not. The
 // panel stays out of the way unless there is something to do in it.
@@ -125,12 +125,12 @@ func (m *Model) startRemote() tea.Cmd {
 	name := *m.options.Remote
 	control, ok := m.backend.(RemoteController)
 	if !ok {
-		return func() tea.Msg { return remoteMsg(func(m *Model) tea.Cmd { return m.remoteCommand("") }) }
+		return func() tea.Msg { return thenMsg(func(m *Model) tea.Cmd { return m.remoteCommand("") }) }
 	}
 	return func() tea.Msg {
 		servers := control.RemoteServers(m.ctx)
 		if len(servers) == 0 {
-			return remoteMsg(func(m *Model) tea.Cmd { return m.remoteCommand(name) })
+			return thenMsg(func(m *Model) tea.Cmd { return m.remoteCommand(name) })
 		}
 		return resultMsg{op: "remote control", err: control.ConnectRemote(m.ctx, servers[0].Address, name)}
 	}

@@ -50,7 +50,7 @@ func (m *Model) forgotten(line string, work func(ctx context.Context) (string, e
 	done := m.side(line, work)
 	return func() tea.Msg {
 		said := done().(sideMsg)
-		return remoteMsg(func(m *Model) tea.Cmd { return tea.Batch(m.sideDone(said), m.loadModels()) })
+		return thenMsg(func(m *Model) tea.Cmd { return tea.Batch(m.sideDone(said), m.loadModels()) })
 	}
 }
 
