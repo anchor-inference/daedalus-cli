@@ -137,7 +137,7 @@ func TestMemorySwitchedOffIsNotThere(t *testing.T) {
 	if err := p.SwitchMemory(p.ctx(), true, true); err != nil {
 		t.Fatal(err)
 	}
-	until(p, func(n tui.Notice) bool { return strings.Contains(n.Text, "the next one has it") })
+	until(p, func(n tui.Notice) bool { return strings.Contains(n.Text, nextTime) })
 }
 
 func TestNoModelAndNoFileGetsASecret(t *testing.T) {

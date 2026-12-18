@@ -24,6 +24,7 @@ type ProviderKeeper interface {
 type OwnAgent interface {
 	ProviderKeeper
 	Compactor
+	ComponentKeeper
 }
 
 // SignInAttempt is one sign-in under way.

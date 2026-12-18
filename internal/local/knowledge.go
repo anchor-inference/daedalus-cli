@@ -111,7 +111,7 @@ func (b *Backend) SwitchMemory(ctx context.Context, on, always bool) error {
 	err = b.FeaturesChanged(ctx)
 	if on && engine.Reason(err) == engine.ReasonInvalid {
 		// It began without any tool outside the list, and the list holds still.
-		b.emit(tui.Notice{Level: tui.NoticeInfo, Text: "Memory is on. This conversation began without it; the next one has it."})
+		b.emit(tui.Notice{Level: tui.NoticeInfo, Text: "Memory is on. The agent can use it " + nextTime})
 		return nil
 	}
 	return err

@@ -124,9 +124,7 @@ func (t *terminal) secret(prompt string) (string, error) {
 // on a terminal, in lines to a screen reader or a terminal without cursor control.
 func (t *terminal) pick(q tui.StartQuestion) (int, error) {
 	if t.draws() {
-		q.Dir, _ = config.Dir()
-		q.Version = version
-		n, err := tui.Choose(t.ctx, t.in, t.out, q)
+		n, err := tui.Choose(t.ctx, t.in, t.out, dressed(q))
 		if errors.Is(err, tui.ErrNotChosen) {
 			return 0, errLeft
 		}
@@ -182,6 +180,13 @@ func (t *terminal) pick(q tui.StartQuestion) (int, error) {
 	}
 }
 
+// dressed gives a question the person's colours and the version beside the name.
+func dressed(q tui.StartQuestion) tui.StartQuestion {
+	q.Dir, _ = config.Dir()
+	q.Version = version
+	return q
+}
+
 // draws reports whether questions are asked with arrows on this terminal.
 func (t *terminal) draws() bool {
 	dir, _ := config.Dir()
@@ -209,8 +214,9 @@ func localOptions() (local.Options, error) {
 	o.Trusted = o.State.Trusts(o.Cwd)
 	o.Version, o.Log = version, logger()
 	o.Secrets = secrets.New(o.ConfigDir, o.Store, o.Log)
-	o.Features = features.All(features.Places{ConfigDir: o.ConfigDir, DataDir: o.DataDir, Version: version, Store: o.Store, Secrets: o.Secrets})
-	return o, nil
+	o.Features = makeFeatures(features.Places{ConfigDir: o.ConfigDir, DataDir: o.DataDir, Version: version, Store: o.Store, Secrets: o.Secrets})
+	o.Installs, err = installsOf(o.ConfigDir, o.DataDir)
+	return o, err
 }
 
 // openLocal makes the agent on this machine ready: its options, the folder's trust, a provider.
@@ -405,7 +411,7 @@ func firstRun(ctx context.Context, t *terminal, b *local.Backend, o local.Option
 		return err
 	}
 	ready := slices.ContainsFunc(providers, func(p tui.ProviderInfo) bool { return p.Ready })
-	if c.print || !t.interactive() {
+	if c.print || !t.asks() {
 		if !ready {
 			return errNoProvider
 		}
@@ -414,7 +420,10 @@ func firstRun(ctx context.Context, t *terminal, b *local.Backend, o local.Option
 	if ready && !slices.ContainsFunc(providers, func(p tui.ProviderInfo) bool { return p.NeedsKey || p.KeyURL != "" }) && len(providers) == 1 {
 		return nil
 	}
-	return addProvider(ctx, t, b, providers, "")
+	if err := addProvider(ctx, t, b, providers, ""); err != nil {
+		return err
+	}
+	return setupComponents(ctx, t, o)
 }
 
 // addProvider lets a person choose a provider, or takes the one named, gets what it needs and checks it.

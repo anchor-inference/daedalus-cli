@@ -23,7 +23,8 @@ type Feature interface {
 	// Settings are its rows on the right of the screen, as they are now. They are asked for only while
 	// the feature is here.
 	Settings(ctx context.Context) []Setting
-	// Set changes one of them and keeps it. The error is for the person.
+	// Set changes one of them and keeps it. A Number arrives as float64, already within its bounds, and a
+	// Choice as one of its options; "" forgets a Secret. The error is for the person.
 	Set(ctx context.Context, key string, value any) error
 }
 
@@ -42,7 +43,12 @@ type Info struct {
 	// Empty for a feature that does not need it. The warning before the service is switched off is
 	// made of these lines, so a feature that needs the service must say so here.
 	Background string
+	// OffAtFirst is a feature a person has to switch on. The standard settings of the setup leave it off.
+	OffAtFirst bool
 }
+
+// Service is the id of the background service, the one feature others need.
+const Service = "service"
 
 // Condition is where a feature stands.
 type Condition string

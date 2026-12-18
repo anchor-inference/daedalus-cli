@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/anchor-inference/daedalus-cli/internal/components"
 )
 
 // The fake answers for everything a backend may offer, so each panel can be seen without an engine.
@@ -129,11 +131,12 @@ func (f *Fake) Checkup(ctx context.Context) ([]Check, error) {
 // pairing.
 type FakeLocal struct {
 	*Fake
-	stored map[string]bool
+	stored     map[string]bool
+	components []components.Component
 }
 
 func NewFakeLocal(cwd string) *FakeLocal {
-	return &FakeLocal{Fake: NewFake(cwd), stored: map[string]bool{"openai": true}}
+	return &FakeLocal{Fake: NewFake(cwd), stored: map[string]bool{"openai": true}, components: sampleComponents()}
 }
 
 func (f *FakeLocal) Providers(ctx context.Context) ([]ProviderInfo, error) {
