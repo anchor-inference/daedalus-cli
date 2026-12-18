@@ -16,9 +16,9 @@ use serde_json::{Value, json};
 
 use crate::agent::{Agent, Memory};
 use crate::host;
-use crate::models::{self, Opened, problem_of};
+use crate::models::{self, Model, Opened, problem_of};
 use crate::prompt;
-use crate::protocol::{Model, Problem, Reason, now_ms};
+use crate::protocol::{Problem, Reason, now_ms};
 use crate::side;
 use crate::tools::{Toolbox, save, todo};
 use crate::transcript::{Messages, Record, arguments, calls, results, user_message};
@@ -187,11 +187,7 @@ async fn write(
     history: &Messages,
     used: i64,
 ) -> Result<String, Problem> {
-    let opened = agent
-        .session
-        .engine
-        .catalogue
-        .open(&model.id, &agent.session_key)?;
+    let opened = agent.open(&model.id)?;
     let mut ask = prompt::COMPACT.trim().to_owned();
     if !focus.trim().is_empty() {
         ask.push_str(&format!(

@@ -16,7 +16,7 @@ use crate::host;
 use crate::leg::failure;
 use crate::models::{Opened, problem_of};
 use crate::session::Session;
-use crate::usage::{Spent, Tokens};
+use crate::usage::Spent;
 
 /// Ask with the agent's patience: a failure that may pass is waited out.
 pub async fn ask(
@@ -56,7 +56,6 @@ pub async fn once(
     }
     let cx = host::outside();
     let began = Instant::now();
-    let mut tokens = Tokens::default();
     let mut text = String::new();
     let mut stream = opened
         .llm
@@ -65,24 +64,22 @@ pub async fn once(
         .map_err(|error| failure(&error))?;
     let result = loop {
         match stream.next(&cx).await {
-            Ok(Some(StreamItem::Delta(delta))) => match (delta.kind, delta.content, delta.usage) {
-                (ProviderDeltaKind::Text, Some(more), _) => text.push_str(&more),
-                (ProviderDeltaKind::Usage, _, Some(usage)) => tokens = Tokens::of_core(&usage),
-                _ => {}
-            },
-            Ok(Some(StreamItem::Event(_))) => {}
+            Ok(Some(StreamItem::Delta(delta))) if delta.kind == ProviderDeltaKind::Text => {
+                text.push_str(&delta.content.unwrap_or_default());
+            }
+            Ok(Some(_)) => {}
             Ok(None) => break Ok(text),
             Err(error) => break Err(failure(&error)),
         }
     };
-    pay(session, opened, tokens, began);
+    pay(session, opened, began);
     result
 }
 
-fn pay(session: &Session, opened: &Opened, tokens: Tokens, began: Instant) {
+fn pay(session: &Session, opened: &Opened, began: Instant) {
     let took = began.elapsed().as_millis() as i64;
-    let price = opened.model.price.as_ref();
-    session.spend(&Spent::new(&opened.model.id, price, tokens, took, false));
+    let used = opened.counted.take().unwrap_or_default();
+    session.spend(&Spent::new(&opened.model, &used, took, false));
 }
 
 /// The model as the core's own summariser may use it, with the cost counted.
@@ -92,6 +89,7 @@ pub fn counted(agent: &Agent, opened: &Opened) -> Arc<dyn LlmProvider> {
         opened: Opened {
             llm: Arc::clone(&opened.llm),
             model: opened.model.clone(),
+            counted: opened.counted.clone(),
         },
     })
 }
@@ -128,10 +126,7 @@ impl LlmProvider for Counted {
         native(async move {
             let began = Instant::now();
             let response = asked.await?;
-            let usage = serde_json::to_value(&response.usage).unwrap_or_default();
-            if let Value::Object(usage) = usage {
-                pay(&self.session, &self.opened, Tokens::of_core(&usage), began);
-            }
+            pay(&self.session, &self.opened, began);
             Ok(response)
         })
     }

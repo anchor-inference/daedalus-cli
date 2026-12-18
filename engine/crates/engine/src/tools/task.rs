@@ -86,7 +86,7 @@ impl Hand for Task {
             _ => agent.and_then(|agent| agent.model.as_deref()),
         };
         let model = match wanted {
-            Some("small") => session.engine.config.small_model.clone(),
+            Some("small") => session.small_model(&current.model),
             Some("same") | None => None,
             Some(id) => Some(id.to_owned()),
         };

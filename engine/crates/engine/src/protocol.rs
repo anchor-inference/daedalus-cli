@@ -111,42 +111,6 @@ impl Problem {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Price {
-    pub input: f64,
-    pub output: f64,
-    pub cache_read: f64,
-    pub cache_write: f64,
-}
-
-/// A model of a provider; prices in dollars per million tokens.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Model {
-    pub id: String,
-    pub label: String,
-    pub provider: String,
-    pub context_window: i64,
-    pub max_output_tokens: i64,
-    #[serde(default)]
-    pub efforts: Vec<String>,
-    #[serde(default)]
-    pub default_effort: Option<String>,
-    #[serde(default)]
-    pub images: bool,
-    #[serde(default)]
-    pub price: Option<Price>,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct ProviderInfo {
-    pub id: String,
-    pub label: String,
-    pub wire: String,
-    pub configured: bool,
-    pub env: Option<String>,
-    pub key_url: Option<String>,
-}
-
 /// One of the client's hands.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct ToolSpec {

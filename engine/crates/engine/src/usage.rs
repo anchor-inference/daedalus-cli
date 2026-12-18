@@ -1,9 +1,8 @@
 //! Tokens and money, by model, for the main conversation, its subagents and the requests beside it.
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
 
-use crate::protocol::Price;
+use dae_providers::{Model, TokenUsage};
 
 /// One request's tokens. `input` leaves out what was read from or written to the cache.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -14,22 +13,14 @@ pub struct Tokens {
     pub cache_write: i64,
 }
 
-impl Tokens {
-    /// From the core's shape, whose `input_tokens` is the whole prompt.
-    pub fn of_core(usage: &Map<String, Value>) -> Self {
-        let get = |name: &str| usage.get(name).and_then(Value::as_i64).unwrap_or(0);
-        let cache_read = get("cache_read_input_tokens").max(get("cache_read_tokens"));
-        let cache_write = get("cache_creation_input_tokens");
+impl From<&TokenUsage> for Tokens {
+    fn from(usage: &TokenUsage) -> Self {
         Self {
-            input: (get("input_tokens") - cache_read - cache_write).max(0),
-            output: get("output_tokens"),
-            cache_read,
-            cache_write,
+            input: usage.input,
+            output: usage.output,
+            cache_read: usage.cache_read,
+            cache_write: usage.cache_write,
         }
-    }
-
-    pub fn prompt(&self) -> i64 {
-        self.input + self.cache_read + self.cache_write
     }
 }
 
@@ -85,17 +76,13 @@ pub struct Spent {
 }
 
 impl Spent {
-    pub fn new(
-        model: &str,
-        price: Option<&Price>,
-        tokens: Tokens,
-        api_ms: i64,
-        step: bool,
-    ) -> Self {
+    pub fn new(model: &Model, usage: &TokenUsage, api_ms: i64, step: bool) -> Self {
+        let priced = model.price.as_ref();
+        let priced = priced.map(|price| dae_providers::cost(price, usage));
         Self {
-            model: model.to_owned(),
-            tokens,
-            cost_usd: price.map(|price| crate::models::cost(price, &tokens)),
+            model: model.id.clone(),
+            tokens: usage.into(),
+            cost_usd: usage.reported_cost.or(priced),
             api_ms,
             step,
         }

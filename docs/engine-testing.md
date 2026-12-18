@@ -50,7 +50,7 @@ requests that pass before the tool is there. They are announced to the model and
 
 `models` replaces the two models there are otherwise, `script/claude-scripted` (a window of 200,000
 tokens) and `script/gpt-scripted` (100,000), whose names put them in the families `anthropic` and
-`openai`. Its items are the protocol's `Model`. A small `context_window` is the way to see a
+`openai`. Its items are the protocol's `Model` without `provider`. A small `context_window` is the way to see a
 compaction.
 
 `config.json` in the `config_dir` given to `initialize` is read as always; of a script's engine it

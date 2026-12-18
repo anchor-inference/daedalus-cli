@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 use crate::config::Config;
 use crate::extensions::{Bare, Extensions};
 use crate::journal::{self, Journal};
-use crate::models::{Catalogue, Plain};
+use crate::models::{self, Catalogue};
 use crate::protocol::{OpenParams, PROTOCOL, Problem, Reason, SendMode, SendParams, params};
 use crate::rpc::{Answer, Peer, Service};
 use crate::script::Scripted;
@@ -120,8 +120,16 @@ impl Server {
         let config = Config::read(&asked.config_dir)?;
         let catalogue: Arc<dyn Catalogue> = match &self.script {
             Some(script) => script.clone(),
-            None => Arc::new(Plain::new(&config, asked.credentials)),
+            None => Arc::new(dae_providers::Catalogue::new(
+                &config.providers,
+                asked.credentials,
+                &asked.data_dir,
+            )),
         };
+        tokio::spawn({
+            let catalogue = Arc::clone(&catalogue);
+            async move { catalogue.refresh().await }
+        });
         let engine = Engine {
             peer: Arc::clone(&self.peer),
             catalogue,
@@ -152,7 +160,13 @@ impl Server {
             return Err(Problem::invalid("a session needs a `cwd`"));
         }
         let session = Session::open(Arc::clone(self.engine()?), asked).await?;
-        let opened = session.opened();
+        let mut opened = session.opened();
+        let notices = self.engine()?.catalogue.warnings().iter();
+        let notices = notices
+            .map(|text| json!({"kind": "notice", "payload": {"level": "warning", "text": text}}));
+        if let Some(history) = opened["history"].as_array_mut() {
+            history.extend(notices);
+        }
         self.sessions
             .lock()
             .unwrap()
@@ -160,12 +174,17 @@ impl Server {
         Ok(opened)
     }
 
-    fn models(&self) -> Answer {
+    async fn models(&self) -> Answer {
         let engine = self.engine()?;
-        let models = engine.catalogue.models();
-        let first = models.first().map(|model| model.id.clone());
-        let default = engine.config.model.clone().or(first);
-        Ok(json!({"default": default, "small": engine.config.small_model, "models": models}))
+        let catalogue = &engine.catalogue;
+        models::refresh(catalogue).await;
+        let id = |model: models::Model| model.id;
+        let config = &engine.config;
+        let default = config.model.clone();
+        let default = default.or_else(|| catalogue.default_model().map(id));
+        let small = config.small_model.clone();
+        let small = small.or_else(|| catalogue.small_model(default.as_ref()?).map(id));
+        Ok(json!({"default": default, "small": small, "models": catalogue.models()}))
     }
 
     fn list(&self, asked: &Value) -> Answer {
@@ -189,7 +208,6 @@ impl Server {
                 engine.catalogue.set_credential(provider, key);
                 json!({})
             }),
-            "models.list" => self.models(),
             "session.list" => self.list(value),
             "turn.send" => params::<SendParams>(value.clone()).and_then(|sent| {
                 let session = self.session(&sent.session_id)?;
@@ -250,6 +268,7 @@ impl Server {
 
     async fn later(&self, method: &str, value: Value) -> Answer {
         match method {
+            "models.list" => self.models().await,
             "session.open" => self.open(params(value)?).await,
             "session.close" => {
                 let asked: Named = params(value)?;
@@ -278,11 +297,14 @@ impl Server {
             }
             "providers.check" => {
                 let provider = value["provider"].as_str().unwrap_or_default();
-                let key = value["key"].as_str().map(str::to_owned);
-                match self.engine()?.catalogue.check(provider, key).await {
-                    Ok(models) => Ok(json!({"ok": true, "models": models})),
-                    Err(problem) => Ok(json!({"ok": false, "error": problem.to_event()})),
-                }
+                let key = value["key"].as_str();
+                Ok(match self.engine()?.catalogue.check(provider, key).await {
+                    Ok(Some(models)) => json!({"ok": true, "models": models}),
+                    Ok(None) => json!({"ok": true}),
+                    Err(problem) => {
+                        json!({"ok": false, "error": Problem::from(problem).to_event()})
+                    }
+                })
             }
             "command.run" => {
                 let asked: Named = params(value)?;
