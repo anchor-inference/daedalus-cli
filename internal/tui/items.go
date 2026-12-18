@@ -157,7 +157,7 @@ func thought(blocks []*block) time.Duration {
 // drawLooked is a fold that is over: one line, and a line for each call that failed.
 func drawLooked(ctx renderContext, blocks []*block) []string {
 	t := ctx.theme
-	var ended, failed []*toolCall
+	var ended, failed, browser []*toolCall
 	stopped := 0
 	for _, c := range calls(blocks) {
 		switch {
@@ -165,6 +165,8 @@ func drawLooked(ctx renderContext, blocks []*block) []string {
 			stopped++
 		case c.isError && kindOf(c.name) != kindShell:
 			failed = append(failed, c)
+		case kindOf(c.name) == kindBrowser:
+			browser = append(browser, c)
 		default:
 			ended = append(ended, c)
 			if c.isError {
@@ -197,6 +199,13 @@ func drawLooked(ctx renderContext, blocks []*block) []string {
 			out = append(out, lead+countsOf(t, line))
 			lead = pad
 		}
+	}
+	for _, c := range browser {
+		lead := t.Fg(t.Palette.Success).Render(t.Glyphs.Check) + " "
+		if ctx.flat {
+			lead = pad
+		}
+		out = append(out, lead+countsOf(t, browsed(c, ctx.width-gutter)))
 	}
 	if ctx.showThinking {
 		for _, b := range blocks {

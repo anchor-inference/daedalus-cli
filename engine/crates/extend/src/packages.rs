@@ -183,8 +183,8 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::testing::{Folder, ScriptedHost};
-    use crate::{Event, Expand, Extensions, HookEvent, Moment};
+    use crate::testing::Folder;
+    use crate::{Event, Extensions, HookEvent, Moment};
 
     /// A package as the client writes it down.
     fn install(folder: &Folder, enabled: bool) {
@@ -243,12 +243,12 @@ mod tests {
         assert_eq!(names, ["review", "tools:review", "tools:about"]);
         let root = folder.path("data/packages/tools/abc");
         let text = extensions
-            .expand(Expand {
+            .expand(crate::Expand {
                 session_id: "s",
                 name: "tools:review",
                 args: "",
                 effort: "",
-                host: &*ScriptedHost::allowing(),
+                host: &*crate::testing::ScriptedHost::allowing(),
             })
             .await
             .unwrap();
@@ -315,8 +315,11 @@ mod tests {
                 roots.env = [(tone, "loud")].into_iter().collect();
             }
             let extensions = Extensions::load(roots, true);
-            let told = stopped(&extensions).await;
-            assert_eq!(told, [Some("loud abc".to_owned())], "{from_config}");
+            // The hook is written for a POSIX shell, and this environment says nothing of one on Windows.
+            if cfg!(unix) {
+                let told = stopped(&extensions).await;
+                assert_eq!(told, [Some("loud abc".to_owned())], "{from_config}");
+            }
             let servers = &extensions.config().mcp_servers;
             let Transport::Stdio { args, env, .. } = &servers[0].transport else {
                 panic!("not a program");

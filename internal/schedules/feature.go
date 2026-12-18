@@ -77,7 +77,7 @@ func (f *Feature) State(context.Context) feature.State {
 
 func (f *Feature) Settings(context.Context) []feature.Setting {
 	return []feature.Setting{
-		{Key: feature.Enabled, Label: "Let the agent make schedules and loops", Kind: feature.Toggle, Value: f.config.On(ID, true), Help: "Switched off, the agent has no tools for them. The schedules there are go on until you cancel them."},
+		{Key: feature.Enabled, Label: "Let the agent schedule prompts", Kind: feature.Toggle, Value: f.config.On(ID, true), Help: "Switched off, the agent has no tools for them. The schedules there are go on until you cancel them."},
 		{Key: "open", Label: "What is scheduled", Kind: feature.Open, Value: "/schedule"},
 	}
 }

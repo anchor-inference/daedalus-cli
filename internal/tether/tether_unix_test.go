@@ -164,6 +164,15 @@ func TestTheWatchdogEndsTheWholeGroupWhenTheClientGoes(t *testing.T) {
 	t.Cleanup(func() { _ = finished.Process.Kill(); _ = finished.Wait() })
 	tether.Hold(finished.Process.Pid)()
 
+	profile, kept := filepath.Join(dir, "a profile"), filepath.Join(dir, "kept")
+	for _, folder := range []string{profile, kept} {
+		if err := os.MkdirAll(filepath.Join(folder, "inner"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tether.HoldFolder(profile)
+	tether.HoldFolder(kept)()
+
 	var child int
 	for deadline := time.Now().Add(10 * time.Second); child == 0; time.Sleep(20 * time.Millisecond) {
 		body, _ := os.ReadFile(filepath.Join(dir, "child"))
@@ -181,6 +190,12 @@ func TestTheWatchdogEndsTheWholeGroupWhenTheClientGoes(t *testing.T) {
 		t.Fatal("the watchdog did not exit when its client's end closed")
 	}
 	waitGone(t, "the group's background child", child, time.Second)
+	if _, err := os.Stat(profile); !os.IsNotExist(err) {
+		t.Errorf("the folder that goes with the client is there: %v", err)
+	}
+	if _, err := os.Stat(kept); err != nil {
+		t.Errorf("a folder that was let go is gone: %v", err)
+	}
 	exited := make(chan struct{})
 	go func() { _ = group.Wait(); close(exited) }()
 	select {

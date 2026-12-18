@@ -9,8 +9,10 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -69,18 +71,31 @@ func Start() (*Tether, error) {
 // Hold registers a command's process group with the watchdog and returns what unregisters it. A
 // watchdog that has gone makes both a no-op: the command then lives as it would have untied.
 func (t *Tether) Hold(pid int) func() {
-	t.send('+', pid)
-	return func() { t.send('-', pid) }
+	t.send('+', strconv.Itoa(pid))
+	return func() { t.send('-', strconv.Itoa(pid)) }
 }
 
-func (t *Tether) send(op byte, pid int) {
+// HoldFolder registers a folder of a command's, such as a browser's profile, that the watchdog deletes
+// once the groups are gone. Like Hold, it does nothing on a nil Tether.
+func (t *Tether) HoldFolder(dir string) func() {
+	if strings.ContainsAny(dir, "\r\n") || !filepath.IsAbs(dir) {
+		return func() {}
+	}
+	t.send('d', dir)
+	return func() { t.send('k', dir) }
+}
+
+func (t *Tether) send(op byte, what string) {
+	if t == nil {
+		return
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.w == nil {
 		return
 	}
 	// One short line is one write, which a pipe delivers whole.
-	_, _ = t.w.Write([]byte(string(op) + strconv.Itoa(pid) + "\n"))
+	_, _ = t.w.Write([]byte(string(op) + what + "\n"))
 }
 
 // Close closes the client's end, which is what dying does: the watchdog ends whatever is still
@@ -116,15 +131,35 @@ func Watch(in io.Reader) int {
 		}
 		close(lines)
 	}()
-	groups := map[int]bool{}
+	groups, folders := map[int]bool{}, map[string]bool{}
+	finish := func() int {
+		end(groups)
+		for dir := range folders {
+			// A program that is dying may still write into it for a moment.
+			for range 20 {
+				if os.RemoveAll(dir) == nil {
+					break
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+		}
+		return 0
+	}
 	for {
 		select {
 		case line, ok := <-lines:
 			if !ok {
-				end(groups)
-				return 0
+				return finish()
 			}
 			if len(line) < 2 {
+				continue
+			}
+			switch line[0] {
+			case 'd':
+				folders[line[1:]] = true
+				continue
+			case 'k':
+				delete(folders, line[1:])
 				continue
 			}
 			pid, err := strconv.Atoi(line[1:])
@@ -139,8 +174,7 @@ func Watch(in io.Reader) int {
 				delete(groups, pid)
 			}
 		case <-term:
-			end(groups)
-			return 0
+			return finish()
 		}
 	}
 }

@@ -34,6 +34,7 @@ const (
 	// kindRecall reads the memory, kindMemory changes it.
 	kindRecall
 	kindMemory
+	kindBrowser
 	// kindCheck runs a command that proves something, kindWait waits for something.
 	kindCheck
 	kindWait
@@ -71,6 +72,8 @@ func kindOf(name string) toolKind {
 		return kindRecall
 	case "Remember", "Forget":
 		return kindMemory
+	case "BrowserOpen", "BrowserRead", "BrowserAct", "BrowserEval":
+		return kindBrowser
 	case "Verify":
 		return kindCheck
 	case "WaitFor", "JobWait":
@@ -85,7 +88,7 @@ func kindOf(name string) toolKind {
 // folds reports a kind whose calls collapse into one line with their neighbours.
 func (k toolKind) folds() bool {
 	switch k {
-	case kindRead, kindSearch, kindShell, kindFetch, kindWeb, kindMCP, kindSkill, kindJob, kindRecall, kindWait:
+	case kindRead, kindSearch, kindShell, kindFetch, kindWeb, kindMCP, kindSkill, kindJob, kindRecall, kindWait, kindBrowser:
 		return true
 	}
 	return false
@@ -183,6 +186,8 @@ func toolTitle(name string, input map[string]any, cwd string) (display, arg stri
 			names = append(names, fmt.Sprint(n))
 		}
 		return "Recall", oneLine(strings.Join(append(names, stringArg(input, "query")), " "))
+	case "BrowserOpen", "BrowserRead", "BrowserAct", "BrowserEval":
+		return "Browser", browserTitle(name, input)
 	case "AskUser", "AskUserQuestion":
 		return "Question", ""
 	case "Verify":
@@ -245,6 +250,8 @@ func doing(name string, input map[string]any, cwd string) string {
 		return "Checking: " + claim
 	case kindRecall:
 		return "Looking into its memory"
+	case kindBrowser:
+		return browsing(name, input)
 	}
 	display, arg := toolTitle(name, input, cwd)
 	return strings.TrimSpace(display + " " + arg)

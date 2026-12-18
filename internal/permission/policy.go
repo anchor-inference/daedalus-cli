@@ -72,6 +72,12 @@ type Call struct {
 	Command string
 	// ReadOnly says the tool changes nothing, for a tool that is neither of the above.
 	ReadOnly bool
+	// Sites are the addresses of the pages a tool opens or acts on. The rules for WebFetch count for
+	// them too, as does a rule for the tool itself with a domain.
+	Sites []string
+	// Asks is why a person is asked about a site although looking at one asks nobody. A rule that allows
+	// the tool this very domain, or a hook, stands in for them; one for WebFetch or any site does not.
+	Asks string
 	// Confirm is why a person has to see this call in every mode that asks at all. No rule, hook or
 	// earlier answer stands in for them: it is for what brings instructions or programs of others.
 	Confirm string
@@ -332,6 +338,9 @@ func (j *judgement) judge() Verdict {
 		}
 		return v
 	}
+	if j.call.Asks != "" {
+		return Verdict{Action: MustAsk, Reason: j.call.Asks, Remember: j.rememberTool()}
+	}
 	if j.reach.machine != "" {
 		return Verdict{Action: MustAsk, Elevated: true, Reason: j.reach.machine + " acts on the whole machine, not on this folder", Remember: j.rememberCommand()}
 	}
@@ -368,7 +377,7 @@ func (j *judgement) reading() bool {
 		return j.reach.readOnly
 	case len(j.call.Writes) > 0:
 		return false
-	case len(j.call.Reads) > 0:
+	case len(j.call.Reads) > 0 && len(j.call.Sites) == 0:
 		return true
 	}
 	return j.call.ReadOnly
@@ -399,7 +408,7 @@ func (j *judgement) named(kind Kind) *Rule {
 			}
 		default:
 			// `*` is every tool, the shell included.
-			if (j.call.Command == "" || r.re != nil) && r.names(j.call.Tool) && r.matchesInput(j.call.Tool, j.call.Input) {
+			if (j.call.Command == "" || r.re != nil) && j.about(*r) {
 				return r
 			}
 		}
@@ -482,6 +491,9 @@ func (j *judgement) allowedByRule() bool {
 	if j.call.Command != "" {
 		return j.commandAllowed(rules, covered)
 	}
+	if len(j.call.Sites) > 0 && len(j.call.Reads) > 0 {
+		return false // what may be done on a page says nothing about the files that are sent to it
+	}
 	if files := len(j.call.Reads) + len(j.call.Writes); files > 0 {
 		for _, f := range j.call.Writes {
 			if !covered("Edit", f) {
@@ -495,7 +507,30 @@ func (j *judgement) allowedByRule() bool {
 		}
 		return true
 	}
-	return slices.ContainsFunc(rules, func(r Rule) bool { return r.names(j.call.Tool) && r.matchesInput(j.call.Tool, j.call.Input) })
+	return slices.ContainsFunc(rules, j.about)
+}
+
+// about reports that a rule without paths or commands is about the call.
+func (j *judgement) about(r Rule) bool {
+	if len(j.call.Sites) == 0 {
+		return r.names(j.call.Tool) && r.matchesInput(j.call.Tool, j.call.Input)
+	}
+	// What may be fetched may be opened and looked at. To act there is another thing.
+	if !r.names(j.call.Tool) && (class(r.tool) != "WebFetch" || r.Kind == KindAllow && !j.call.ReadOnly) {
+		return false
+	}
+	domain, ok := strings.CutPrefix(r.spec, "domain:")
+	if j.call.Asks != "" && r.Kind == KindAllow && (!ok || !r.names(j.call.Tool)) {
+		return false
+	}
+	if !ok {
+		return r.spec == ""
+	}
+	of := func(site string) bool { return wildcard(strings.ToLower(domain)).MatchString(hostOf(site)) }
+	if r.Kind == KindAllow {
+		return !slices.ContainsFunc(j.call.Sites, func(s string) bool { return !of(s) })
+	}
+	return slices.ContainsFunc(j.call.Sites, of)
 }
 
 func (j *judgement) commandAllowed(rules []Rule, covered func(string, string) bool) bool {
@@ -647,6 +682,13 @@ func (j *judgement) rememberTool() []Rule {
 		raw, _ := j.call.Input["url"].(string)
 		host := hostOf(raw)
 		if host == "" {
+			return nil
+		}
+		text += "(domain:" + host + ")"
+	}
+	if len(j.call.Sites) > 0 {
+		host := hostOf(j.call.Sites[0])
+		if host == "" || len(j.call.Sites) > 1 || len(j.call.Reads) > 0 {
 			return nil
 		}
 		text += "(domain:" + host + ")"

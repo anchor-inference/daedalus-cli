@@ -276,6 +276,12 @@ func TestOtherTools(t *testing.T) {
 	mcp := Call{Tool: "mcp__github__create_issue", Input: map[string]any{"title": "x"}}
 	agent := Call{Tool: "Task", Input: map[string]any{"subagent_type": "explore"}, ReadOnly: true}
 	install := Call{Tool: "InstallSkill", Input: map[string]any{}, Confirm: "it brings instructions", Hook: "allow"}
+	at := []string{"https://docs.example.com/guide"}
+	page := Call{Tool: "BrowserOpen", ReadOnly: true, Sites: at}
+	router := Call{Tool: "BrowserOpen", ReadOnly: true, Sites: []string{"http://router.home/"}, Asks: "it is on the private network"}
+	click := Call{Tool: "BrowserAct", Sites: at}
+	upload := Call{Tool: "BrowserAct", Sites: at, Reads: []string{filepath.Join(w.cwd, "a.txt")}}
+	uploadKey := Call{Tool: "BrowserAct", Sites: at, Reads: []string{filepath.Join(w.cwd, ".env")}}
 	cases := []struct {
 		mode  Mode
 		rules []string
@@ -296,6 +302,28 @@ func TestOtherTools(t *testing.T) {
 		{Plan, nil, install, "deny"},
 		{Auto, []string{"deny WebFetch(domain:*.example.com)"}, fetch, "deny"},
 		{Auto, []string{"deny WebFetch(domain:example.com)"}, fetch, "allow"},
+		{Ask, nil, page, "allow"},
+		{Plan, nil, page, "allow"},
+		{Auto, []string{"deny WebFetch(domain:docs.example.com)"}, page, "deny"},
+		{Auto, []string{"deny WebFetch"}, page, "deny"},
+		{Auto, []string{"deny BrowserOpen(domain:*.example.com)"}, page, "deny"},
+		{Auto, []string{"deny WebFetch(domain:other.com)"}, page, "allow"},
+		{Auto, []string{"ask WebFetch(domain:*)", "allow BrowserOpen"}, page, "ask"},
+		{Auto, nil, router, "ask"},
+		{Auto, []string{"allow WebFetch", "allow WebFetch(domain:*)", "allow BrowserOpen"}, router, "ask"},
+		{Auto, []string{"allow BrowserOpen(domain:router.home)"}, router, "allow"},
+		{Auto, nil, click, "allow"},
+		{Ask, nil, click, "ask"},
+		{AcceptEdits, nil, click, "ask"},
+		{Plan, nil, click, "deny"},
+		{Ask, []string{"allow WebFetch(domain:docs.example.com)"}, click, "ask"},
+		{Ask, []string{"allow BrowserAct(domain:docs.example.com)"}, click, "allow"},
+		{Ask, []string{"allow BrowserAct(domain:other.com)"}, click, "ask"},
+		{Auto, []string{"deny WebFetch(domain:docs.example.com)"}, click, "deny"},
+		{Auto, nil, upload, "allow"},
+		{Ask, []string{"allow BrowserAct"}, upload, "ask"},
+		{Plan, nil, upload, "deny"},
+		{Auto, []string{"allow BrowserAct"}, uploadKey, "ask"},
 		{Auto, []string{"deny Agent(explore)"}, agent, "deny"},
 		{Auto, []string{"deny Agent(other)"}, agent, "allow"},
 	}

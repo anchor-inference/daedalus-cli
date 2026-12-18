@@ -210,9 +210,6 @@ func (h *Hands) startAs(command, before, after, description string, tee func([]b
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(h.opt.Outputs, 0o700); err != nil {
-		return nil, err
-	}
 	if h.opt.Temp != "" {
 		_ = os.MkdirAll(h.opt.Temp, 0o700)
 	}
@@ -247,6 +244,10 @@ func (h *Hands) startAs(command, before, after, description string, tee func([]b
 
 // newJob is a job that begins now, with the file its output goes to.
 func (h *Hands) newJob(kind string, what Job) (*job, *os.File, error) {
+	// Another dae that cleans up may have removed it.
+	if err := os.MkdirAll(h.opt.Outputs, 0o700); err != nil {
+		return nil, nil, err
+	}
 	f, err := os.CreateTemp(h.opt.Outputs, kind+"-*.log")
 	if err != nil {
 		return nil, nil, err
