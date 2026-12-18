@@ -700,7 +700,11 @@ impl Keeper {
                         return Err(Some(on));
                     }
                 }
-                Trouble::Passing(why) | Trouble::Lasting(why) => {
+                Trouble::Passing(mut why) | Trouble::Lasting(mut why) => {
+                    let missing = &self.server.config.missing;
+                    if !missing.is_empty() {
+                        why.push_str(&format!(" ({} is not set)", missing.join(", ")));
+                    }
                     self.set(ServerState::Failed, Some(why));
                     return Err(None);
                 }
@@ -757,7 +761,7 @@ impl Keeper {
                     Ok(running) => Ok(running),
                     Err(error) => Err(Trouble::Lasting(match said.line().await {
                         Some(line) => line,
-                        None => format!("it ended or spoke no MCP: {error}"),
+                        None => format!("it ended or spoke no MCP ({})", plainly(&error)),
                     })),
                 }
             }
@@ -819,7 +823,7 @@ impl Keeper {
                             false => Trouble::Auth(error.auth_challenge().map(str::to_owned)),
                         };
                     }
-                    let text = innermost(&error);
+                    let text = plainly(&error);
                     let gone = ["404", "405", "400", "410"]
                         .iter()
                         .any(|code| text.contains(code));
@@ -1001,24 +1005,32 @@ fn on_windows_found(command: &str) -> String {
     command.to_owned()
 }
 
-fn innermost(error: &(dyn std::error::Error + 'static)) -> String {
+/// The error in words for a person: the library puts its own type names around the one part that
+/// says what happened.
+fn plainly(error: &(dyn std::error::Error + 'static)) -> String {
     let mut text = error.to_string();
     let mut cause = error;
     while let Some(next) = cause.source() {
         text = next.to_string();
         cause = next;
     }
-    let mut short: String = text
-        .lines()
-        .next()
-        .unwrap_or_default()
-        .chars()
-        .take(300)
-        .collect();
-    if short.is_empty() {
-        short = "it could not be reached".to_owned();
+    let line = text.lines().next().unwrap_or_default();
+    let line = line
+        .rsplit_once(">] error: ")
+        .map_or(line, |(_, rest)| rest);
+    let line = line.split(", when ").next().unwrap_or(line);
+    let line = line.strip_prefix("Client error: ").unwrap_or(line);
+    if let Some(url) = line.strip_prefix("error sending request for url (") {
+        return format!("{} could not be reached", url.trim_end_matches(')'));
     }
-    short
+    if let Some(answer) = line.strip_prefix("unexpected server response: ") {
+        // The body after the status is a page more often than a reason.
+        return format!(
+            "it answered {}",
+            answer.split(": ").next().unwrap_or(answer)
+        );
+    }
+    line.chars().take(300).collect()
 }
 
 /// The end of what a server writes beside the protocol: its own word on why it does not start.

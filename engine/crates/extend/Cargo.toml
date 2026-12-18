@@ -16,7 +16,6 @@ serde_json = { workspace = true }
 tokio = { workspace = true }
 async-trait = { workspace = true }
 futures = { workspace = true }
-thiserror = { workspace = true }
 tracing = { workspace = true }
 reqwest = { workspace = true }
 base64 = { workspace = true }
@@ -34,6 +33,10 @@ sha2 = "0.10"
 htmd = "0.8"
 # Pages that are not UTF-8 are still common outside English.
 encoding_rs = "0.8"
+
+# `npx` is `npx.cmd` there, and only the full path of a script starts it.
+[target.'cfg(windows)'.dependencies]
+rmcp = { version = "3.12", default-features = false, features = ["which-command"] }
 
 [dev-dependencies]
 tempfile = { workspace = true }

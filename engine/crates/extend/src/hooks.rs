@@ -1211,10 +1211,12 @@ mod tests {
         ))
     }
 
+    #[cfg(unix)]
     fn one(event: &str, script: &str) -> Arc<Hooks> {
         hooks(json!({event: [{"hooks": [{"type": "command", "command": script}]}]}))
     }
 
+    #[cfg(unix)]
     fn bash(command: &str) -> HookEvent {
         let Value::Object(input) = json!({ "command": command }) else {
             unreachable!()

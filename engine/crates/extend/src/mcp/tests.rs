@@ -4,7 +4,6 @@
 #[path = "../../examples/mcp_server.rs"]
 mod server;
 
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -373,7 +372,9 @@ async fn a_local_server_that_ended_is_started_by_the_next_call() {
 async fn a_server_that_fails_says_why_in_its_own_words() {
     let session = started(json!({
         "bad": {"command": program(), "args": ["--fail", "API_KEY is not set"]},
-        "gone": {"command": "/nowhere/server"},
+        "gone": {"command": "/nowhere/server", "env": {"KEY": "${NOWHERE_KEY}"}},
+        "lost": {"type": "http", "url": format!("{}/lost", remote().await.uri())},
+        "silent": {"command": "true"},
     }))
     .await;
     let list = session.hub.list();
@@ -385,6 +386,24 @@ async fn a_server_that_fails_says_why_in_its_own_words() {
             .as_deref()
             .unwrap()
             .contains("`/nowhere/server` could not be started")
+    );
+    assert!(
+        list[1]
+            .error
+            .as_deref()
+            .unwrap()
+            .ends_with("(NOWHERE_KEY is not set)")
+    );
+    assert_eq!(
+        list[2].error.as_deref(),
+        Some("it answered HTTP 404 Not Found")
+    );
+    assert!(
+        list[3]
+            .error
+            .as_deref()
+            .unwrap()
+            .starts_with("it ended or spoke no MCP")
     );
     let found = session
         .call("ToolSearch", json!({"query": "anything"}))
@@ -425,8 +444,8 @@ async fn servers_end_with_the_session() {
     let script = format!("echo $$ > '{}'; exec '{}'", note.display(), program());
     let session = started(json!({"test": {"command": "/bin/sh", "args": ["-c", script]}})).await;
     let pid = std::fs::read_to_string(&note).unwrap();
-    let process = Path::new("/proc").join(pid.trim());
-    if !Path::new("/proc/self").exists() {
+    let process = std::path::Path::new("/proc").join(pid.trim());
+    if !std::path::Path::new("/proc/self").exists() {
         return;
     }
     assert!(process.exists());
@@ -614,15 +633,15 @@ async fn a_sign_in_connects_the_server_and_is_kept() {
         "echo: in"
     );
 
-    let tokens = session.folder.path("data/mcp/tokens");
-    let file = std::fs::read_dir(&tokens)
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
     #[cfg(unix)]
     {
+        let tokens = session.folder.path("data/mcp/tokens");
+        let file = std::fs::read_dir(&tokens)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(
             std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
