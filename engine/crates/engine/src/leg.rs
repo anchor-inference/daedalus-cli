@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use dae_providers::TokenUsage;
+use dae_providers::{NO_PAUSES, TokenUsage};
 use protocore::contracts::llm::{
     LLMRequest, LLMResponse, LlmError, LlmErrorKind, ProviderDeltaKind, StreamCutNotice,
 };
@@ -22,7 +22,7 @@ use protocore::runtime::loop_strategies::llm_error_of;
 use protocore::runtime::query_engine::snapshot::EngineSnapshot;
 use protocore::runtime::query_engine::{EngineSeams, QueryEngine, QueryEngineConfig};
 use protocore::runtime::tool_registry::{LexiconChoice, ToolRegistry};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
@@ -552,7 +552,7 @@ impl LlmProvider for Meter {
     fn stream_with_tools<'a>(
         &'a self,
         cx: &CallCx,
-        request: LLMRequest,
+        mut request: LLMRequest,
     ) -> PortFuture<'a, ProviderStream> {
         let cx = cx.fork();
         native(async move {
@@ -561,6 +561,9 @@ impl LlmProvider for Meter {
                 return leg.cut(cut).await;
             }
             let sent = leg.sending(&request);
+            if leg.agent.who.is_some() || leg.agent.session.headless() {
+                request.extra.insert(NO_PAUSES.into(), json!(true));
+            }
             match self.inner.stream_with_tools(&cx, request).await {
                 Ok(inner) => Ok(Box::new(Metered {
                     inner,

@@ -47,6 +47,11 @@ system prompt is fixed when the session opens, the tools keep their order, and w
 the next message as a `<note>`. The exceptions are a summary, the removal of old tool results, a
 rewind and another model; each is reported in `usage.changed` as the cause of a `cache_miss`.
 
+On the `anthropic` wire the system prompt goes out in two blocks, each with a cache entry of its own:
+what every conversation shares, and what begins with `# Environment`. A new conversation anywhere on the
+machine then reads the tools and the rules that the last one wrote. Both are kept for an hour where
+somebody may pause, and for five minutes, at less of a price, in a headless run and for subagents.
+
 **A turn is a sequence of drives of the core.** The core's `QueryEngine` runs the rounds of model
 request and tool calls, with its own ceilings, reminders, recovery and compaction switched off
 (`tuning.rs`). Around its model sits a gate (`leg.rs`): before every request it asks whether something

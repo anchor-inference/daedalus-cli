@@ -35,6 +35,13 @@ const BINDING_BETA: &str = "thinking-binding-controls-2026-08-01";
 const REPLAY_FORMAT: &str = "anthropic.content";
 /// The most cache breakpoints a request may carry.
 const BREAKPOINTS: usize = 4;
+/// Begins the part of a system prompt that is about this machine and this project. The tools and what
+/// comes before it are the same for every conversation, so they get a cache entry of their own and a
+/// new conversation reads what the last one wrote.
+pub const ENVIRONMENT: &str = "\n# Environment\n";
+/// In a request's `extra`: nobody will pause in this conversation, so nothing needs an hour in the
+/// cache, which costs twice the price of the input instead of five quarters.
+pub const NO_PAUSES: &str = "no_pauses";
 /// The thinking budget of the models that take a number instead of an effort.
 const BUDGET: i64 = 16_000;
 const LEAST_BUDGET: i64 = 1_024;
@@ -152,7 +159,8 @@ impl Dialect for Anthropic {
 
         let mut tools = self.tools(request);
         let mut prompt = Prompt::of(&request.messages, volatile_messages(request), self, images);
-        prompt.mark(self.capabilities.long_cache, &mut tools);
+        let pauses = !request.extra.get(NO_PAUSES).is_some_and(truthy);
+        prompt.mark(self.capabilities.long_cache && pauses, &mut tools);
         if !tools.is_empty() {
             body.insert("tools".into(), Value::Array(tools));
             if let Some(choice) = tool_choice(&request.extra, traits, thinks) {
@@ -356,7 +364,10 @@ impl Prompt {
         for (index, message) in messages.iter().enumerate() {
             let message = message.as_ref();
             if message.role == MessageRole::System && prompt.turns.is_empty() {
-                prompt.system.extend(text_block(&message.text()));
+                let text = message.text();
+                let (shared, own) = text.split_at(text.find(ENVIRONMENT).unwrap_or(text.len()));
+                prompt.system.extend(text_block(shared));
+                prompt.system.extend(text_block(own));
                 continue;
             }
             let user = message.role != MessageRole::Assistant;
@@ -385,23 +396,28 @@ impl Prompt {
         prompt
     }
 
-    /// Places the cache breakpoints: the end of the tools and the system prompt, the end of what
-    /// this request shares with the next, and where the two requests before this one ended.
+    /// Places the cache breakpoints: the end of what all conversations share, the end of the system
+    /// prompt, the end of what this request shares with the next, and where the request before this
+    /// one ended.
     ///
     /// The API looks only twenty blocks back from a breakpoint for an earlier entry, and one step
     /// with many parallel calls adds more than that. A breakpoint on the very block where the
     /// previous request wrote its entry is a hit however much was added since.
     fn mark(&mut self, long_cache: bool, tools: &mut [Value]) {
         let mut left = BREAKPOINTS;
-        let prefix = self.system.last_mut().or_else(|| tools.last_mut());
-        if let Some(block) = prefix {
-            // Longer lifetimes must come first, and this is the part a pause would otherwise
-            // write again whole.
-            let mut marker = json!({"type": "ephemeral"});
-            if long_cache {
-                marker["ttl"] = json!("1h");
-            }
-            block["cache_control"] = marker;
+        // Longer lifetimes must come first, and this is the part a pause would otherwise write again
+        // whole.
+        let mut marker = json!({"type": "ephemeral"});
+        if long_cache {
+            marker["ttl"] = json!("1h");
+        }
+        let prefix = if self.system.is_empty() {
+            tools.last_mut().into_iter().collect::<Vec<_>>()
+        } else {
+            self.system.iter_mut().take(2).collect()
+        };
+        for block in prefix {
+            block["cache_control"] = marker.clone();
             left -= 1;
         }
         for turn in self.turns.iter_mut().rev().filter(|turn| turn.user) {

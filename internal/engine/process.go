@@ -93,6 +93,11 @@ func Start(ctx context.Context, opt Options) (*Process, error) {
 	// Its own group: Ctrl+C in line mode reaches every process of the terminal's foreground group,
 	// and the engine must live to write down that the turn was interrupted.
 	ownGroup(cmd)
+	environ, err := withRoots(os.Environ(), opt.Initialize.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	cmd.Env = environ
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err

@@ -7,6 +7,7 @@
 use std::path::Path;
 
 use dae_extend::{AgentDefinition, Extensions};
+use dae_providers::ENVIRONMENT;
 
 use crate::tuning;
 
@@ -69,7 +70,7 @@ impl SystemPrompt {
         }
         Self {
             core: format!(
-                "{SYSTEM}{}\n# Environment\n{environment}{}",
+                "{SYSTEM}{}{ENVIRONMENT}{environment}{}",
                 if reaches { REACHES } else { "" },
                 if headless { ALONE } else { "" }
             ),
@@ -85,7 +86,7 @@ impl SystemPrompt {
             own => format!("\n{own}\n"),
         };
         Self {
-            core: format!("{TASK}{own}\n# Environment\n{environment}"),
+            core: format!("{TASK}{own}{ENVIRONMENT}{environment}"),
             instructions: if agent.omit_instructions {
                 String::new()
             } else {

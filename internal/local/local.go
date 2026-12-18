@@ -426,7 +426,15 @@ func (b *Backend) call(ctx context.Context, method string, params map[string]any
 		params = map[string]any{}
 	}
 	params["session_id"] = id
-	return p.Call(ctx, method, params, result)
+	return died(p, p.Call(ctx, method, params, result))
+}
+
+// died says why the engine stopped, when that is what went wrong.
+func died(p *engine.Process, err error) error {
+	if errors.Is(err, engine.ErrClosed) {
+		return p.Death()
+	}
+	return err
 }
 
 // open opens a session in the engine and makes it the one that is shown.
@@ -460,7 +468,7 @@ func (b *Backend) open(ctx context.Context, request engine.OpenSession) (engine.
 	}
 	b.holding = true
 	b.mu.Unlock()
-	err = p.Call(ctx, "session.open", request, &opened)
+	err = died(p, p.Call(ctx, "session.open", request, &opened))
 	if err == nil && permission.Real(opened.Session.Cwd) != b.opt.Cwd {
 		_ = p.Call(ctx, "session.close", map[string]any{"session_id": opened.Session.ID}, nil)
 		err = fmt.Errorf("this conversation belongs to another folder. Go on with it there:\n  cd %s && dae --resume %s", ShellQuote(opened.Session.Cwd), opened.Session.ID)

@@ -30,6 +30,8 @@ require (
 	rsc.io/qr v0.2.0
 )
 
+require golang.org/x/crypto/x509roots/fallback v0.0.0-20261216131220-24b868333c62
+
 require (
 	github.com/aymerick/douceur v0.2.0 // indirect
 	github.com/charmbracelet/colorprofile v0.4.3 // indirect

@@ -187,6 +187,35 @@ async fn a_request_is_what_the_current_api_takes() {
 }
 
 #[tokio::test]
+async fn what_every_conversation_shares_is_cached_by_itself() {
+    let hello = || whole(vec![text(0, &["Hello."])], "end_turn");
+    let server = server(vec![hello(), hello()]).await;
+    let opened = open(&server, "claude-sonnet-5-5");
+    let text = format!("Be brief.{}- Folder: /a", dae_providers::ENVIRONMENT);
+    let asked = || request(vec![system(&text), user("Hi.")]);
+    reply(&opened, asked()).await;
+    reply(
+        &opened,
+        extra(asked(), dae_providers::NO_PAUSES, json!(true)),
+    )
+    .await;
+
+    let hour = json!({"type": "ephemeral", "ttl": "1h"});
+    for (body, mark) in bodies(&server)
+        .await
+        .iter()
+        .zip([hour, json!({"type": "ephemeral"})])
+    {
+        assert_eq!(
+            body["system"],
+            json!([{"type": "text", "text": "Be brief.", "cache_control": mark},
+                   {"type": "text", "text": "\n# Environment\n- Folder: /a", "cache_control": mark}])
+        );
+        assert!(body.get(dae_providers::NO_PAUSES).is_none());
+    }
+}
+
+#[tokio::test]
 async fn a_gateway_gets_a_bearer_token_and_none_of_the_extras() {
     let server = server(vec![whole(vec![text(0, &["Hello."])], "end_turn")]).await;
     let more = json!({

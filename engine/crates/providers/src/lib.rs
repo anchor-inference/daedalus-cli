@@ -15,6 +15,7 @@ mod retry;
 mod search;
 mod wire;
 
+pub use anthropic::{ENVIRONMENT, NO_PAUSES};
 pub use catalogue::{Catalogue, Environment, Model, Opened, ProviderInfo, Wire};
 pub use price::{Price, PriceTier, TokenUsage, cost};
 pub use problem::{ProviderProblem, Reason};

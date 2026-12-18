@@ -1005,6 +1005,11 @@ impl Session {
         });
     }
 
+    /// Nobody is at the terminal.
+    pub fn headless(&self) -> bool {
+        self.headless
+    }
+
     /// The main agent outside a turn: for what a command needs before there is one.
     pub fn bystander(self: &Arc<Self>) -> Arc<Agent> {
         self.agent(new_id(), self.closed.child_token())
