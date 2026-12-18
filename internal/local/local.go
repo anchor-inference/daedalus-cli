@@ -107,6 +107,9 @@ type Backend struct {
 	running string // the run id, empty when idle
 	stream  map[string]bool
 	usage   tui.Usage
+	goal    *engine.Goal
+	// usual are the limits of a goal set from now on.
+	usual   engine.GoalLimits
 	snap    *snapshot.Store
 	pending map[string]*ask
 	blocked []tui.Blocked
@@ -404,6 +407,7 @@ func (b *Backend) watch(p *engine.Process) {
 	death := p.Death()
 	b.opt.Log.Error("the engine ended", "err", death)
 	b.settleAll()
+	b.orphaned()
 	text := death.Error()
 	if id != "" {
 		text += "\nThe conversation is kept; your next message goes on with it."
@@ -445,6 +449,10 @@ func (b *Backend) ready(ctx context.Context) (*engine.Process, string, error) {
 		if _, err := b.open(ctx, engine.OpenSession{Resume: id}); err != nil {
 			return nil, "", fmt.Errorf("take the conversation up again: %w", err)
 		}
+		b.mu.Lock()
+		goal := goalOf(b.goal)
+		b.mu.Unlock()
+		b.emit(tui.GoalChanged{Goal: goal})
 		return p, id, nil
 	}
 	// Nothing was said in it yet, so there is nothing to take up: a new one in its place.
@@ -546,6 +554,10 @@ func (b *Backend) adopt(p *engine.Process, opened engine.OpenedSession, err erro
 		// It may have died between its answer and here.
 		b.session, b.live = opened.Session, b.proc == p
 		b.running = ""
+		b.goal = opened.Goal
+		if opened.GoalLimits != nil {
+			b.usual = *opened.GoalLimits
+		}
 		b.stream = map[string]bool{}
 		b.usage = usageOf(opened.Usage, opened.Context.Used, opened.Context.Window)
 		select {

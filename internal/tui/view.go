@@ -351,7 +351,10 @@ func (m *Model) bottom() (lines []string, cursorRow, cursorCol int) {
 	case len(menu) > 0:
 		lines = append(append(lines, ""), menu...)
 	default:
-		lines = append(lines, m.slotRow())
+		if m.showsGoal() && len(lines) == 0 {
+			lines = append(lines, "")
+		}
+		lines = append(lines, m.goalRow(m.slotRow()))
 	}
 	box, row, col := m.promptBox()
 	cursorRow, cursorCol = len(lines)+row, col

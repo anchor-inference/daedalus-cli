@@ -1,0 +1,34 @@
+╭─ Daedalus ───────────────────────────────────────────────────────────────╮
+│                                                                          │
+│   ▚▖ ▟▙ ▗▞   claude-sonnet · medium · http://127.0.0.1:8765              │
+│   ▝▜▛▘▝▜▛▘   /work/project                                               │
+│     ▜▄▄▛     / commands  @ files  ! shell  ? shortcuts                   │
+│                                                                          │
+╰──────────────────────────────────────────────────────────────────────────╯
+
+❯ /goal Make every read of the store take under 2 ms
+
+● The index is there now.
+
+▲ Forged for 1s · done 14:30
+
+▪ Not reached yet · Reads are fast; two cases of the cursor are not
+  ⎿  Next: Profile the two cases of the cursor, mend the cause, and measure the whole package again,
+     not only the two.
+
+● Running a command · 1m 15s
+  ⎿  $ go test -bench . ./store
+     (ctrl+b to run in the background)
+
+
+
+
+
+
+◢ Forging… (1m 15s)
+  ⎿  Tip: enter sends a message into the running turn, tab keeps it for the next one
+▲ Goal · 2 turns · 5m 15s · $0.42 · Make every read of the store take under 2 ms
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on · esc to interrupt               claude-sonnet · medium · $0.14 · ▰▰▰▰▰▱ 91% left

@@ -144,6 +144,7 @@ Flags of a conversation:
   --settings FILE|JSON            settings for this run, over all files
   --mcp-config FILE|JSON          more MCP servers for this run, as in .mcp.json (may be repeated)
   -w, --worktree [NAME]           work in a git worktree of its own, removed afterwards when nothing changed
+  --goal TEXT                     with -p: work until this is reached, for as many turns as it takes
   --json-schema FILE|JSON         with -p: the answer is JSON that fits this schema
   --fork-session                  with -c or -r: go on in a copy
   --no-session-persistence        keep nothing of the conversation
