@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use reqwest::header::{HeaderName, HeaderValue};
+use reqwest::header::{AUTHORIZATION, HeaderName, HeaderValue};
 use rmcp::model::{
     ClientCapabilities, ClientConfig, GetPromptRequestParams, Implementation, Prompt,
 };
@@ -100,6 +100,8 @@ struct Now {
     /// What the server said when it refused, which tells where to sign in.
     challenge: Option<String>,
     peer: Option<Peer<RoleClient>>,
+    /// Counts the connections.
+    connection: u64,
     offer: Offer,
 }
 
@@ -115,7 +117,9 @@ pub(super) struct Offer {
 #[derive(Debug)]
 enum Order {
     Enable(bool),
-    Restart,
+    /// With the number of the connection that has shown itself to be broken; `None` when the
+    /// person asks.
+    Restart(Option<u64>),
     /// The server says its lists are others now.
     Relist,
 }
@@ -165,6 +169,7 @@ impl McpHub {
                     needs_auth: false,
                     challenge: None,
                     peer: None,
+                    connection: 0,
                     offer: Offer::default(),
                 }),
                 orders,
@@ -258,7 +263,7 @@ impl McpHub {
         if held(&server.now).state == ServerState::Disabled {
             return Err(format!("`{name}` is turned off."));
         }
-        server.order(Order::Restart);
+        server.order(Order::Restart(None));
         Ok(())
     }
 
@@ -300,7 +305,7 @@ impl McpHub {
         let server = server.clone();
         let task = tokio::spawn(async move {
             match login.finish().await {
-                Ok(()) => server.order(Order::Restart),
+                Ok(()) => server.order(Order::Restart(None)),
                 Err(why) => {
                     held(&server.now).error = Some(format!("the sign-in did not work: {why}"));
                     server.changed();
@@ -369,8 +374,8 @@ impl McpHub {
         let given: Map<String, Value> = given.collect();
         let mut request = GetPromptRequestParams::new(&prompt.name);
         request.arguments = (!given.is_empty()).then_some(given);
-        let peer = match server.peer().await {
-            Ok(peer) => peer,
+        let (peer, _) = match server.peer().await {
+            Ok(found) => found,
             Err(why) => return Some(Err(why)),
         };
         Some(
@@ -440,6 +445,11 @@ impl Server {
         self.changes.send_modify(|it| *it += 1);
     }
 
+    #[cfg(test)]
+    pub(super) fn connections(&self) -> u64 {
+        held(&self.now).connection
+    }
+
     pub(super) fn offer(&self) -> Offer {
         held(&self.now).offer.clone()
     }
@@ -462,34 +472,33 @@ impl Server {
         }
     }
 
-    /// The way to the server, once it is there. One that has ended is started again first: a local
-    /// server may well end between two calls, and the next call is the sign that it is wanted.
-    pub(super) async fn peer(&self) -> Result<Peer<RoleClient>, String> {
+    /// The way to the server, once it is there, and the number of the connection for
+    /// [`Server::judge`]. One that has ended is started again first: a local server may well end
+    /// between two calls, and the next call is the sign that it is wanted.
+    pub(super) async fn peer(&self) -> Result<(Peer<RoleClient>, u64), String> {
         let deadline = Instant::now() + self.startup;
         let mut changes = self.changes.subscribe();
         let mut asked = false;
         loop {
-            let (state, peer, auth) = {
-                let now = held(&self.now);
-                (now.state, now.peer.clone(), now.needs_auth)
-            };
-            match (state, peer) {
-                (ServerState::Connected, Some(peer)) if !peer.is_transport_closed() => {
-                    return Ok(peer);
-                }
-                (ServerState::Failed, _) if !asked && !auth => {
-                    asked = true;
-                    self.order(Order::Restart);
-                    // The keeper takes the order a moment later; until then it still says failed.
-                    let mut now = held(&self.now);
-                    if now.state == ServerState::Failed {
+            {
+                let mut now = held(&self.now);
+                match (now.state, &now.peer) {
+                    (ServerState::Connected, Some(peer)) if !peer.is_transport_closed() => {
+                        return Ok((peer.clone(), now.connection));
+                    }
+                    (ServerState::Failed, _) if !asked && !now.needs_auth => {
+                        asked = true;
+                        self.order(Order::Restart(Some(now.connection)));
+                        // The keeper takes the order a moment later, and until then nobody is to
+                        // read that it failed.
                         now.state = ServerState::Connecting;
                     }
+                    (ServerState::Failed | ServerState::Disabled, _) => {
+                        drop(now);
+                        return Err(format!("{}.", self.trouble().unwrap_or_default()));
+                    }
+                    _ => {}
                 }
-                (ServerState::Failed | ServerState::Disabled, _) => {
-                    return Err(format!("{}.", self.trouble().unwrap_or_default()));
-                }
-                _ => {}
             }
             let waiting = tokio::time::timeout_at(deadline.into(), changes.changed());
             if waiting.await.is_err() {
@@ -498,17 +507,16 @@ impl Server {
         }
     }
 
-    /// Tells the keeper what a failed call has shown about the connection.
-    pub(super) fn judge(&self, error: &ServiceError) {
-        match error {
-            error if error.is_authorization_required() => {
-                held(&self.now).challenge = error.auth_challenge().map(str::to_owned);
-                self.order(Order::Restart);
-            }
-            ServiceError::TransportClosed | ServiceError::TransportSend(_) => {
-                self.order(Order::Restart);
-            }
-            _ => {}
+    /// Tells the keeper what a failed call has shown about its connection.
+    pub(super) fn judge(&self, error: &ServiceError, connection: u64) {
+        if error.is_authorization_required() {
+            held(&self.now).challenge = error.auth_challenge().map(str::to_owned);
+        }
+        if matches!(
+            error,
+            ServiceError::TransportClosed | ServiceError::TransportSend(_)
+        ) {
+            self.order(Order::Restart(Some(connection)));
         }
     }
 }
@@ -582,91 +590,71 @@ struct Keeper {
 impl Keeper {
     async fn run(mut self) {
         let mut enabled = held(&self.server.now).state != ServerState::Disabled;
+        let remote = matches!(self.server.config.transport, Transport::Http { .. });
         let mut losses = 0;
         loop {
             if !enabled {
                 self.set(ServerState::Disabled, None);
-                match self.inbox.recv().await {
-                    None => return,
-                    Some(Order::Enable(on)) => enabled = on,
-                    Some(_) => {}
-                }
+                enabled = matches!(self.inbox.recv().await, Some(Order::Enable(true)));
+                losses = 0;
                 continue;
             }
             self.set(ServerState::Connecting, None);
-            let remote = matches!(self.server.config.transport, Transport::Http { .. });
-            let connected = match self.connect_patiently(remote && losses == 0).await {
-                Ok(connected) => connected,
+            match self.connect_patiently(remote && losses == 0).await {
+                Ok(connected) => {
+                    let began = Instant::now();
+                    match self.serve(connected).await {
+                        End::Order(on) => {
+                            enabled = on;
+                            losses = 0;
+                            continue;
+                        }
+                        End::Lost(why) => {
+                            if began.elapsed() > STEADY {
+                                losses = 0;
+                            }
+                            self.set(ServerState::Failed, Some(why));
+                        }
+                    }
+                }
                 Err(Some(on)) => {
                     enabled = on;
                     continue;
                 }
-                Err(None) => {
-                    // Whatever is wrong is in `now`; only an order can change it.
-                    if losses == 0 || losses >= PAUSES.len() || self.needs_auth() {
-                        losses = 0;
-                        match self.inbox.recv().await {
-                            None => return,
-                            Some(Order::Enable(on)) => enabled = on,
-                            Some(_) => {}
-                        }
-                        continue;
-                    }
+                // It never was connected, or it waits for a person: trying on would change
+                // nothing.
+                Err(None) if losses == 0 || held(&self.server.now).needs_auth => {
+                    losses = PAUSES.len();
+                }
+                Err(None) => {}
+            }
+            // A remote one is called back. A local one that ended is started by the next call: it
+            // may have ended because it does so when nobody needs it.
+            let pause = PAUSES.get(losses).filter(|_| remote);
+            let order = match pause {
+                Some(pause) => {
                     self.set(ServerState::Connecting, None);
-                    if let Some(on) = self.pause(PAUSES[losses]).await {
-                        enabled = on;
-                    }
-                    losses += 1;
-                    continue;
+                    tokio::time::timeout(Duration::from_secs(*pause), self.order())
+                        .await
+                        .ok()
                 }
+                None => Some(self.order().await),
             };
-            let began = Instant::now();
-            match self.serve(connected).await {
-                End::Order(on) => {
-                    enabled = on;
-                    losses = 0;
-                }
-                End::Lost(why) => {
-                    if began.elapsed() > STEADY {
-                        losses = 0;
-                    }
-                    if remote && losses < PAUSES.len() {
-                        self.set(ServerState::Connecting, None);
-                        if let Some(on) = self.pause(PAUSES[losses]).await {
-                            enabled = on;
-                        }
-                        losses += 1;
-                        continue;
-                    }
-                    losses = 0;
-                    self.set(ServerState::Failed, Some(why));
-                    match self.inbox.recv().await {
-                        None => return,
-                        Some(Order::Enable(on)) => enabled = on,
-                        Some(_) => {}
-                    }
-                }
+            match order {
+                Some(on) => (enabled, losses) = (on, 0),
+                None => losses += 1,
             }
         }
     }
 
-    fn needs_auth(&self) -> bool {
-        held(&self.server.now).needs_auth
-    }
-
-    /// Waits, unless an order comes first; then whether the server is wanted.
-    async fn pause(&mut self, seconds: u64) -> Option<bool> {
-        let rest = tokio::time::sleep(Duration::from_secs(seconds));
-        tokio::pin!(rest);
+    /// The next order that says whether the server is wanted.
+    async fn order(&mut self) -> bool {
         loop {
-            tokio::select! {
-                () = &mut rest => return None,
-                order = self.inbox.recv() => match order {
-                    Some(Order::Enable(on)) => return Some(on),
-                    Some(Order::Restart) => return Some(true),
-                    Some(Order::Relist) => {}
-                    None => return Some(false),
-                },
+            match self.inbox.recv().await {
+                Some(Order::Enable(on)) => return on,
+                Some(Order::Restart(_)) => return true,
+                Some(Order::Relist) => {}
+                None => return false,
             }
         }
     }
@@ -707,7 +695,8 @@ impl Keeper {
             };
             match trouble {
                 Trouble::Passing(_) if tries > 0 => {
-                    if let Some(on) = self.pause(1).await {
+                    let pause = tokio::time::timeout(Duration::from_secs(1), self.order());
+                    if let Ok(on) = pause.await {
                         return Err(Some(on));
                     }
                 }
@@ -792,7 +781,7 @@ impl Keeper {
                     value.set_sensitive(true);
                     headers.insert(name, value);
                 }
-                let own_key = headers.contains_key("authorization");
+                let own_key = headers.contains_key(&AUTHORIZATION);
                 let settings = StreamableHttpClientTransportConfig::with_uri(url.as_str())
                     .custom_headers(headers);
                 let http = reqwest::Client::builder()
@@ -888,6 +877,11 @@ impl Keeper {
                 return End::Lost(why);
             }
         };
+        let number = {
+            let mut now = held(&self.server.now);
+            now.connection += 1;
+            now.connection
+        };
         self.connected(&peer, offer);
         let waiting = running.waiting();
         tokio::pin!(waiting);
@@ -895,6 +889,8 @@ impl Keeper {
             tokio::select! {
                 _ = &mut waiting => return End::Lost("it ended".to_owned()),
                 order = self.inbox.recv() => match order {
+                    // Two calls that failed together ask for the same thing.
+                    Some(Order::Restart(Some(asked))) if asked != number => {}
                     Some(Order::Relist) => {
                         // Servers that change many things say so many times.
                         tokio::time::sleep(Duration::from_millis(100)).await;

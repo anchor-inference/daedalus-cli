@@ -87,15 +87,28 @@ impl Toolbox {
     /// Every tool there is now. Those with `always_load` are the settled list, in an order that
     /// does not change; the others come and go.
     pub fn tools(&self) -> Vec<Arc<dyn Tool>> {
-        let offered = self.offered();
-        let mut settled = held(&self.settled);
         let mut tools = self.own.clone();
         tools.extend(
-            settled
-                .listed
-                .iter()
-                .map(|tool| tool.clone() as Arc<dyn Tool>),
+            self.of_servers()
+                .into_iter()
+                .map(|tool| tool as Arc<dyn Tool>),
         );
+        if self
+            .hub
+            .servers()
+            .iter()
+            .any(|server| server.offer().resources)
+        {
+            tools.extend(self.resources.iter().cloned());
+        }
+        tools
+    }
+
+    /// The settled list and then the others.
+    pub(super) fn of_servers(&self) -> Vec<Arc<McpTool>> {
+        let offered = self.offered();
+        let mut settled = held(&self.settled);
+        let mut tools = settled.listed.clone();
         let mut others = HashMap::new();
         for (server, offered) in offered {
             let name = offered.definition.name.clone();
@@ -115,14 +128,6 @@ impl Toolbox {
             others.insert(name, tool);
         }
         settled.others = others;
-        if self
-            .hub
-            .servers()
-            .iter()
-            .any(|server| server.offer().resources)
-        {
-            tools.extend(self.resources.iter().cloned());
-        }
         tools
     }
 

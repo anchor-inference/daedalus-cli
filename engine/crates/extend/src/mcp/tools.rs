@@ -80,7 +80,7 @@ pub(super) struct McpTool {
 }
 
 impl McpTool {
-    async fn run(&self, call: Call, input: Map<String, Value>) -> ToolResult {
+    pub(super) async fn run(&self, call: Call, input: Map<String, Value>) -> ToolResult {
         let name = &self.offered.definition.name;
         let server = &self.server.config.name;
         let title = format!("{} ({server})", self.offered.title);
@@ -91,8 +91,8 @@ impl McpTool {
         {
             return *refused;
         }
-        let peer = match self.server.peer().await {
-            Ok(peer) => peer,
+        let (peer, connection) = match self.server.peer().await {
+            Ok(found) => found,
             Err(why) => return call.fail(why),
         };
         let mut request = CallToolRequestParams::new(self.offered.own_name.clone());
@@ -102,7 +102,7 @@ impl McpTool {
         match tokio::time::timeout(most, peer.call_tool(request)).await {
             Ok(Ok(result)) => self.result(&call, result),
             Ok(Err(error)) => {
-                self.server.judge(&error);
+                self.server.judge(&error, connection);
                 if error.is_authorization_required() {
                     return call.fail(format!(
                         "{server} needs the person to sign in again, with /mcp."
@@ -279,7 +279,7 @@ impl ResourceTool {
         }
     }
 
-    async fn run(&self, call: Call, input: Map<String, Value>) -> ToolResult {
+    pub(super) async fn run(&self, call: Call, input: Map<String, Value>) -> ToolResult {
         let asked: Where = match arguments(&input) {
             Ok(asked) => asked,
             Err(why) => return call.fail(why),
@@ -317,7 +317,7 @@ impl ResourceTool {
                 for server in chosen {
                     let name = &server.config.name;
                     let listed = async {
-                        let peer = server.peer().await?;
+                        let (peer, _) = server.peer().await?;
                         peer.list_all_resources()
                             .await
                             .map_err(|error| error.to_string())
@@ -339,8 +339,8 @@ impl ResourceTool {
     }
 
     async fn read(&self, call: &Call, server: &Arc<Server>, uri: String) -> ToolResult {
-        let peer = match server.peer().await {
-            Ok(peer) => peer,
+        let (peer, connection) = match server.peer().await {
+            Ok(found) => found,
             Err(why) => return call.fail(why),
         };
         match peer
@@ -357,7 +357,7 @@ impl ResourceTool {
                 call.answer(within(&self.hub, call, text, MOST_CHARACTERS))
             }
             Err(error) => {
-                server.judge(&error);
+                server.judge(&error, connection);
                 call.fail(format!("{} refused: {error}", server.config.name))
             }
         }

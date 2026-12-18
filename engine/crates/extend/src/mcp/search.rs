@@ -34,7 +34,7 @@ name in `group` for all of its tools. Look here before you tell the person that 
 done, and before you work around a missing tool with the shell.";
 
 impl ToolSearch {
-    async fn run(&self, call: Call, input: Map<String, Value>) -> ToolResult {
+    pub(super) async fn run(&self, call: Call, input: Map<String, Value>) -> ToolResult {
         let mut input = input;
         // `select:Name1,Name2` in the query is how models have learned to write it.
         if let Some(names) = input

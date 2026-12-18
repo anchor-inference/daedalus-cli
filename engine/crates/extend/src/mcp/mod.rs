@@ -5,6 +5,8 @@ mod hub;
 mod oauth;
 mod schema;
 mod search;
+#[cfg(test)]
+mod tests;
 mod toolbox;
 mod tools;
 
