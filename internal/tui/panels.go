@@ -100,19 +100,21 @@ var guardWords = map[Guard]string{
 	GuardAuto: "auto: decides what needs asking", GuardBypass: "bypasses every permission",
 }
 
+// money is a cost, as far as it is known.
+func money(v float64, unknown bool) string {
+	switch {
+	case unknown && v == 0:
+		return "not known"
+	case unknown:
+		return fmt.Sprintf("more than $%.2f", v)
+	}
+	return fmt.Sprintf("$%.2f", v)
+}
+
 // usageRows is /usage: the cost, the time, and the tokens by model.
 func (m *Model) usageRows() []string {
 	t := m.theme
 	u := m.usage
-	money := func(v float64, unknown bool) string {
-		switch {
-		case unknown && v == 0:
-			return "not known"
-		case unknown:
-			return fmt.Sprintf("more than $%.2f", v)
-		}
-		return fmt.Sprintf("$%.2f", v)
-	}
 	var out []string
 	if u.CostUSD > 0 || u.CostUnknown {
 		out = append(out, m.fact("Cost", money(u.CostUSD, u.CostUnknown), 18)...)

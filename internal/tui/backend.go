@@ -101,6 +101,8 @@ type Session struct {
 	History []Event
 	// Running is true when a turn is in flight at the moment of the snapshot.
 	Running bool
+	// Began is when that turn began, zero when it is not known.
+	Began time.Time
 	// Pending holds what still waits for the person: PermissionRequested and QuestionAsked events.
 	Pending []Event
 	Queue   []QueuedMessage
@@ -635,6 +637,8 @@ const (
 type Notice struct {
 	Level NoticeLevel
 	Text  string
+	// Call also calls a person who looks at another window.
+	Call bool
 }
 
 // CompactionChanged reports a compaction starting or finishing.

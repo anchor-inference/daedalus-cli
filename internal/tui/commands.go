@@ -38,7 +38,7 @@ var builtins = []Command{
 	{Name: "diff", Description: "Look through the changes, by file and by turn"},
 	{Name: "tasks", Description: "Look after the commands in the background", Aliases: []string{"ps", "jobs", "bashes"}},
 	{Name: "questions", Description: "Answer what the agent asked and went on without"},
-	{Name: "services", Description: "See the programs, the schedules and the log of the background service", Aliases: []string{"background"}},
+	{Name: "services", Description: "See the programs, the schedules and the log of the background service"},
 	{Name: "schedule", Description: "Run a prompt at a time, also with no terminal open", Args: "[when] [prompt]", Aliases: []string{"schedules"}},
 	{Name: "loop", Description: "Repeat a prompt in this conversation", Args: "[5m] [--max N] [--until \"…\"] <prompt> | stop"},
 	{Name: "btw", Description: "Ask something aside, without adding it to the conversation", Args: "<question>"},
@@ -48,7 +48,8 @@ var builtins = []Command{
 	{Name: "mcp", Description: "Look after the MCP servers"},
 	{Name: "components", Description: "Install, change and switch off what dae has beyond the plain agent", Args: "[name]"},
 	{Name: "websearch", Description: "Choose the search services, set their keys, and try a search", Args: "[query]"},
-	{Name: "agents", Description: "See the agents a task can be given to"},
+	{Name: "agents", Description: "See all conversations of this machine, and start, answer and stop agents in the background"},
+	{Name: "background", Description: "Let this conversation go on in the background and leave", Args: "[prompt]", Aliases: []string{"bg"}},
 	{Name: "skills", Description: "See the skills, switch them off and on, install and update them"},
 	{Name: "packages", Description: "Look after the packages of skills, agents, commands, hooks and MCP servers"},
 	{Name: "hooks", Description: "See the hooks"},
@@ -92,6 +93,9 @@ func (m *Model) offered(name string) bool {
 		has = m.searchKeeper() != nil
 	case "agents":
 		_, has = m.backend.(AgentLister)
+		has = has || m.options.Agents != nil
+	case "background":
+		has = m.options.Leave != nil || m.visiting
 	case "hooks":
 		_, has = m.backend.(HookLister)
 	case "packages":
@@ -265,7 +269,12 @@ func (m *Model) runSlash(line string) tea.Cmd {
 	case "websearch":
 		return m.openWebSearch(args)
 	case "agents":
+		if m.options.Agents != nil {
+			return m.openAgentsScreen()
+		}
 		return m.openAgents()
+	case "background":
+		return m.leaveBehind(line, args)
 	case "skills":
 		return m.openSkills()
 	case "packages":
@@ -376,6 +385,9 @@ var guardNames = map[Guard]string{GuardAsk: "ask", GuardAuto: "auto", GuardPlan:
 func guardName(g Guard) string { return guardNames[g] }
 
 func guardNamed(name string) (Guard, bool) {
+	if name == "accept-edits" {
+		return GuardEdits, true // as the command line calls it
+	}
 	for g, n := range guardNames {
 		if n == name {
 			return g, true

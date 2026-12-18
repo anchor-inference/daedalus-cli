@@ -157,6 +157,9 @@ func (m *Model) View() tea.View {
 		v.AltScreen = !m.inline()
 		return v
 	}
+	if m.agents != nil {
+		return m.agents.view(m)
+	}
 	if m.pager != nil {
 		m.drawn.screen = m.fitted(m.pager.view(m))
 		v := tea.NewView(strings.Join(m.highlight(m.drawn.screen), "\n"))

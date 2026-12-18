@@ -16,7 +16,7 @@ func (s *suggestion) drop() { s.text, s.asked = "", s.asked+1 }
 func (m *Model) suggest() tea.Cmd {
 	m.suggestion.drop()
 	suggester, ok := m.backend.(Suggester)
-	if !ok || !m.prefs.SuggestionsOn() || m.shell || !m.editor.Empty() || len(m.queue) > 0 {
+	if !ok || m.looking || !m.prefs.SuggestionsOn() || m.shell || !m.editor.Empty() || len(m.queue) > 0 {
 		return nil
 	}
 	asked := m.suggestion.asked
