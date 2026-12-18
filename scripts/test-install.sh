@@ -73,7 +73,8 @@ case "$(uname -s)" in
     install() { powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$home/install.ps1")" "$@"; }
     install_archive() {
       mkdir "$home/unpacked"
-      unzip -q "$TEST_ARCHIVE" -d "$home/unpacked"
+      # Windows' own tar, which knows zip: Git brings no unzip to every machine.
+      "$(cygpath "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$TEST_ARCHIVE")" -C "$(cygpath -w "$home/unpacked")"
       install -Files "$(cygpath -w "$home/unpacked")"
     }
     ;;
