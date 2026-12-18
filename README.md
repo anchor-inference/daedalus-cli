@@ -84,8 +84,8 @@ git diff | dae -p "review this"
 OpenRouter with your key; Ollama, LM Studio, llama.cpp and vLLM on your machine; anything else that speaks
 one of their protocols. `/model` changes it in the middle of a conversation.
 
-**A small bill.** A conversation starts at about five thousand tokens, instructions, tools and all, and grows
-only at its end, so that the provider's cache pays for most of it. What it cost so far stands under the prompt,
+**A small bill.** A conversation starts at about five and a half thousand tokens, instructions, tools and all, and
+grows only at its end, so that the provider's cache pays for most of it. What it cost so far stands under the prompt,
 and `--max-cost-usd` puts a limit on it.
 
 **You decide how far it goes.** Four modes, from asking about every change to working by itself inside the
@@ -117,9 +117,16 @@ ends it. [In the background](docs/background.md)
 like in a git worktree of its own. `dae agents` shows all of them on one screen: who works, who is done and who
 needs an answer, which you give right there. [Several agents](docs/agents.md)
 
+<p align="center"><img alt="The list of agents: one waits for a permission, one is at work in a worktree, two are done; beside it the conversation of the first" src="docs/images/background-agents.png" width="820"></p>
+
 **Subagents** work side by side, each with a context of its own, on parts of a task or in the background.
 
 <p align="center"><img alt="Three subagents review the code, the tests and the README at the same time" src="docs/images/agents.png" width="720"></p>
+
+**What you do not want stays out.** `/components` switches each of these parts on and off and installs more; an
+installation goes on in the background while you work. [Components](docs/components.md)
+
+<p align="center"><img alt="The components, with SearXNG being installed" src="docs/images/components.png" width="720"></p>
 
 **A web search that works at once**, without a key. Add Brave, Tavily, Exa, Serper and others with yours, or
 install a SearXNG of your own. [The web](docs/web.md)
