@@ -42,7 +42,7 @@ func TestSkillsAndPackagesFromTheCommandLine(t *testing.T) {
 			t.Errorf("%q is in:\n%s", part, out)
 		}
 	}
-	write("shared/tidy/SKILL.md", "---\nname: tidy\ndescription: Use to \x1b[2Jtidy up\n---\nTidy.\n")
+	write("shared/tidy/SKILL.md", "---\nname: tidy\ndescription: \"Use to \\e[2Jtidy up\"\n---\n\x1b[2JTidy.\n")
 	has(run(0, "skills"), "webapp-testing", "comes with dae")
 
 	// Without a person to ask and without --yes nothing is installed.
