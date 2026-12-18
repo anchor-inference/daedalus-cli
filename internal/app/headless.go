@@ -65,6 +65,8 @@ type Headless struct {
 	Verbose bool
 	// Request says which session to open; a prompt in it is not looked at.
 	Request tui.StartRequest
+	// Display is what the prompt of Run is shown as when somebody opens the conversation later.
+	Display string
 
 	enc     *json.Encoder
 	sid     string
@@ -175,7 +177,7 @@ func (h *Headless) Run(ctx context.Context, prompt string) int {
 	if code, ok := h.open(ctx); !ok {
 		return code
 	}
-	return h.turn(ctx, tui.Prompt{Text: prompt})
+	return h.turn(ctx, tui.Prompt{Text: prompt, Display: h.Display})
 }
 
 // RunStream runs a turn for every message on in, one JSON object a line in the form Claude Code

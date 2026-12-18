@@ -13,5 +13,9 @@ func TestMain(m *testing.M) {
 	if tether.Child() {
 		os.Exit(tether.Watch(os.Stdin))
 	}
+	// And the background service, which the terminal starts from the program it is.
+	if len(os.Args) == 3 && os.Args[1] == "service" && os.Args[2] == "run" {
+		os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	os.Exit(m.Run())
 }

@@ -67,7 +67,7 @@ func name() string {
 }
 
 // commandNames are what the first argument may be besides a prompt.
-var commandNames = []string{"login", "logout", "status", "sessions", "resume", "doctor", "mcp", "config", "update", "version", "help"}
+var commandNames = []string{"login", "logout", "status", "sessions", "resume", "doctor", "mcp", "config", "service", "services", "schedule", "update", "version", "help"}
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) > 1 && (args[1] == "-h" || args[1] == "--help") {
@@ -96,6 +96,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return cmdMCP(args[1:], stdout, stderr)
 		case "config":
 			return cmdConfig(args[1:], stdout, stderr)
+		case "service":
+			return cmdService(args[1:], stdout, stderr)
+		case "services":
+			return cmdServices(args[1:], stdout, stderr)
+		case "schedule":
+			return cmdSchedule(args[1:], stdout, stderr)
 		case "update":
 			return cmdUpdate(args[1:], stdout, stderr)
 		case "version":
@@ -121,6 +127,9 @@ func usage(w io.Writer) {
   %[1]s sessions                  list the conversations of this folder (--all: of every folder)
   %[1]s mcp add|add-json|list|get|remove
   %[1]s config [list|get|set|unset|path]
+  %[1]s services                  the programs the agent keeps running; stop, restart, logs
+  %[1]s schedule                  prompts that run at a set time: add, show, change, cancel
+  %[1]s service                   the background service both need: status, start, stop, enable, disable
   %[1]s status                    what this is set up with
   %[1]s doctor                    check the setup and say what is wrong
   %[1]s update                    install the newest release (--check: only say whether there is one)

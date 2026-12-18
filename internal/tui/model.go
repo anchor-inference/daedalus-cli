@@ -59,6 +59,8 @@ type Options struct {
 	// Command is what this program is started as. With it, leaving says how to come back to the
 	// session.
 	Command string
+	// Background is the background service, nil where the agent runs elsewhere.
+	Background Background
 }
 
 // Run shows the interface until the person exits.
@@ -567,6 +569,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.commit()
 	case thenMsg:
 		return m, msg(m)
+	case agentMsg:
+		return m, m.askAgent(msg)
 	case loadMsg:
 		asker := m.dialog
 		return m, func() tea.Msg {

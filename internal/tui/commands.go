@@ -36,6 +36,9 @@ var builtins = []Command{
 	{Name: "plan", Description: "Read and plan only, until you approve", Args: "[task]"},
 	{Name: "diff", Description: "Look through the changes, by file and by turn"},
 	{Name: "tasks", Description: "Look after the commands in the background", Aliases: []string{"ps", "jobs", "bashes"}},
+	{Name: "services", Description: "See the programs, the schedules and the log of the background service", Aliases: []string{"background"}},
+	{Name: "schedule", Description: "Run a prompt at a time, also with no terminal open", Args: "[when] [prompt]", Aliases: []string{"schedules"}},
+	{Name: "loop", Description: "Repeat a prompt in this conversation", Args: "[5m] [--max N] [--until \"…\"] <prompt> | stop"},
 	{Name: "btw", Description: "Ask something aside, without adding it to the conversation", Args: "<question>"},
 	{Name: "init", Description: "Write an AGENTS.md that describes this project"},
 	{Name: "memory", Description: "See and edit the files of instructions and memory"},
@@ -67,6 +70,8 @@ func (m *Model) offered(name string) bool {
 		_, has = m.backend.(SideAsker)
 	case "tasks":
 		_, has = m.backend.(JobKeeper)
+	case "services", "schedule", "loop":
+		has = m.options.Background != nil
 	case "memory":
 		_, has = m.backend.(MemoryLister)
 	case "mcp":
@@ -208,6 +213,18 @@ func (m *Model) runSlash(line string) tea.Cmd {
 		return m.openDiff()
 	case "tasks":
 		m.openTasks()
+	case "services":
+		if args == "log" {
+			return m.openBackground(logPage)
+		}
+		return m.openBackground(ProgramPage)
+	case "schedule":
+		if args == "" {
+			return m.openBackground(SchedulePage)
+		}
+		return m.schedule(line, args)
+	case "loop":
+		return m.loop(line, args)
 	case "btw":
 		if args == "" {
 			return m.answer(line, "Write the question after it: /btw what does this flag do?")

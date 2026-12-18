@@ -5,6 +5,9 @@ package features
 import (
 	"github.com/anchor-inference/daedalus-cli/internal/auth"
 	"github.com/anchor-inference/daedalus-cli/internal/feature"
+	"github.com/anchor-inference/daedalus-cli/internal/programs"
+	"github.com/anchor-inference/daedalus-cli/internal/schedules"
+	"github.com/anchor-inference/daedalus-cli/internal/service"
 )
 
 // Places are what the features are made with.
@@ -15,5 +18,10 @@ type Places struct {
 
 // All makes every feature. Making one reads nothing and starts nothing.
 func All(p Places) []feature.Feature {
-	return []feature.Feature{}
+	background := service.NewClient(p.ConfigDir, p.DataDir, p.Version)
+	return []feature.Feature{
+		service.New(background),
+		programs.New(background, p.ConfigDir),
+		schedules.New(background, p.ConfigDir),
+	}
 }

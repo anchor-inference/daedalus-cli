@@ -23,7 +23,8 @@ const updateUsage = `Replaces dae and its engine with those of the newest releas
   %[1]s update <version>    install that release, older ones too
 
 The release's signature is checked before anything is replaced. Conversations that are open go on
-with the version they were started with.
+with the version they were started with; the background service takes the new one, and what runs in it
+goes on.
 
 Once a day an interactive start looks whether there is a newer release and says so when you leave.
 %[1]s config set update_check false  turns that off.
@@ -94,6 +95,7 @@ func cmdUpdate(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "dae %s is installed again.\n", want)
 		return 0
 	}
+	refreshService()
 	fmt.Fprintf(stdout, "dae %s is installed in place of %s. Conversations that are open go on with %[2]s.\n", want, version)
 	return 0
 }

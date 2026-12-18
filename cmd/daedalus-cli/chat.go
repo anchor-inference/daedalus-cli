@@ -30,6 +30,8 @@ type chat struct {
 	maxCost                                                   float64
 	remote, worktree                                          optional
 	scripted                                                  bool
+	// display is what the prompt of a schedule is shown as.
+	display string
 }
 
 // list is a flag that may be given more than once.
@@ -272,7 +274,7 @@ func cmdMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if isTerminalWriter(stdout) {
 			stdout = app.Safe(stdout)
 		}
-		h := &app.Headless{Backend: s.Backend, Format: format, Stdout: stdout, Stderr: stderr, Verbose: c.verbose, Request: request}
+		h := &app.Headless{Backend: s.Backend, Format: format, Stdout: stdout, Stderr: stderr, Verbose: c.verbose, Request: request, Display: c.display}
 		if messages {
 			return h.RunStream(ctx, stdin)
 		}
