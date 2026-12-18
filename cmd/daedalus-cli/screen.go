@@ -11,6 +11,7 @@ import (
 	"github.com/anchor-inference/daedalus-cli/internal/auth"
 	"github.com/anchor-inference/daedalus-cli/internal/client"
 	"github.com/anchor-inference/daedalus-cli/internal/config"
+	"github.com/anchor-inference/daedalus-cli/internal/local"
 	"github.com/anchor-inference/daedalus-cli/internal/remote"
 	"github.com/anchor-inference/daedalus-cli/internal/tui"
 )
@@ -20,8 +21,7 @@ func startRequest(resume string, cont bool, prompt string) tui.StartRequest {
 }
 
 // show shows a session: the full interface on a terminal, line mode with --plain or when stdin or
-// stdout is not one (a pipe, an editor's shell), since the interface needs cursor control. Leaving a
-// conversation of this machine says how to come back to it.
+// stdout is not one (a pipe, an editor's shell), since the interface needs cursor control.
 func (s *session) show(ctx context.Context, request tui.StartRequest, plain bool, in io.Reader, out io.Writer) error {
 	shown := tui.Backend(s.Backend)
 	if plain {
@@ -47,10 +47,28 @@ func (s *session) show(ctx context.Context, request tui.StartRequest, plain bool
 			return err
 		}
 	}
-	if s.local != nil && s.local.Resumable() {
-		fmt.Fprintf(out, "Go on with this conversation:\n  %s --resume %s\n", name(), s.local.SessionID())
-	}
 	return nil
+}
+
+// farewell looks after the worktree and says how to come back to the conversation. A headless run says
+// the first only, and where it does not mix with the answer.
+func (s *session) farewell(headless bool, stdout, stderr io.Writer) {
+	out := stdout
+	if headless {
+		out = stderr
+	}
+	back := name()
+	if s.tree != nil {
+		if s.tree.leave(out) {
+			back = "cd " + local.ShellQuote(s.cwd) + " && " + back
+		} else {
+			// The same name makes the same folder, which is where the conversation belongs.
+			back += " --worktree " + s.tree.name
+		}
+	}
+	if !headless && s.local != nil && s.local.Resumable() {
+		fmt.Fprintf(out, "Go on with this conversation:\n  %s --resume %s\n", back, s.local.SessionID())
+	}
 }
 
 // remoteControl puts remote control over a backend whose agent runs on this machine. The server it

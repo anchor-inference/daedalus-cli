@@ -28,7 +28,7 @@ type chat struct {
 	folders, allow, deny, mcpConfig                           list
 	maxTurns                                                  int
 	maxCost                                                   float64
-	remote                                                    optional
+	remote, worktree                                          optional
 	scripted                                                  bool
 }
 
@@ -47,7 +47,7 @@ const pick = "?"
 
 // localOnly are the flags a conversation on a server has no use for.
 var localOnly = []string{"effort", "dangerously-skip-permissions", "no-session-persistence", "add-dir", "allowedTools", "allowed-tools", "disallowedTools", "disallowed-tools",
-	"append-system-prompt", "append-system-prompt-file", "settings", "mcp-config", "max-turns", "max-cost-usd", "max-budget-usd", "model", "fork-session", "input-format", "json-schema"}
+	"append-system-prompt", "append-system-prompt-file", "settings", "mcp-config", "max-turns", "max-cost-usd", "max-budget-usd", "model", "fork-session", "input-format", "json-schema", "worktree", "w"}
 
 func (c *chat) register(fs *flag.FlagSet) {
 	c.globals.register(fs)
@@ -70,6 +70,8 @@ func (c *chat) register(fs *flag.FlagSet) {
 	fs.StringVar(&c.title, "name", "", "")
 	fs.Var(&c.remote, "remote-control", "")
 	fs.Var(&c.remote, "rc", "")
+	fs.Var(&c.worktree, "worktree", "")
+	fs.Var(&c.worktree, "w", "")
 	// Not in the help: the scripted agent of the tests, for trying the interface without a model.
 	fs.BoolVar(&c.scripted, "fake-backend", false, "")
 	fs.DurationVar(&c.timeout, "timeout", 0, "")
@@ -252,7 +254,11 @@ func cmdMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return fail(stderr, err)
 	}
-	defer s.Close()
+	defer func() {
+		// After the engine and the commands: until then something may still be written there.
+		s.Close()
+		s.farewell(c.print, stdout, stderr)
+	}()
 
 	request := startRequest(c.resume, c.cont, "")
 	request.Fork = c.fork

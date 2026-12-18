@@ -35,6 +35,8 @@ type session struct {
 	// local is the same backend when the agent runs on this machine.
 	local *local.Backend
 	end   func()
+	// tree is the worktree it runs in, nil without one.
+	tree *worktree
 	// remote is --remote-control with its name, nil without it; globals say where to connect.
 	remote  *string
 	globals globals
@@ -228,6 +230,21 @@ func openLocal(ctx context.Context, c *chat, t terminal) (*session, error) {
 		}
 	}
 
+	var tree *worktree
+	if c.worktree.value != nil {
+		// Everything the command line names was read by now, from where it was typed.
+		if tree, err = openWorktree(o.Cwd, o.DataDir, *c.worktree.value, o.State, o.Trusted, t.err); err != nil {
+			return nil, err
+		}
+		o.Cwd = permission.Real(tree.cwd)
+	}
+	failed := func(err error) (*session, error) {
+		if tree != nil {
+			tree.leave(t.err)
+		}
+		return nil, err
+	}
+
 	// Before any command can run: a client killed outright takes its commands with it, and the engine.
 	if tie, err := tether.Start(); err != nil {
 		o.Log.Warn("commands will not end with this client", "err", err)
@@ -236,12 +253,12 @@ func openLocal(ctx context.Context, c *chat, t terminal) (*session, error) {
 	}
 	b, err := local.New(o)
 	if err != nil {
-		return nil, err
+		return failed(err)
 	}
-	s := &session{Backend: b, local: b, cwd: o.Cwd, guard: b.GuardName(), end: b.Close}
+	s := &session{Backend: b, local: b, cwd: o.Cwd, guard: b.GuardName(), end: b.Close, tree: tree}
 	if err := firstRun(ctx, &t, b, o, c); err != nil {
 		b.Close()
-		return nil, err
+		return failed(err)
 	}
 	return s, nil
 }

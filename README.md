@@ -88,6 +88,11 @@ runs a command of yours, `@file` attaches a file. Before a tool changes a file, 
 was, so `/rewind` can take back the conversation, the files, or both, or put a summary in place of what
 was said before a prompt, or from it on. A file somebody else has changed since is left alone and named. What a shell command changed is not covered: that is what git is for.
 
+`dae -w [name]` works in a git worktree: the last commit once more in a folder of its own, under the
+program's data, on the branch `worktree-<name>`. What is not committed here is not in it. On leaving, a
+worktree without changes is removed, and one with files changed or commits of its own is kept and named;
+`dae -w` with the same name goes on in it.
+
 If the engine dies, the conversation goes on with your next message.
 
 ## Installing
