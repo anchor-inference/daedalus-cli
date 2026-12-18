@@ -295,6 +295,36 @@ func TestAReplacementThatFailsLeavesTheOldPrograms(t *testing.T) {
 	}
 }
 
+// Another program called dae, in a folder the installation shares with it.
+func TestAnotherProgramOfTheSameNameIsLeftAlone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the folder is the installation's own there")
+	}
+	folder := installed(t, "0.26.0")
+	at := filepath.Join(folder, short)
+	if err := os.Remove(at); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(at, []byte("another"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	staged, err := Stage(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{Client, Engine} {
+		if err := os.WriteFile(filepath.Join(staged, name), fake(t, "0.27.0"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Replace(staged, folder); err != nil {
+		t.Fatal(err)
+	}
+	if body, err := os.ReadFile(at); err != nil || string(body) != "another" {
+		t.Errorf("%v, %d bytes", err, len(body))
+	}
+}
+
 func TestNewestWithoutARelease(t *testing.T) {
 	if _, err := publish(t, "", nil).Newest(t.Context()); !errors.Is(err, ErrNone) {
 		t.Error(err)
