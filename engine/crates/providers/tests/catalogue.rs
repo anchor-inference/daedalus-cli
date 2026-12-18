@@ -173,11 +173,17 @@ async fn a_router_is_asked_once_a_day() {
     let folder = tempfile::tempdir().unwrap();
     let before = catalogue_in("openrouter", &server.uri(), json!({}), folder.path());
     assert!(before.model("openrouter/maker/new-model").is_none());
-    assert!(before.model("openrouter/z-ai/glm-5.4").is_some(), "snapshot");
+    assert!(
+        before.model("openrouter/z-ai/glm-5.4").is_some(),
+        "snapshot"
+    );
     before.refresh().await;
     before.refresh().await;
     let model = before.model("openrouter/maker/new-model").unwrap();
-    assert_eq!((model.context_window, model.max_output_tokens), (400_000, 64_000));
+    assert_eq!(
+        (model.context_window, model.max_output_tokens),
+        (400_000, 64_000)
+    );
     assert_eq!(model.efforts, ["low", "high"]);
     assert!(model.images);
     let price = model.price.unwrap();
@@ -203,10 +209,12 @@ async fn anthropic_lists_what_the_snapshot_does_not_know() {
     let server = MockServer::start().await;
     let yes = json!({"supported": true});
     let no = json!({"supported": false});
-    let row = |id: &str| json!({"type": "model", "id": id, "display_name": "Claude Next",
+    let row = |id: &str| {
+        json!({"type": "model", "id": id, "display_name": "Claude Next",
         "max_input_tokens": 2_000_000, "max_tokens": 128_000,
         "capabilities": {"image_input": yes, "effort": {"supported": true, "low": yes, "high": yes,
-            "xhigh": no}, "thinking": {"supported": true, "types": {"adaptive": yes, "disabled": no}}}});
+            "xhigh": no}, "thinking": {"supported": true, "types": {"adaptive": yes, "disabled": no}}}})
+    };
     let body = json!({"data": [row("claude-next-7"), row("claude-opus-5-5")], "has_more": false});
     lists(&server, "/models", body).await;
     let catalogue = catalogue("anthropic", &server.uri(), json!({}));
@@ -214,7 +222,10 @@ async fn anthropic_lists_what_the_snapshot_does_not_know() {
     catalogue.refresh().await;
     let next = catalogue.model("anthropic/claude-next-7").unwrap();
     assert_eq!(next.label, "Claude Next");
-    assert_eq!((next.context_window, next.max_output_tokens), (2_000_000, 128_000));
+    assert_eq!(
+        (next.context_window, next.max_output_tokens),
+        (2_000_000, 128_000)
+    );
     assert_eq!(next.efforts, ["low", "high"]);
     assert!(next.images);
     assert_eq!(catalogue.model("anthropic/claude-opus-5-5"), Some(known));
@@ -223,10 +234,19 @@ async fn anthropic_lists_what_the_snapshot_does_not_know() {
 #[tokio::test]
 async fn local_servers_tell_their_windows() {
     let ollama = MockServer::start().await;
-    lists(&ollama, "/api/tags", json!({"models": [{"name": "coder:8b"}, {"name": "loaded:4b"},
-        {"name": "toolless"}]}))
+    lists(
+        &ollama,
+        "/api/tags",
+        json!({"models": [{"name": "coder:8b"}, {"name": "loaded:4b"},
+        {"name": "toolless"}]}),
+    )
     .await;
-    lists(&ollama, "/api/ps", json!({"models": [{"name": "loaded:4b", "context_length": 65_536}]})).await;
+    lists(
+        &ollama,
+        "/api/ps",
+        json!({"models": [{"name": "loaded:4b", "context_length": 65_536}]}),
+    )
+    .await;
     Mock::given(method("POST"))
         .and(path("/api/show"))
         .respond_with(|request: &wiremock::Request| {
@@ -259,22 +279,42 @@ async fn local_servers_tell_their_windows() {
         windows,
         [
             ("ollama/coder:8b".to_owned(), 16_384, "none,high".to_owned()),
-            ("ollama/loaded:4b".to_owned(), 65_536, "none,high".to_owned()),
+            (
+                "ollama/loaded:4b".to_owned(),
+                65_536,
+                "none,high".to_owned()
+            ),
         ]
     );
-    assert!(catalogue.open("ollama/coder:8b", "s").is_ok(), "needs no key");
+    assert!(
+        catalogue.open("ollama/coder:8b", "s").is_ok(),
+        "needs no key"
+    );
 
     let llama = MockServer::start().await;
-    lists(&llama, "/v1/models", json!({"data": [{"id": "qwen", "meta": {"n_ctx_train": 262_144}}]})).await;
-    lists(&llama, "/props", json!({"default_generation_settings": {"n_ctx": 40_960},
-        "modalities": {"vision": true}}))
+    lists(
+        &llama,
+        "/v1/models",
+        json!({"data": [{"id": "qwen", "meta": {"n_ctx_train": 262_144}}]}),
+    )
+    .await;
+    lists(
+        &llama,
+        "/props",
+        json!({"default_generation_settings": {"n_ctx": 40_960},
+        "modalities": {"vision": true}}),
+    )
     .await;
     let studio = MockServer::start().await;
-    lists(&studio, "/api/v1/models", json!({"models": [
+    lists(
+        &studio,
+        "/api/v1/models",
+        json!({"models": [
         {"type": "llm", "key": "gemma", "display_name": "Gemma", "max_context_length": 131_072,
          "loaded_instances": [{"id": "gemma", "config": {"context_length": 8_192}}],
          "capabilities": {"vision": true, "trained_for_tool_use": true}},
-        {"type": "embedding", "key": "nomic"}]}))
+        {"type": "embedding", "key": "nomic"}]}),
+    )
     .await;
     let catalogue = built(
         json!({"llamacpp": {"base_url": format!("{}/v1", llama.uri())},
@@ -288,7 +328,10 @@ async fn local_servers_tell_their_windows() {
     assert!(catalogue.model("llamacpp/qwen").unwrap().images);
     assert_eq!(window("lmstudio/gemma"), Some(8_192));
     drop(studio);
-    assert!(std::fs::read_dir(folder.path()).unwrap().next().is_none(), "not kept");
+    assert!(
+        std::fs::read_dir(folder.path()).unwrap().next().is_none(),
+        "not kept"
+    );
 }
 
 #[tokio::test]
@@ -297,18 +340,26 @@ async fn a_check_costs_nothing_and_tells_why_it_failed() {
     Mock::given(method("GET"))
         .and(path("/models"))
         .and(header("x-api-key", "key-1"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [{"id": "a"}, {"id": "b"}]})))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"data": [{"id": "a"}, {"id": "b"}]})),
+        )
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .respond_with(error(401, json!({"error": {"type": "authentication_error",
-            "message": "invalid x-api-key"}})))
+        .respond_with(error(
+            401,
+            json!({"error": {"type": "authentication_error",
+            "message": "invalid x-api-key"}}),
+        ))
         .with_priority(9)
         .mount(&server)
         .await;
     let anthropic = catalogue("anthropic", &server.uri(), json!({}));
     assert_eq!(anthropic.check("anthropic", None).await.unwrap(), Some(2));
-    let problem = anthropic.check("anthropic", Some("wrong")).await.unwrap_err();
+    let problem = anthropic
+        .check("anthropic", Some("wrong"))
+        .await
+        .unwrap_err();
     assert_eq!(problem.reason, Reason::Unauthorized);
     let problem = anthropic.check("openai", None).await.unwrap_err();
     assert_eq!(problem.reason, Reason::Unauthorized);

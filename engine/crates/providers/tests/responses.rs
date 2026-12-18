@@ -24,8 +24,10 @@ fn done(index: u64, item: Value) -> Value {
 }
 
 fn reasoning(index: u64, id: &str, secret: &str) -> Vec<Value> {
-    let item = |content: &str, summary: Value| json!({"type": "reasoning", "id": id,
-        "encrypted_content": content, "summary": summary});
+    let item = |content: &str, summary: Value| {
+        json!({"type": "reasoning", "id": id,
+        "encrypted_content": content, "summary": summary})
+    };
     let summary = json!([{"type": "summary_text", "text": "**Plan** first"},
                          {"type": "summary_text", "text": "then read"}]);
     vec![
@@ -41,8 +43,10 @@ fn reasoning(index: u64, id: &str, secret: &str) -> Vec<Value> {
 }
 
 fn message(index: u64, phase: &str, pieces: &[&str]) -> Vec<Value> {
-    let item = |text: &str| json!({"type": "message", "id": format!("msg_{index}"), "role": "assistant",
-        "phase": phase, "content": [{"type": "output_text", "text": text, "annotations": []}]});
+    let item = |text: &str| {
+        json!({"type": "message", "id": format!("msg_{index}"), "role": "assistant",
+        "phase": phase, "content": [{"type": "output_text", "text": text, "annotations": []}]})
+    };
     let mut events = vec![added(index, item(""))];
     events.extend(pieces.iter().map(|piece| {
         json!({"type": "response.output_text.delta", "output_index": index, "content_index": 0,
@@ -53,8 +57,10 @@ fn message(index: u64, phase: &str, pieces: &[&str]) -> Vec<Value> {
 }
 
 fn call(index: u64, id: &str, pieces: &[&str]) -> Vec<Value> {
-    let item = |arguments: &str| json!({"type": "function_call", "id": format!("fc_{index}"),
-        "call_id": id, "name": "Read", "arguments": arguments});
+    let item = |arguments: &str| {
+        json!({"type": "function_call", "id": format!("fc_{index}"),
+        "call_id": id, "name": "Read", "arguments": arguments})
+    };
     let mut events = vec![added(index, item(""))];
     events.extend(pieces.iter().map(|piece| {
         json!({"type": "response.function_call_arguments.delta", "output_index": index, "delta": piece})
@@ -80,7 +86,8 @@ fn whole(items: Vec<Vec<Value>>) -> ResponseTemplate {
 }
 
 fn refusal(status: u16, code: &str, message: &str) -> ResponseTemplate {
-    let body = json!({"error": {"message": message, "type": "invalid_request_error", "code": code}});
+    let body =
+        json!({"error": {"message": message, "type": "invalid_request_error", "code": code}});
     error(status, body)
 }
 
@@ -252,8 +259,10 @@ async fn an_organisation_that_may_not_see_reasoning_still_gets_its_answer() {
 #[tokio::test]
 async fn failures_have_the_reasons_of_the_protocol() {
     let failed = |code: &str| {
-        sse(&[json!({"type": "response.failed", "response": {"status": "failed",
-            "error": {"code": code, "message": "It failed."}}})])
+        sse(&[
+            json!({"type": "response.failed", "response": {"status": "failed",
+            "error": {"code": code, "message": "It failed."}}}),
+        ])
     };
     let cases = [
         (
@@ -273,7 +282,11 @@ async fn failures_have_the_reasons_of_the_protocol() {
             Reason::UnknownModel,
         ),
         (
-            refusal(429, "insufficient_quota", "You exceeded your current quota."),
+            refusal(
+                429,
+                "insufficient_quota",
+                "You exceeded your current quota.",
+            ),
             Reason::Unauthorized,
         ),
         (failed("invalid_prompt"), Reason::Invalid),
@@ -286,8 +299,8 @@ async fn failures_have_the_reasons_of_the_protocol() {
             .unwrap();
         let (_, error) = stream(&opened, request(vec![user("Hi.")])).await;
         assert!(error.is_some());
-        let failures = heard.failures.lock().unwrap();
-        assert_eq!(failures[0].reason, reason, "{}", failures[0].message);
+        let problem = heard.failures.lock().unwrap()[0].clone();
+        assert_eq!(problem.reason, reason, "{}", problem.message);
         assert_eq!(bodies(&server).await.len(), 1);
     }
 }

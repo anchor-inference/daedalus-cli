@@ -14,11 +14,17 @@ fn whole(deltas: &[Value], reason: &str) -> ResponseTemplate {
     };
     let mut body = String::new();
     for delta in deltas {
-        body.push_str(&format!("data: {}\n\n", chunk(delta, Value::Null, Value::Null)));
+        body.push_str(&format!(
+            "data: {}\n\n",
+            chunk(delta, Value::Null, Value::Null)
+        ));
     }
     let usage = json!({"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110,
                        "prompt_tokens_details": {"cached_tokens": 60}, "cost": 0.0125});
-    body.push_str(&format!("data: {}\n\n", chunk(&json!({}), json!(reason), usage)));
+    body.push_str(&format!(
+        "data: {}\n\n",
+        chunk(&json!({}), json!(reason), usage)
+    ));
     body.push_str("data: [DONE]\n\n");
     ResponseTemplate::new(200).set_body_raw(body, "text/event-stream")
 }

@@ -12,8 +12,8 @@ use dae_providers::{Callbacks, Catalogue, Opened, ProviderProblem, Retries, Retr
 use protocore::contracts::llm::{LLMRequest, ProviderDelta, ProviderDeltaKind as Kind};
 use protocore::contracts::skills::{SkillBundle, SkillFileRef, SkillIndexEntry, SkillUpsertInput};
 use protocore::contracts::types::{
-    ContentBlock, Message, MessageRole, SkillManifest, ToolDefinition, ToolResult, ToolResultBlock,
-    ToolUseBlock,
+    ContentBlock, Message, MessageRole, SkillManifest, TextBlock, ThinkingBlock, ToolDefinition,
+    ToolResult, ToolResultBlock, ToolUseBlock,
 };
 use protocore::ports::contract::ToolContext;
 use protocore::ports::drive::{CallCx, DriveId, NativeDrive};
@@ -159,11 +159,13 @@ pub async fn reply(opened: &Opened, request: LLMRequest) -> Message {
 
 pub fn message_of(deltas: &[ProviderDelta]) -> Message {
     let text = joined(deltas, Kind::Text);
+    let thought = joined(deltas, Kind::Thinking);
     let mut blocks = Vec::new();
+    if !thought.is_empty() {
+        blocks.push(ContentBlock::Thinking(ThinkingBlock { text: thought }));
+    }
     if !text.is_empty() {
-        blocks.push(ContentBlock::Text(
-            protocore::contracts::types::TextBlock::new(text),
-        ));
+        blocks.push(ContentBlock::Text(TextBlock::new(text)));
     }
     for stop in deltas.iter().filter(|d| d.kind == Kind::ToolUseStop) {
         blocks.push(ContentBlock::ToolUse(ToolUseBlock {

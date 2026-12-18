@@ -5,9 +5,10 @@ mod support;
 
 use std::time::Duration;
 
-use dae_providers::{Opened, Reason};
+use dae_providers::{Callbacks, Opened, Reason, Retries};
 use protocore::contracts::llm::{FinishReason, ProviderDelta, ProviderDeltaKind as Kind};
 use protocore::contracts::types::{ContentBlock, ImageRefBlock, MessageRole, ToolResultBlock};
+use protocore::exec::cancel::cancellable_task;
 use protocore_openai::provider::llm_error_of;
 use serde_json::{Value, json};
 use support::*;
@@ -97,7 +98,11 @@ async fn a_reply_is_streamed_as_it_is_written() {
     events.extend(thinking(0, &["I should ", "read it."], "c2ln"));
     events.extend(text(1, &["Reading ", "it."]));
     // Split inside a string and inside an escape.
-    events.extend(call(2, "toolu_1", &["", "{\"path\": \"a\\", "\"b", ".rs\"}"]));
+    events.extend(call(
+        2,
+        "toolu_1",
+        &["", "{\"path\": \"a\\", "\"b", ".rs\"}"],
+    ));
     events.extend(call(3, "toolu_2", &["{\"path\":", " \"c.rs\"}"]));
     events.push(json!({"type": "message_delta",
         "delta": {"stop_reason": "tool_use"},
@@ -121,10 +126,16 @@ async fn a_reply_is_streamed_as_it_is_written() {
         .filter(|delta| delta.kind == Kind::ToolUseStop)
         .map(|delta| {
             let input = delta.tool_input_final.as_ref().unwrap();
-            (delta.tool_call_id.as_deref().unwrap(), input["path"].clone())
+            (
+                delta.tool_call_id.as_deref().unwrap(),
+                input["path"].clone(),
+            )
         })
         .collect();
-    assert_eq!(calls, [("toolu_1", json!("a\"b.rs")), ("toolu_2", json!("c.rs"))]);
+    assert_eq!(
+        calls,
+        [("toolu_1", json!("a\"b.rs")), ("toolu_2", json!("c.rs"))]
+    );
     let last = deltas.last().unwrap();
     assert_eq!(last.finish_reason, Some(FinishReason::ToolUse));
 
@@ -134,7 +145,10 @@ async fn a_reply_is_streamed_as_it_is_written() {
         (usage[0].input, usage[0].output, usage[0].cache_read),
         (25, 90, 4_000)
     );
-    assert_eq!((usage[0].cache_write, usage[0].cache_write_long), (700, 500));
+    assert_eq!(
+        (usage[0].cache_write, usage[0].cache_write_long),
+        (700, 500)
+    );
     assert_eq!(usage[0].reasoning, 30);
 }
 
@@ -161,7 +175,10 @@ async fn a_request_is_what_the_current_api_takes() {
     assert_eq!(body["output_config"], json!({"effort": "high"}));
     assert!(body.get("temperature").is_none());
     assert_eq!(body["tools"][0]["eager_input_streaming"], true);
-    assert_eq!(body["tools"][0]["input_schema"]["required"], json!(["path"]));
+    assert_eq!(
+        body["tools"][0]["input_schema"]["required"],
+        json!(["path"])
+    );
     assert_eq!(
         body["system"],
         json!([{"type": "text", "text": "Be brief.",
@@ -193,7 +210,10 @@ async fn a_gateway_gets_a_bearer_token_and_none_of_the_extras() {
     let body: Value = sent.body_json().unwrap();
     assert!(body["thinking"].get("block_binding").is_none());
     assert!(body["tools"][0].get("eager_input_streaming").is_none());
-    assert_eq!(body["system"][0]["cache_control"], json!({"type": "ephemeral"}));
+    assert_eq!(
+        body["system"][0]["cache_control"],
+        json!({"type": "ephemeral"})
+    );
 }
 
 #[tokio::test]
@@ -306,8 +326,10 @@ async fn images_go_in_prompts_and_in_tool_results() {
     reply(&opened, request(vec![question, call, tool])).await;
 
     let body = &bodies(&server).await[0];
-    let image = |kind: &str, data: &str| json!({"type": "image",
-        "source": {"type": "base64", "media_type": kind, "data": data}});
+    let image = |kind: &str, data: &str| {
+        json!({"type": "image",
+        "source": {"type": "base64", "media_type": kind, "data": data}})
+    };
     let first = &body["messages"][0]["content"];
     assert_eq!(first[0], json!({"type": "text", "text": "What is it?"}));
     assert_eq!(first[1]["source"], image("image/png", "AAEC")["source"]);
@@ -325,7 +347,12 @@ fn breakpoints(body: &mut Value) -> Vec<(i64, usize)> {
     let mut found = Vec::new();
     let mut take = |message: i64, content: &mut Value| {
         for (index, block) in content.as_array_mut().into_iter().flatten().enumerate() {
-            if block.as_object_mut().unwrap().remove("cache_control").is_some() {
+            if block
+                .as_object_mut()
+                .unwrap()
+                .remove("cache_control")
+                .is_some()
+            {
                 found.push((message, index));
             }
         }
@@ -458,19 +485,35 @@ async fn a_request_the_provider_did_not_take_is_sent_again() {
 
 #[tokio::test]
 async fn failures_have_the_reasons_of_the_protocol() {
-    let body = |kind: &str, message: &str| json!({"type": "error",
-        "error": {"type": kind, "message": message}});
+    let body = |kind: &str, message: &str| {
+        json!({"type": "error",
+        "error": {"type": kind, "message": message}})
+    };
     let cases = [
-        (401, body("authentication_error", "invalid x-api-key"), Reason::Unauthorized),
+        (
+            401,
+            body("authentication_error", "invalid x-api-key"),
+            Reason::Unauthorized,
+        ),
         (
             400,
-            body("invalid_request_error", "prompt is too long: 1000001 tokens > 1000000 maximum"),
+            body(
+                "invalid_request_error",
+                "prompt is too long: 1000001 tokens > 1000000 maximum",
+            ),
             Reason::ContextTooLong,
         ),
-        (404, body("not_found_error", "model: claude-opus-5-5"), Reason::UnknownModel),
+        (
+            404,
+            body("not_found_error", "model: claude-opus-5-5"),
+            Reason::UnknownModel,
+        ),
         (
             400,
-            body("invalid_request_error", "messages.1.content: Field required"),
+            body(
+                "invalid_request_error",
+                "messages.1.content: Field required",
+            ),
             Reason::Invalid,
         ),
     ];
@@ -491,7 +534,10 @@ async fn failures_have_the_reasons_of_the_protocol() {
 async fn a_limit_that_lasts_longer_than_patience_is_told_at_once() {
     let limited = json!({"type": "error",
         "error": {"type": "rate_limit_error", "message": "Too many requests"}});
-    let server = server(vec![error(429, limited).insert_header("retry-after", "3600")]).await;
+    let server = server(vec![
+        error(429, limited).insert_header("retry-after", "3600"),
+    ])
+    .await;
     let heard = Heard::default();
     let opened = catalogue("anthropic", &server.uri(), json!({}))
         .open_with("anthropic/claude-opus-5-5", "s", heard.callbacks())
@@ -515,10 +561,20 @@ async fn a_reply_cut_midway_is_said_to_be_cut() {
     let (deltas, error) = stream(&opened, request(vec![user("Hi.")])).await;
     assert_eq!(kinds(&deltas), [Kind::Text]);
     let error = error.expect("the cut is an error");
-    assert!(llm_error_of(&error).unwrap().retryable, "the loop may go on");
-    assert_eq!(bodies(&server).await.len(), 1, "not sent again behind its back");
+    assert!(
+        llm_error_of(&error).unwrap().retryable,
+        "the loop may go on"
+    );
+    assert_eq!(
+        bodies(&server).await.len(),
+        1,
+        "not sent again behind its back"
+    );
     assert!(heard.retries.lock().unwrap().is_empty());
-    assert_eq!(heard.failures.lock().unwrap()[0].reason, Reason::Unreachable);
+    assert_eq!(
+        heard.failures.lock().unwrap()[0].reason,
+        Reason::Unreachable
+    );
 }
 
 #[tokio::test]
@@ -529,7 +585,10 @@ async fn a_call_cut_by_the_output_limit_is_not_taken_for_a_whole_one() {
     let opened = open(&server, "claude-opus-5-5");
     let (deltas, error) = stream(&opened, request(vec![user("Hi.")])).await;
     assert!(error.is_none(), "{error:?}");
-    assert_eq!(deltas.last().unwrap().finish_reason, Some(FinishReason::Length));
+    assert_eq!(
+        deltas.last().unwrap().finish_reason,
+        Some(FinishReason::Length)
+    );
     let stop = deltas.iter().find(|d| d.kind == Kind::ToolUseStop).unwrap();
     assert!(stop.truncated_by_output_cap && stop.args_partial_truncated);
 }
@@ -539,7 +598,11 @@ async fn a_refusal_is_told_with_its_reason() {
     let refusal = json!({"type": "message_delta", "delta": {"stop_reason": "refusal",
         "stop_details": {"type": "refusal", "category": "cyber", "explanation": "Not this."}},
         "usage": {"output_tokens": 0}});
-    let events = [start(json!({"input_tokens": 1})), refusal, json!({"type": "message_stop"})];
+    let events = [
+        start(json!({"input_tokens": 1})),
+        refusal,
+        json!({"type": "message_stop"}),
+    ];
     let server = server(vec![sse(&events)]).await;
     let opened = open(&server, "claude-opus-5-5");
     let (_, error) = stream(&opened, request(vec![user("Hi.")])).await;
@@ -547,4 +610,42 @@ async fn a_refusal_is_told_with_its_reason() {
     let error = llm_error_of(&error).unwrap();
     assert!(!error.retryable);
     assert!(error.message.contains("Not this."), "{}", error.message);
+}
+
+#[tokio::test]
+async fn a_wait_for_the_next_attempt_ends_when_the_run_is_stopped() {
+    let overloaded = json!({"type": "error",
+        "error": {"type": "overloaded_error", "message": "Overloaded"}});
+    let server = server(vec![error(529, overloaded)]).await;
+    let waits = std::sync::Arc::new(tokio::sync::Notify::new());
+    let waiting = std::sync::Arc::clone(&waits);
+    let opened = catalogue("anthropic", &server.uri(), json!({}))
+        .with_retries(Retries {
+            first_wait: Duration::from_secs(3_600),
+            longest_wait: Duration::from_secs(3_600),
+            ..QUICK
+        })
+        .open_with(
+            "anthropic/claude-opus-5-5",
+            "s",
+            Callbacks {
+                on_retry: Some(std::sync::Arc::new(move |_| waiting.notify_one())),
+                ..Callbacks::default()
+            },
+        )
+        .unwrap();
+    let cx = witness();
+    let request = request(vec![user("Hi.")]);
+    let mut stream = opened.llm.stream_with_tools(&cx, request).await.unwrap();
+    let read = async {
+        // Signs of life come before the end.
+        while let Ok(Ok(Some(_))) = cancellable_task(cx.cancel(), stream.next(&cx)).await {}
+    };
+    let stop = async {
+        waits.notified().await;
+        cx.cancel().request();
+    };
+    let both = async { tokio::join!(read, stop) };
+    let ended = tokio::time::timeout(Duration::from_secs(20), both).await;
+    assert!(ended.is_ok(), "the wait went on");
 }
