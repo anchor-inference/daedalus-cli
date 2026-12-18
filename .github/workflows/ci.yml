@@ -62,6 +62,10 @@ jobs:
         run: test -z "$(gofmt -l .)"
       - run: go vet ./...
         if: ${{ !cancelled() }}
+      # A package without a licence text stops a release, so it is found out where it comes in.
+      - name: Licences of what is linked in
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: go run ./scripts/licences >/dev/null
       # The installer's tests use every shell and every awk they find; original-awk is the one of macOS.
       - name: Shells for the installer's tests
         if: runner.os == 'Linux'

@@ -2,7 +2,9 @@
 // module that is linked into one of the two programs on any released system, where its source is, and
 // the licence texts its authors ship with it. Run it at the repository's root.
 //
-// It fails on a package that brings no licence text: somebody then has to look.
+// A crate that brings no licence text has that of another one of the same release: of the same
+// repository, version and licence, or the one kept here. Without either it fails: somebody then has to
+// look.
 package main
 
 import (
@@ -23,11 +25,19 @@ import (
 //go:embed toolchains.txt
 var toolchains string
 
+// kept are the texts that stand in a repository and in none of the crates it publishes, by release.
+var kept = map[string]string{"https://github.com/Nugine/simd 0.8.0 MIT": nugineSimd}
+
+//go:embed nugine-simd.txt
+var nugineSimd string
+
 var rustTargets = []string{"x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl", "x86_64-apple-darwin", "aarch64-apple-darwin", "x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"}
 
 type part struct {
 	name, version, licence, source string
 	dir                            string
+	// release is the same for the crates that one repository publishes together.
+	release string
 }
 
 func main() {
@@ -50,6 +60,14 @@ func run() error {
 	texts := map[string][]string{}
 	var order []string
 	list := func(title string, parts []part) error {
+		released := map[string][]string{}
+		for _, p := range parts {
+			if found, err := licenceTexts(p.dir); err != nil {
+				return err
+			} else if p.release != "" && len(released[p.release]) == 0 {
+				released[p.release] = found
+			}
+		}
 		fmt.Fprintf(&out, "%s\n\n", title)
 		slices.SortFunc(parts, func(a, b part) int { return strings.Compare(a.name+" "+a.version, b.name+" "+b.version) })
 		for _, p := range parts {
@@ -60,6 +78,12 @@ func run() error {
 			found, err := licenceTexts(p.dir)
 			if err != nil {
 				return err
+			}
+			if len(found) == 0 {
+				found = released[p.release]
+			}
+			if text := kept[p.release]; len(found) == 0 && text != "" {
+				found = []string{strings.TrimSpace(text)}
 			}
 			if len(found) == 0 {
 				return fmt.Errorf("%s %s brings no licence text", p.name, p.version)
@@ -143,7 +167,11 @@ func crates() ([]part, error) {
 			url, _, _ = strings.Cut(url, "?")
 			source = url + "/tree/" + commit
 		}
-		parts = append(parts, part{name: p.Name, version: p.Version, licence: p.License, source: source, dir: filepath.Dir(p.ManifestPath)})
+		release := ""
+		if p.Repository != "" && p.License != "" {
+			release = p.Repository + " " + p.Version + " " + p.License
+		}
+		parts = append(parts, part{name: p.Name, version: p.Version, licence: p.License, source: source, dir: filepath.Dir(p.ManifestPath), release: release})
 	}
 	return parts, nil
 }
