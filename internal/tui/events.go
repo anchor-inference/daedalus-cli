@@ -356,7 +356,7 @@ func (m *Model) endTurn(e TurnEnded) tea.Cmd {
 
 // remedies are what helps against a failure, by the protocol's word for it.
 var remedies = map[string]string{
-	"unauthorized":     "/login signs in again",
+	"unauthorized":     "/login to sign in again or change the key",
 	"context_exceeded": "/compact makes room",
 	"context_too_long": "/compact makes room",
 	"rate_limited":     "/model chooses another model",

@@ -389,8 +389,9 @@ func agentLines(ctx renderContext, call *toolCall, short bool) []string {
 	case running && call.agent.Background:
 		return []string{t.Dim().Render("In the background" + sep + counts)}
 	case running:
+		// The call itself says more than the agent's word for it, which may be no more than the tool's name.
 		activity := call.agent.Detail
-		if n := len(call.children); activity == "" && n > 0 {
+		if n := len(call.children); n > 0 {
 			last := call.children[n-1].tool
 			activity = doing(last.name, last.input, ctx.cwd)
 		}

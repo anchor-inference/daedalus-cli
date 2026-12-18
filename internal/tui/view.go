@@ -396,19 +396,22 @@ func (m *Model) statusRows() []string {
 		}
 		out = append(out, below(t.Fg(t.Palette.Warning), line+fmt.Sprintf("%sattempt %d of %d", sep, m.retry.Attempt, m.retry.Max)))
 	case todos:
-		if len(out) == 0 {
-			out = append(out, "")
+		done := 0
+		for _, item := range m.todos {
+			if item.Status == TodoDone {
+				done++
+			}
+		}
+		count := t.Faint().Render(fmt.Sprintf("%d of %d done", done, len(m.todos)))
+		idle := len(out) == 0
+		if idle {
+			// With no spinner to hang from, the list says itself what it is.
+			out = append(out, "", strings.Repeat(" ", gutter)+t.Dim().Render("Left to do"+sep)+count)
 		}
 		shown := visibleTodos(m.todos, 5)
 		out = append(out, drawTodoLines(m.renderContext(m.width, false), shown, resultIndent, true)...)
-		if more := len(m.todos) - len(shown); more > 0 {
-			done := 0
-			for _, item := range m.todos {
-				if item.Status == TodoDone {
-					done++
-				}
-			}
-			out = append(out, strings.Repeat(" ", resultIndent)+t.Faint().Render(fmt.Sprintf("%d of %d done", done, len(m.todos))))
+		if len(m.todos) > len(shown) && !idle {
+			out = append(out, strings.Repeat(" ", resultIndent)+count)
 		}
 	case m.running && m.prefs.TipsOn() && m.now().Sub(m.turnStart) >= 4*time.Second:
 		out = append(out, below(t.Faint(), "Tip: "+m.tip))
