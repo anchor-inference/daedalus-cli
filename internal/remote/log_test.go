@@ -106,3 +106,9 @@ func TestUnified(t *testing.T) {
 		t.Fatal(len(got), got)
 	}
 }
+func TestTheAppIsShownTheCharactersThatHide(t *testing.T) {
+	v := permissionView(tui.PermissionRequest{ID: "p", Tool: "Bash", Text: "echo safe\u202e; touch x", Similar: "a\u200bb"}).view
+	if v.Text != "echo safe<U+202E>; touch x" || v.Similar != "a<U+200B>b" {
+		t.Errorf("%+v", v)
+	}
+}

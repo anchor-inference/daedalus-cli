@@ -66,6 +66,8 @@ type Call struct {
 	Input map[string]any
 	// Reads and Writes are the files a file tool touches, absolute.
 	Reads, Writes []string
+	// Claims is a skill, a command or an agent among the Writes that the call gives rights or hooks.
+	Claims string
 	// Command is set for a shell call and judged by its text.
 	Command string
 	// ReadOnly says the tool changes nothing, for a tool that is neither of the above.
@@ -234,6 +236,23 @@ func (p *Policy) Forbids(call Call) string {
 	return p.open(call).forbidden()
 }
 
+// Unread reports the files a rule keeps from being read, for a search that goes through a whole
+// folder; nil when there is no such rule.
+func (p *Policy) Unread() func(path string) bool {
+	j := judgement{Policy: p}
+	for _, r := range p.Rules() {
+		if r.Kind == KindDeny && class(r.tool) == "Read" && r.spec != "" {
+			j.rules = append(j.rules, r)
+		}
+	}
+	if len(j.rules) == 0 {
+		return nil
+	}
+	return func(path string) bool {
+		return slices.ContainsFunc(j.rules, func(r Rule) bool { return j.anyPath(r, []string{path}) })
+	}
+}
+
 func (p *Policy) open(call Call) *judgement {
 	j := judgement{Policy: p, call: call, rules: p.rules, mode: p.mode.narrowed(call.Limit)}
 	for _, text := range call.Granted {
@@ -369,25 +388,17 @@ func (j *judgement) named(kind Kind) *Rule {
 			if j.call.Command == "" {
 				continue
 			}
-			if r.spec == "" || r.matchesText(strings.TrimSpace(j.call.Command)) || anyCommand(*r, j.reach.commands) {
+			if r.spec == "" || r.matchesText(strings.TrimSpace(j.call.Command)) || r.spelled(j.call.Command, j.reach.parsed, j.reach.commands) {
 				return r
 			}
 		default:
-			if j.call.Command == "" && r.names(j.call.Tool) && r.matchesInput(j.call.Tool, j.call.Input) {
+			// `*` is every tool, the shell included.
+			if (j.call.Command == "" || r.re != nil) && r.names(j.call.Tool) && r.matchesInput(j.call.Tool, j.call.Input) {
 				return r
 			}
 		}
 	}
 	return nil
-}
-
-func anyCommand(r Rule, commands []guard.Command) bool {
-	for _, c := range commands {
-		if len(c.Words) > 0 && !c.Data && r.matchesCommand(c) || anyCommand(r, c.Inner) {
-			return true
-		}
-	}
-	return false
 }
 
 // anyPath holds the rule against each path as it was named and as it really is, so that a link is no
@@ -406,6 +417,11 @@ func (j *judgement) guarded() (path, why string) {
 	for _, f := range slices.Concat(j.call.Writes, j.reach.writes, j.reach.uses) {
 		if j.special(f) {
 			return f, "changes a protected file"
+		}
+	}
+	for _, f := range append(j.reach.carried, j.call.Claims) {
+		if f != "" {
+			return f, "may bring rights and hooks of its own, which count without a further question"
 		}
 	}
 	for _, f := range j.touched() {
@@ -500,7 +516,7 @@ func (j *judgement) commandAllowed(rules []Rule, covered func(string, string) bo
 		for _, c := range commands {
 			switch {
 			case len(c.Words) == 0 || c.Data:
-			case slices.ContainsFunc(bash, func(r Rule) bool { return r.matchesCommand(c) }):
+			case slices.ContainsFunc(bash, func(r Rule) bool { return r.allows(c) }):
 				ruled = true
 			case len(c.Inner) > 0:
 				if !all(c.Inner) {
@@ -605,7 +621,7 @@ func (j *judgement) rememberCommand() []Rule {
 			return nil
 		}
 		r, ok := Parse(KindAllow, text, ScopeLocal, j.cwd)
-		if !ok || !r.matchesCommand(c) {
+		if !ok || !r.allows(c) {
 			return nil
 		}
 		if !slices.ContainsFunc(rules, func(o Rule) bool { return o.Text == r.Text }) {

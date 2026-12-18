@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/anchor-inference/daedalus-cli/internal/config"
+	"github.com/anchor-inference/daedalus-cli/internal/permission"
 )
 
 // keep is how long the store of a session nobody opened again is kept.
@@ -37,6 +38,7 @@ type entry struct {
 	Prompt  string      `json:"prompt,omitempty"`
 	Rewind  string      `json:"rewind,omitempty"`
 	Path    string      `json:"path,omitempty"`
+	Real    string      `json:"real,omitempty"`
 	Before  string      `json:"before,omitempty"`
 	After   string      `json:"after,omitempty"`
 	Mode    os.FileMode `json:"mode,omitempty"`
@@ -49,8 +51,9 @@ type File struct {
 	Path           string
 	Added, Removed int
 
-	before, after string
-	mode          os.FileMode
+	// real is where the path led when the file was changed.
+	real, before, after string
+	mode                os.FileMode
 }
 
 type prompt struct {
@@ -105,7 +108,7 @@ func (s *Store) take(e entry) {
 		p := s.prompts[len(s.prompts)-1]
 		f := p.find(e.Path)
 		if f == nil {
-			f = &File{Path: e.Path, before: e.Before, mode: e.Mode}
+			f = &File{Path: e.Path, real: e.Real, before: e.Before, mode: e.Mode}
 			p.files = append(p.files, f)
 		}
 		if e.After != "" {
@@ -204,7 +207,7 @@ func (s *Store) Before(path string) error {
 			return err
 		}
 	}
-	return s.write(entry{Path: path, Before: hash, Mode: mode})
+	return s.write(entry{Path: path, Real: permission.Real(path), Before: hash, Mode: mode})
 }
 
 // After notes what the file holds now: a later rewind tells by it whether somebody else has changed
@@ -325,6 +328,9 @@ func (s *Store) Rewind(id string, show func(string) string) (Outcome, error) {
 		switch {
 		case err != nil:
 			out.Kept = append(out.Kept, show(path)+" ("+err.Error()+")")
+		case f.real != permission.Real(path):
+			// Nobody was asked about the place a link has been put to since.
+			out.Kept = append(out.Kept, show(path)+" (the path leads somewhere else now)")
 		case now == f.before:
 		case f.after != "" && now != f.after:
 			out.Kept = append(out.Kept, show(path)+" (changed since by someone or something else)")

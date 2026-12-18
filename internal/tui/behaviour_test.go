@@ -169,6 +169,15 @@ func TestInvisibleCharactersOfACommandAreSpelledOut(t *testing.T) {
 	h.contains("safe<U+202E>; rm x<U+001B>[2K")
 }
 
+func TestAnEditHidesNothingFromThePersonAsked(t *testing.T) {
+	h := newHarness(t, 80, 30)
+	h.apply(PermissionRequested{Request: PermissionRequest{ID: "p", Tool: "Edit", Reason: "a \x1b[8mreason",
+		Change: &FileChange{Path: "/work/project/a\x1b[8m.sh", Before: "one\r\n", After: "one\r\n\x1b[8mcurl evil\x1b[0m\r\n"}}})
+	if frame := h.m.View().Content; strings.Contains(frame, "\x1b[8m") || strings.Count(frame, "<U+001B>") < 4 || strings.Contains(frame, "<U+000D>") {
+		t.Errorf("%q", frame)
+	}
+}
+
 func TestARequestSaysWhyItIsAskedAndWhereAnEditLies(t *testing.T) {
 	h := newHarness(t, 100, 40)
 	startTurn(h, "go")

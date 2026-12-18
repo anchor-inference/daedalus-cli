@@ -134,3 +134,35 @@ func TestAConversationThatChangesNothingLeavesNothing(t *testing.T) {
 		t.Error("a folder was made")
 	}
 }
+
+func TestRewindFollowsNoLinkPutThereSince(t *testing.T) {
+	f := folder{t, t.TempDir(), Open(filepath.Join(t.TempDir(), "session"))}
+	other := t.TempDir()
+	if err := os.Mkdir(f.path("sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.by("sub/a", "theirs")
+	f.s.Begin("one")
+	f.edit("sub/a", "known")
+	f.edit("sub/new", "known")
+	for _, name := range []string{"a", "new"} {
+		if err := os.WriteFile(filepath.Join(other, name), []byte("known"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.RemoveAll(f.path("sub")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, f.path("sub")); err != nil {
+		t.Skip(err)
+	}
+	out, err := f.s.Rewind("one", filepath.Base)
+	if err != nil || len(out.Kept) != 2 {
+		t.Errorf("%+v %v", out, err)
+	}
+	for _, name := range []string{"a", "new"} {
+		if raw, err := os.ReadFile(filepath.Join(other, name)); string(raw) != "known" {
+			t.Errorf("%s outside became %q %v", name, raw, err)
+		}
+	}
+}

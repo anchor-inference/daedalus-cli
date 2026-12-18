@@ -199,6 +199,14 @@ type permissionDialog struct {
 }
 
 func (m *Model) openPermission(request PermissionRequest) {
+	// A file's text and name are somebody else's as much as a command is: a colour the background has
+	// hides a line from the person who is asked about it.
+	if c := request.Change; c != nil {
+		shown := *c
+		shown.Path, shown.Before, shown.After = visible(c.Path), Visible(c.Before), Visible(c.After)
+		request.Change = &shown
+	}
+	request.Reason, request.Similar = Visible(request.Reason), Visible(request.Similar)
 	m.askPerson(&permissionDialog{request: request, comment: textedit.New()})
 }
 
@@ -275,6 +283,15 @@ func visible(s string) string {
 		b.WriteRune(r)
 	}
 	return b.String()
+}
+
+// Visible is visible for a text of several lines.
+func Visible(s string) string {
+	lines := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
+	for i, line := range lines {
+		lines[i] = visible(line)
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (d *permissionDialog) view(m *Model) []string {

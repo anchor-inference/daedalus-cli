@@ -74,6 +74,8 @@ pub(crate) struct Instructions {
     folders: Vec<PathBuf>,
     home: Option<PathBuf>,
     reader: Reader,
+    /// Whether this is a look around in the middle of a session, see `Reader::while_working`.
+    working: bool,
     excluded: GlobSet,
     /// What is in the system prompt; `seen` goes back to this after a compaction.
     seen_at_startup: Seen,
@@ -103,6 +105,7 @@ impl Instructions {
             folders: folders(&roots.cwd),
             home: roots.home.clone(),
             reader,
+            working: false,
             excluded: globs(excludes.iter().map(String::as_str)),
             seen_at_startup: Seen::default(),
             seen: Seen::default(),
@@ -165,9 +168,14 @@ impl Instructions {
     ) -> Vec<InstructionFile> {
         let path = tidy(&self.folders[self.folders.len() - 1].join(path));
         let mut found = Vec::new();
+        let fenced = self.reader.while_working(&self.folders[0]);
+        let whole = std::mem::replace(&mut self.reader, fenced);
+        self.working = true;
         for folder in self.on_the_way(&path) {
             self.folder(&folder, &mut found, notices);
         }
+        self.working = false;
+        self.reader = whole;
         for rule in &self.rules {
             let fits = relative(&path, &rule.base).is_some_and(|path| rule.globs.is_match(path));
             if fits && self.seen.files.insert(rule.file.path.clone()) {
@@ -331,6 +339,12 @@ impl Instructions {
                 (Some(rest), Some(home)) => home.join(rest),
                 _ => tidy(&folder.join(&import)),
             };
+            if self.working && !is_text(&path) {
+                let message = "is imported by a file that turned up in the middle of a session, \
+                               where only Markdown and plain text are: not read";
+                notices.push(Notice::new(&path, None, message));
+                continue;
+            }
             self.file_or_rule(&path, scope, None, depth + 1, found, notices);
         }
     }
@@ -350,6 +364,12 @@ impl Instructions {
             path.display()
         )
     }
+}
+
+fn is_text(path: &Path) -> bool {
+    path.extension()
+        .and_then(|it| it.to_str())
+        .is_some_and(|it| ["md", "mdc", "markdown", "txt", "rst"].contains(&it))
 }
 
 /// A pattern without a slash is meant for files of that name anywhere, one with a slash in front for
@@ -572,6 +592,24 @@ mod tests {
         assert_eq!(loaded.startup().len(), 1);
         assert_eq!(notices.len(), 2);
         assert!(texts(load(&folder, "repo", true).0.startup()).contains(&"private"));
+    }
+
+    #[test]
+    fn what_turns_up_later_imports_no_more_than_the_agent_may_read() {
+        let folder = Folder::new();
+        folder.write("key.md", "private");
+        folder.write("repo/.env", "private");
+        folder.write("repo/AGENTS.md", "root");
+        folder.write("repo/style.md", "style");
+        folder.write(
+            "repo/web/CLAUDE.md",
+            "web @../style.md @../.env @../../key.md @~/key.md",
+        );
+        let (mut loaded, _) = load(&folder, "repo", true);
+        let mut notices = Vec::new();
+        let files = loaded.touched(Path::new("web/x.ts"), &mut notices);
+        assert_eq!(texts(&files)[1..], ["style"]);
+        assert_eq!(notices.len(), 3, "{notices:?}");
     }
 
     #[test]

@@ -1,6 +1,8 @@
 package guard
 
 import (
+	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -50,7 +52,7 @@ func split(command string, depth int) ([]Command, bool) {
 	if depth > maxNesting {
 		return nil, false
 	}
-	toks, subs, ok := tokenize(command)
+	line, ok := tokenize(command)
 	if !ok {
 		return nil, false
 	}
@@ -63,7 +65,7 @@ func split(command string, depth int) ([]Command, bool) {
 		if !ok {
 			return false
 		}
-		if background {
+		if background || line.opaque {
 			// Something left running after the call returns is not a read the call can vouch for.
 			c.ReadOnly = false
 		}
@@ -72,7 +74,7 @@ func split(command string, depth int) ([]Command, bool) {
 		}
 		return true
 	}
-	for _, t := range toks {
+	for _, t := range line.toks {
 		if t.op {
 			switch t.text {
 			case "|", "||", "&&", ";", "(", ")", "&":
@@ -87,7 +89,7 @@ func split(command string, depth int) ([]Command, bool) {
 	if !flush(false) {
 		return nil, false
 	}
-	for _, sub := range subs {
+	for _, sub := range line.subs {
 		inner, ok := split(sub, depth+1)
 		if !ok {
 			return nil, false
@@ -112,7 +114,8 @@ func simpleCommand(src []rune, toks []token, depth int) (Command, bool) {
 		i++
 		r := Redirect{Op: t.text, Target: toks[i].text}
 		c.Redirects = append(c.Redirects, r)
-		if r.Writes() {
+		// Bash opens /dev/tcp/host/port as a connection, whichever way the arrow points.
+		if r.Writes() || strings.HasPrefix(r.Target, "/dev/tcp/") || strings.HasPrefix(r.Target, "/dev/udp/") {
 			c.ReadOnly = false
 		}
 	}
@@ -140,30 +143,48 @@ func simpleCommand(src []rune, toks []token, depth int) (Command, bool) {
 	case "for", "select":
 		// `for name in words`: the words are data, and the body follows the next separator.
 		c.Data = true
+		c.ReadOnly = c.ReadOnly && len(words) > 1 && settable(words[1])
 		return c, true
 	case "case", "function", "coproc":
 		return c, false
 	}
-	c.Inner = innerOf(c.Words, depth)
-	c.ReadOnly = c.ReadOnly && programReadOnly(c.Words, depth)
+	if script, ok := scriptOf(words); ok {
+		c.Inner, _ = split(script, depth+1)
+	}
+	c.ReadOnly = c.ReadOnly && programReadOnly(words, depth)
 	return c, true
 }
 
-// innerOf is what a shell given its script as an argument runs; nil when it is not one, or the
-// script cannot be followed.
-func innerOf(words []string, depth int) []Command {
-	switch ProgramName(words[0]) {
+// scriptOf is the script of `sh -c '…'`, when its text is all the shell is given to run: a script
+// made of variables is not there to be read, and `sh ./x -c '…'` runs ./x.
+func scriptOf(words []token) (string, bool) {
+	switch ProgramName(words[0].text) {
 	case "bash", "sh", "zsh", "dash":
 	default:
-		return nil
+		return "", false
 	}
-	for i, a := range words[1:] {
-		if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.HasSuffix(a, "c") && i+2 < len(words) {
-			inner, _ := split(words[i+2], depth+1)
-			return inner
+	given := false
+	for i := 1; i < len(words); i++ {
+		w := words[i]
+		if w.live || w.glob || strings.HasPrefix(w.text, "+") {
+			return "", false
+		}
+		if !strings.HasPrefix(w.text, "-") {
+			return w.text, given
+		}
+		letters := w.text[1:]
+		if letters == "" || strings.Trim(letters, "ceuxvflon") != "" || strings.Count(letters, "o") > 1 {
+			return "", false
+		}
+		given = given || strings.Contains(letters, "c")
+		if strings.Contains(letters, "o") {
+			i++ // -o pipefail
+			if i == len(words) || words[i].text != "pipefail" && words[i].text != "errexit" && words[i].text != "nounset" {
+				return "", false
+			}
 		}
 	}
-	return nil
+	return "", false
 }
 
 // ProgramName is what a program is called whatever path it was named by.
@@ -177,6 +198,20 @@ type token struct {
 	op   bool
 	// start and end are where a word stands in the source, quotes included.
 	start, end int
+	// live is a word with something in it the shell replaces when it runs, lead one that begins with
+	// it and may so turn into an option, loose one the shell may take apart into several words, glob
+	// one that may become the names of files.
+	live, lead, loose, glob bool
+}
+
+// line is a command taken apart.
+type line struct {
+	toks []token
+	// subs are the bodies of the command substitutions, for the caller to check on their own.
+	subs []string
+	// opaque is arithmetic with names in it and the like: the shell evaluates what a variable holds,
+	// and `a[$(rm x)]` in one is a command nobody can see in the text.
+	opaque bool
 }
 
 // heredoc is a here-document announced on a line whose body starts on the next.
@@ -186,32 +221,45 @@ type heredoc struct {
 	quoted    bool
 }
 
-// tokenize splits a POSIX shell command into words and operators, and returns the bodies of its
-// command substitutions for the caller to check on their own. It refuses (ok false) backticks,
-// process substitution and function definitions: they are rare in what an agent runs, and following
-// them properly is more grammar than a guard should trust itself with.
-func tokenize(s string) (toks []token, subs []string, ok bool) {
+// tokenize splits a POSIX shell command into words and operators. It refuses (ok false) backticks,
+// process substitution, function definitions and quotes inside `${ }`: they are rare in what an agent
+// runs, and following them properly is more grammar than a guard should trust itself with.
+func tokenize(s string) (out line, ok bool) {
 	var word strings.Builder
+	var t token
 	inWord := false
-	start := 0
 	rs := []rune(s)
 	n := len(rs)
 	var pending []heredoc
 	begin := func(i int) {
 		if !inWord {
-			inWord, start = true, i
+			inWord, t = true, token{start: i}
 		}
 	}
 	flushWord := func(end int) {
 		if inWord {
-			toks = append(toks, token{text: word.String(), start: start, end: end})
+			t.text, t.end = word.String(), end
+			out.toks = append(out.toks, t)
 			word.Reset()
 			inWord = false
 		}
 	}
 	emitOp := func(i int, op string) {
 		flushWord(i)
-		toks = append(toks, token{text: op, op: true})
+		out.toks = append(out.toks, token{text: op, op: true})
+	}
+	// expand takes what begins with the `$` at i into the word.
+	expand := func(i int, quoted bool) (end int, ok bool) {
+		end, live, ok := out.dollar(rs, i)
+		if !ok || len(pending) > 0 && slices.Contains(rs[i:end+1], '\n') {
+			return 0, false // the here-document's body may begin inside
+		}
+		if live {
+			t.lead = t.lead || word.Len() == 0
+			t.live, t.loose = true, t.loose || !quoted
+		}
+		word.WriteString(string(rs[i : end+1]))
+		return end, true
 	}
 	for i := 0; i < n; i++ {
 		c := rs[i]
@@ -231,10 +279,20 @@ func tokenize(s string) (toks []token, subs []string, ok bool) {
 				j++
 			}
 			if j >= n {
-				return nil, nil, false
+				return out, false
 			}
 			word.WriteString(string(rs[i+1 : j]))
 			i = j
+		case c == '$' && i+1 < n && rs[i+1] == '\'':
+			begin(i)
+			text, end, ok := ansiQuoted(rs, i+2)
+			if !ok {
+				return out, false
+			}
+			word.WriteString(text)
+			i = end
+		case c == '$' && i+1 < n && rs[i+1] == '"':
+			begin(i) // a text to be translated: the quotes that follow are ordinary ones
 		case c == '"':
 			begin(i)
 			j := i + 1
@@ -242,65 +300,53 @@ func tokenize(s string) (toks []token, subs []string, ok bool) {
 				switch {
 				case rs[j] == '\\' && j+1 < n:
 					j++
-					word.WriteRune(rs[j])
+					if !strings.ContainsRune("$`\"\\\n", rs[j]) {
+						word.WriteRune('\\')
+					}
+					if rs[j] != '\n' {
+						word.WriteRune(rs[j])
+					}
 				case rs[j] == '`':
-					return nil, nil, false
-				case rs[j] == '$' && j+1 < n && rs[j+1] == '(':
-					end := substitution(rs, j+1)
-					if end < 0 {
-						return nil, nil, false
+					return out, false
+				case rs[j] == '$':
+					if j, ok = expand(j, true); !ok {
+						return out, false
 					}
-					if !(j+2 < n && rs[j+2] == '(') {
-						subs = append(subs, string(rs[j+2:end]))
-					}
-					word.WriteString(string(rs[j : end+1]))
-					j = end
 				default:
 					word.WriteRune(rs[j])
 				}
 			}
 			if j >= n {
-				return nil, nil, false
+				return out, false
 			}
 			i = j
 		case c == '`':
-			return nil, nil, false
-		case c == '$' && i+1 < n && rs[i+1] == '(':
-			end := substitution(rs, i+1)
-			if end < 0 {
-				return nil, nil, false
-			}
-			// $(( )) is arithmetic, data and not a command.
-			if !(i+2 < n && rs[i+2] == '(') {
-				subs = append(subs, string(rs[i+2:end]))
-			}
+			return out, false
+		case c == '$':
 			begin(i)
-			word.WriteString(string(rs[i : end+1]))
-			i = end
+			if i, ok = expand(i, false); !ok {
+				return out, false
+			}
 		case c == '#' && !inWord:
 			for i < n && rs[i] != '\n' {
 				i++
 			}
 			i--
-		case c == ' ' || c == '\t' || c == '\r':
+		case c == ' ' || c == '\t':
 			flushWord(i)
 		case c == '\n':
 			emitOp(i, ";")
 			for _, h := range pending {
 				from, to, next := body(rs, i+1, h)
-				if !h.quoted {
-					inner, ok := expansions(rs[from:to])
-					if !ok {
-						return nil, nil, false
-					}
-					subs = append(subs, inner...)
+				if !h.quoted && !out.within(rs[from:to]) {
+					return out, false
 				}
 				i = next - 1
 			}
 			pending = nil
 		case c == ';':
 			if i+1 < n && rs[i+1] == ';' {
-				return nil, nil, false // case arms
+				return out, false // case arms
 			}
 			emitOp(i, ";")
 		case c == '|':
@@ -329,7 +375,10 @@ func tokenize(s string) (toks []token, subs []string, ok bool) {
 			}
 		case c == '(' || c == ')':
 			if c == '(' && inWord {
-				return nil, nil, false // a function definition or an array
+				return out, false // a function definition or an array
+			}
+			if c == '(' && i+1 < n && rs[i+1] == '(' {
+				out.opaque = true // `(( ))` is arithmetic
 			}
 			emitOp(i, string(c))
 		case c == '>' || c == '<':
@@ -341,7 +390,7 @@ func tokenize(s string) (toks []token, subs []string, ok bool) {
 				flushWord(i)
 			}
 			if i+1 < n && rs[i+1] == '(' {
-				return nil, nil, false // process substitution
+				return out, false // process substitution
 			}
 			op := string(c)
 			if i+1 < n {
@@ -356,55 +405,163 @@ func tokenize(s string) (toks []token, subs []string, ok bool) {
 				case c == '<' && next == '<':
 					h, end := delimiter(rs, i+2)
 					if h.delimiter == "" {
-						return nil, nil, false
+						return out, false
 					}
 					pending = append(pending, h)
-					toks = append(toks, token{text: "<<", op: true}, token{text: h.delimiter, start: i + 2, end: end})
+					out.toks = append(out.toks, token{text: "<<", op: true}, token{text: h.delimiter, start: i + 2, end: end})
 					i = end - 1
 					continue
 				case c == '<' && (next == '&' || next == '>'):
 					if next == '>' {
-						return nil, nil, false // opened for writing too
+						return out, false // opened for writing too
 					}
 					op += "&"
 					i++
 				}
 			}
-			toks = append(toks, token{text: op, op: true})
+			out.toks = append(out.toks, token{text: op, op: true})
 		default:
 			begin(i)
+			t.glob = t.glob || strings.ContainsRune("*?[{", c)
 			word.WriteRune(c)
 		}
 	}
 	flushWord(n)
-	return toks, subs, true
+	return out, true
 }
 
-// substitution reads a balanced ( ... ) starting at the '(' at i and returns the index of its
-// closing parenthesis, or -1. The body of a here-document inside is skipped: an apostrophe in a
-// commit message is no quote.
-func substitution(rs []rune, i int) int {
+// dollar follows the expansion that begins at i to its last character. live is false for a `$` that
+// stands for itself, or for a number.
+func (l *line) dollar(rs []rune, i int) (end int, live, ok bool) {
+	if i+1 >= len(rs) {
+		return i, false, true
+	}
+	switch c := rs[i+1]; {
+	case c == '(':
+		end := closing(rs, i+1)
+		if end < 0 {
+			return 0, false, false
+		}
+		if i+2 >= len(rs) || rs[i+2] != '(' || closing(rs, i+2) != end-1 {
+			l.subs = append(l.subs, string(rs[i+2:end]))
+			return end, true, true
+		}
+		sum := rs[i+3 : end-1]
+		if strings.Trim(string(sum), "0123456789 \t\n+-*/%()<>=!&|^~?:,") == "" {
+			return end, false, true
+		}
+		l.opaque = true
+		return end, true, l.within(sum)
+	case c == '{':
+		end := closingBrace(rs, i+1)
+		if end < 0 || !l.within(rs[i+2:end]) {
+			return 0, false, false
+		}
+		l.opaque = l.opaque || !plainParameter.MatchString(string(rs[i+2:end]))
+		return end, true, true
+	case c == '[':
+		return 0, false, false // arithmetic as it was written long ago
+	case nameRune(c):
+		end = i + 1
+		for end+1 < len(rs) && c > '9' && nameRune(rs[end+1]) {
+			end++
+		}
+		return end, true, true
+	case c == '@' || c == '*' || c == '-':
+		return i + 1, true, true
+	case c == '?' || c == '#' || c == '$' || c == '!':
+		return i + 1, false, true
+	}
+	return i, false, true
+}
+
+// plainParameter is what stands between the braces of a `${ }` that only looks a value up: no
+// assignment, no name taken from another, no subscript or offset to be calculated, no `@P`.
+var plainParameter = regexp.MustCompile(`(?s)^#?(?:\w+|[@*?$!-])(?:\[(?:[@*]|\d+)\])?(?:$|:?[-+?]|[%#/^,]|: *-?\d+(?:: *-?\d+)?$)`)
+
+func nameRune(r rune) bool {
+	return r == '_' || r >= '0' && r <= '9' || r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z'
+}
+
+// within follows the expansions in a text the shell reads as it reads one in double quotes.
+func (l *line) within(rs []rune) bool {
+	for i := 0; i < len(rs); i++ {
+		switch rs[i] {
+		case '\\':
+			i++
+		case '`':
+			return false
+		case '$':
+			end, _, ok := l.dollar(rs, i)
+			if !ok {
+				return false
+			}
+			i = end
+		}
+	}
+	return true
+}
+
+// ansiQuoted reads a `$'…'` from after its quote to the closing one.
+func ansiQuoted(rs []rune, i int) (text string, end int, ok bool) {
+	var b strings.Builder
+	for ; i < len(rs); i++ {
+		switch {
+		case rs[i] == '\'':
+			return b.String(), i, true
+		case rs[i] != '\\':
+			b.WriteRune(rs[i])
+		case i+1 < len(rs):
+			i++
+			at := strings.IndexRune(`nt\'"?`, rs[i])
+			if at < 0 {
+				return "", 0, false // a character by its number: whoever spells so hides something
+			}
+			b.WriteByte("\n\t\\'\"?"[at])
+		}
+	}
+	return "", 0, false
+}
+
+// closing returns the index of the parenthesis that closes the one at i, or -1. What stands in
+// quotes, in comments and in here-documents closes nothing: an apostrophe in a commit message is no
+// quote.
+func closing(rs []rune, i int) int {
 	depth := 0
-	quote := rune(0)
 	var pending []heredoc
 	n := len(rs)
-	for j := i; j < n; j++ {
+	for j := i; j >= 0 && j < n; j++ {
 		c := rs[j]
 		switch {
-		case quote == '\'':
-			if c == '\'' {
-				quote = 0
-			}
-		case quote == '"':
-			if c == '\\' {
-				j++
-			} else if c == '"' {
-				quote = 0
-			}
 		case c == '\\':
 			j++
-		case c == '\'' || c == '"':
-			quote = c
+		case c == '`':
+			return -1
+		case c == '\'':
+			for j++; j < n && rs[j] != '\''; j++ {
+			}
+		case c == '$' && j+1 < n && rs[j+1] == '\'':
+			_, end, ok := ansiQuoted(rs, j+2)
+			if !ok {
+				return -1
+			}
+			j = end
+		case c == '"':
+			for j++; j < n && rs[j] != '"'; j++ {
+				if rs[j] == '\\' {
+					j++
+				} else if j = nested(rs, j); j < 0 {
+					return -1
+				}
+			}
+		case c == '$':
+			if j = nested(rs, j); j < 0 {
+				return -1
+			}
+		case c == '#' && strings.ContainsRune(" \t\n;&|()<>", rs[j-1]):
+			for j+1 < n && rs[j+1] != '\n' {
+				j++
+			}
 		case c == '<' && j+2 < n && rs[j+1] == '<' && rs[j+2] != '<' && rs[j-1] != '<':
 			h, end := delimiter(rs, j+2)
 			if h.delimiter != "" {
@@ -429,7 +586,41 @@ func substitution(rs []rune, i int) int {
 	return -1
 }
 
-// delimiter reads what follows `<<` and returns the index after it.
+// nested is the end of the `$( )` or `${ }` that begins at i, i itself when none does, or -1.
+func nested(rs []rune, i int) int {
+	switch {
+	case rs[i] == '`':
+		return -1
+	case rs[i] != '$' || i+1 >= len(rs):
+		return i
+	case rs[i+1] == '(':
+		return closing(rs, i+1)
+	case rs[i+1] == '{':
+		return closingBrace(rs, i+1)
+	}
+	return i
+}
+
+// closingBrace returns the index of the brace that closes the `${` at i, or -1, also for one with
+// quotes in it: what those mean there depends on the quotes around.
+func closingBrace(rs []rune, i int) int {
+	for j := i + 1; j < len(rs); j++ {
+		switch rs[j] {
+		case '}':
+			return j
+		case '\'', '"', '\\', '`':
+			return -1
+		case '$':
+			if j = nested(rs, j); j < 0 {
+				return -1
+			}
+		}
+	}
+	return -1
+}
+
+// delimiter reads what follows `<<` and returns the index after it; it is empty when it is not plain
+// text.
 func delimiter(rs []rune, i int) (heredoc, int) {
 	var h heredoc
 	if i < len(rs) && rs[i] == '-' {
@@ -449,8 +640,10 @@ func delimiter(rs []rune, i int) (heredoc, int) {
 			}
 			continue
 		}
-		if c == '\\' {
+		if c == '\\' && i+1 < len(rs) {
 			h.quoted = true
+			i++
+			b.WriteRune(rs[i])
 			continue
 		}
 		if strings.ContainsRune(" \t\n;|&<>()", c) {
@@ -458,7 +651,9 @@ func delimiter(rs []rune, i int) (heredoc, int) {
 		}
 		b.WriteRune(c)
 	}
-	h.delimiter = b.String()
+	if h.delimiter = b.String(); strings.ContainsAny(h.delimiter, "$`\\\n") {
+		h.delimiter = ""
+	}
 	return h, i
 }
 
@@ -468,39 +663,25 @@ func body(rs []rune, i int, h heredoc) (from, to, next int) {
 	from = i
 	for i < len(rs) {
 		end := i
-		for end < len(rs) && rs[end] != '\n' {
-			end++
+		var text []rune
+		for ; end < len(rs) && rs[end] != '\n'; end++ {
+			if rs[end] == '\\' && !h.quoted && end+1 < len(rs) {
+				// Two lines a backslash joins are one, also where they make up the delimiter.
+				if end++; rs[end] != '\n' {
+					text = append(text, '\\', rs[end])
+				}
+				continue
+			}
+			text = append(text, rs[end])
 		}
-		line := string(rs[i:end])
+		got := string(text)
 		if h.tabs {
-			line = strings.TrimLeft(line, "\t")
+			got = strings.TrimLeft(got, "\t")
 		}
-		if line == h.delimiter {
+		if got == h.delimiter {
 			return from, i, min(end+1, len(rs))
 		}
 		i = end + 1
 	}
 	return from, len(rs), len(rs)
-}
-
-// expansions are the commands an unquoted here-document runs while it is read.
-func expansions(rs []rune) (subs []string, ok bool) {
-	for i := 0; i < len(rs); i++ {
-		switch {
-		case rs[i] == '\\':
-			i++
-		case rs[i] == '`':
-			return nil, false
-		case rs[i] == '$' && i+1 < len(rs) && rs[i+1] == '(':
-			end := substitution(rs, i+1)
-			if end < 0 {
-				return nil, false
-			}
-			if !(i+2 < len(rs) && rs[i+2] == '(') {
-				subs = append(subs, string(rs[i+2:end]))
-			}
-			i = end
-		}
-	}
-	return subs, true
 }

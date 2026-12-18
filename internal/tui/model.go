@@ -12,7 +12,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -403,9 +402,7 @@ func (m *Model) detectBranch() tea.Cmd {
 		if cwd == "" {
 			return nil
 		}
-		cmd := exec.Command("git", "rev-parse", "--abbrev-ref", "HEAD")
-		cmd.Dir = cwd
-		out, err := cmd.Output()
+		out, err := files.Git(m.ctx, cwd, "rev-parse", "--abbrev-ref", "HEAD").Output()
 		if err != nil {
 			return nil
 		}

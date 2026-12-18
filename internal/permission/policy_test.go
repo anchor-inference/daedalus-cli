@@ -324,6 +324,13 @@ func TestWhatIsRememberedCoversTheCall(t *testing.T) {
 		{Ask, "cd src && CI=1 timeout 5 make -j8 2>&1 | tail", "make *"},
 		{Ask, "python3 scripts/x.py --a", "python3 scripts/x.py --a"},
 		{Ask, "bash -c 'make x'", "bash -c 'make x'"},
+		{Ask, "python3.12 x.py", "python3.12 x.py"},
+		{Ask, "uv run python x.py", "uv run python x.py"},
+		{Ask, "uv run ./x.py", "uv run ./x.py"},
+		{Ask, "npm run build_all", "npm run build_all"},
+		{Ask, "uv run pytest -q", "uv run pytest *"},
+		{Ask, "go run ./cmd/x", "go run ./cmd/x"},
+		{Ask, "sed -i s/a/b/ a.go", "sed -i s/a/b/ a.go"},
 		{Ask, "sudo make", ""},
 		{Ask, "curl -H 'Authorization: Bearer abcdefgh' https://x.y", ""},
 		{Ask, "deploy --token=abcdefgh", ""},
@@ -334,7 +341,7 @@ func TestWhatIsRememberedCoversTheCall(t *testing.T) {
 		{Auto, "cat " + filepath.Dir(w.home) + "/x", ""},
 	}
 	if runtime.GOOS == "windows" {
-		cases = cases[:10]
+		cases = cases[:17]
 	}
 	for _, c := range cases {
 		p := w.policy(c.mode)

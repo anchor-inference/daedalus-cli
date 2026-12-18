@@ -172,7 +172,8 @@ func New(opt Options) (*Backend, error) {
 	}
 	b.temp = permission.Real(temp)
 	outputs = filepath.Join(outputs, slug(opt.Cwd))
-	handOptions := hands.Options{Cwd: opt.Cwd, Outputs: outputs, Temp: b.temp, Env: b.settings.Env, Record: recorder{b}, OnJobs: b.onJob, OnOutput: b.onOutput, Log: opt.Log}
+	handOptions := hands.Options{Cwd: opt.Cwd, Outputs: outputs, Temp: b.temp, Env: b.settings.Env, Record: recorder{b}, OnJobs: b.onJob, OnOutput: b.onOutput, Log: opt.Log,
+		Unread: func() func(string) bool { return b.policy.Unread() }}
 	if opt.Tether != nil {
 		handOptions.Tether = opt.Tether
 	}

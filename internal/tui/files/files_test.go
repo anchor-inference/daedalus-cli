@@ -150,3 +150,23 @@ func TestBuildUsesGitIgnores(t *testing.T) {
 		t.Errorf("ignored file listed")
 	}
 }
+
+// The list is made as soon as the screen is there, in a folder that may have come with a
+// configuration of its own.
+func TestBuildStartsNoProgramOfTheFolder(t *testing.T) {
+	root := t.TempDir()
+	touch(t, root, "main.go")
+	if err := exec.Command("git", "init", "-q", root).Run(); err != nil {
+		t.Skip(err)
+	}
+	mark := filepath.Join(root, "mark")
+	if err := exec.Command("git", "-C", root, "config", "core.fsmonitor", "touch "+mark+"; false").Run(); err != nil {
+		t.Fatal(err)
+	}
+	if ix, err := Build(context.Background(), root, 0); err != nil || len(ix.Match("main", 1)) != 1 {
+		t.Fatal(ix, err)
+	}
+	if _, err := os.Stat(mark); err == nil {
+		t.Fatal("listing the files ran the program the folder's git configuration names")
+	}
+}

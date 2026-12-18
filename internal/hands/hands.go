@@ -41,6 +41,8 @@ type Options struct {
 	Tether sidechan.Tether
 	// Record may be nil: nothing can be rewound then.
 	Record Recorder
+	// Unread tells which files a rule of the person keeps from being read; it or its answer may be nil.
+	Unread func() func(path string) bool
 	// OnJobs is called when a background job starts or ends.
 	OnJobs func(JobEvent)
 	// OnOutput is called with what a foreground command prints, for the screen.
