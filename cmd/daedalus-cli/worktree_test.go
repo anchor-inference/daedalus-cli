@@ -112,8 +112,8 @@ func TestWorktreeWantsARepositoryAndAName(t *testing.T) {
 		t.Fatal(code, errOut)
 	}
 	repository(t, root)
-	if code, _, errOut := dae(t, "", "-p", "-w", "fix it"); code != app.ExitUsage || errOut == "" {
-		t.Fatal(code, errOut)
+	if code, out, errOut := dae(t, "", "-p", "-w", "fix it"); code != 0 || !strings.Contains(out, "x") {
+		t.Fatal("a text with a space is the prompt and not the name: ", code, out, errOut)
 	}
 	if code, _, errOut := dae(t, "", "-p", "x", "-w", "../out"); code != app.ExitUsage || !strings.Contains(errOut, "cannot name") {
 		t.Fatal(code, errOut)

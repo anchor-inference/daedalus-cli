@@ -359,8 +359,8 @@ func permute(fs *flag.FlagSet, args []string) []string {
 		if f == nil {
 			continue
 		}
-		if _, ok := f.Value.(*optional); ok {
-			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+		if o, ok := f.Value.(*optional); ok {
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") && !(o.word && strings.ContainsAny(args[i+1], " \t\n")) {
 				flags[len(flags)-1] = a + "=" + args[i+1]
 				i++
 			}
@@ -379,8 +379,12 @@ func permute(fs *flag.FlagSet, args []string) []string {
 }
 
 // optional is a flag that may stand alone or take a value after it. Package flag has only one of the two,
-// so permute joins the value to the flag.
-type optional struct{ value *string }
+// so permute joins the value to the flag. With word the value has no spaces: a text that has some is the
+// prompt, as in `dae -w "move the settings to TOML"`.
+type optional struct {
+	value *string
+	word  bool
+}
 
 func (o *optional) String() string { return "" }
 

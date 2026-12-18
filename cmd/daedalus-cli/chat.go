@@ -77,6 +77,7 @@ func (c *chat) register(fs *flag.FlagSet) {
 	fs.StringVar(&c.title, "name", "", "")
 	fs.Var(&c.remote, "remote-control", "")
 	fs.Var(&c.remote, "rc", "")
+	c.worktree.word = true
 	fs.Var(&c.worktree, "worktree", "")
 	fs.Var(&c.worktree, "w", "")
 	// Not in the help: the scripted agent of the tests, for trying the interface without a model.
