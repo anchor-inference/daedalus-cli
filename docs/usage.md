@@ -2,6 +2,8 @@
 
 ## First start
 
+<p align="center"><img alt="The first question: is this a project you created or trust?" src="images/start.png" width="720"></p>
+
 The first time, `dae` asks who provides the model. Providers whose key is already in the environment
 (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, …) and model servers that answer on this machine (Ollama, LM
 Studio) stand first. A key you type is not shown, is checked with one cheap request and goes into the
