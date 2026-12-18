@@ -291,6 +291,58 @@ fn a_crash_costs_the_torn_line_and_nothing_else() {
 }
 
 #[test]
+fn a_session_is_one_processs_at_a_time() {
+    let script = || json!({"replies": {"main": [{"text": "Fine."}, {"text": "Again."}]}});
+    let dir = tempfile::tempdir().unwrap();
+    let mut first = Client::start(dir.path(), script());
+    let id = id_of(&first.open(json!({})));
+    first.turn(&id, "Begin");
+    let file = dir
+        .path()
+        .join(format!("data/sessions/work-project/{id}.jsonl"));
+    let holder = file.with_extension("holder");
+    assert!(holder.is_file());
+
+    let mut second = Client::start(dir.path(), script());
+    let refused = |second: &mut Client, method: &str| {
+        let asked = json!({"session_id": id, "title": "x", "resume": id,
+            "cwd": "/work/project", "trusted": true, "tools": []});
+        let error = second.try_ask(method, asked).unwrap_err();
+        assert_eq!(error["data"]["reason"], "busy", "{method}");
+        let message = error["message"].as_str().unwrap();
+        let who = "this session is open in a test (process 4711, since ";
+        assert!(message.starts_with(who), "{message}");
+    };
+    refused(&mut second, "session.open");
+    refused(&mut second, "session.rename");
+    refused(&mut second, "session.delete");
+    assert!(file.is_file());
+    // A copy only reads.
+    second.open(json!({"resume": id, "fork": true}));
+
+    // Who is killed leaves the holder's name behind, and it holds nothing.
+    first.kill();
+    assert!(holder.is_file());
+    second.open(json!({"resume": id}));
+    assert_eq!(second.turn(&id, "Go on")["outcome"], "completed");
+    second.ask("session.close", json!({"session_id": id}));
+    second.end();
+    assert!(!holder.exists());
+}
+
+#[test]
+fn a_prompt_the_client_put_together_is_shown_as_what_it_was_made_of() {
+    let script = json!({"replies": {"main": [{"text": "Fine."}]}});
+    let (_dir, mut client, id) = start(script);
+    let sent = json!({"session_id": id, "text": "[a loop] Look at the build", "display": "Look at the build",
+        "client_id": "1", "mode": "queue"});
+    client.ask("turn.send", sent);
+    assert_eq!(client.event("user.message")["display"], "Look at the build");
+    client.event("turn.ended");
+    assert!(last_message(&client).contains("[a loop]"));
+}
+
+#[test]
 fn sessions_are_listed_renamed_forked_rewound_and_cleared() {
     let dir = tempfile::tempdir().unwrap();
     let mut client = Client::start_with(

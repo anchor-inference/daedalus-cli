@@ -41,21 +41,21 @@ Errors use JSON-RPC's `error` with a `code`, a `message` a person can read, and 
 
 | Method | Params → result |
 |---|---|
-| `initialize` | `{protocol: 1, client: {name, version}, config_dir, data_dir, log_file?, credentials: {<provider id>: <key>}}` → `{protocol: 1, engine: {version, core_version}}` |
+| `initialize` | `{protocol: 1, client: {name, version, pid}, config_dir, data_dir, log_file?, credentials: {<provider id>: <key>}}` → `{protocol: 1, engine: {version, core_version}}`. `client.name` is how another process is told who holds a session: `dae`, or what a run nobody sits at is called |
 | `credentials.set` | `{provider, key}` (`key: null` forgets it) → `{}` |
 | `providers.list` | → `{providers: [{id, label, wire, configured, env, key_url, group, sign_in, note}]}`: every provider that could be used, and whether it has a credential. `group` is `plan`, `api` or `local`. With `sign_in` (`chatgpt`) the client signs the person in and hands over the access token as the key, again whenever it has a new one. Local servers are asked first, for at most a second and a half |
 | `providers.check` | `{provider, key?}` → `{ok, models?, error?}`: one cheap authenticated request; `models` is how many the provider lists, where it says |
 | `models.list` | `{session_id?}` → `{default, small, models: [Model]}`: the models of configured providers; with a session, of those its folder configures too. Those that list their own are asked again when their list is old, for at most a second and a half |
-| `session.open` | `{cwd, trusted, resume?: <id>, continue?: bool, fork?: bool, model?, effort?, tools: [ToolSpec], append_system_prompt?, headless?, ephemeral?, max_turns?, max_cost_usd?, deadline_ms?, answer_schema?, settings?, mcp_servers?}` → `{session: SessionInfo, history: [Event], queue, todos, usage, context}` |
+| `session.open` | `{cwd, trusted, resume?: <id>, continue?: bool, fork?: bool, model?, effort?, tools: [ToolSpec], append_system_prompt?, headless?, ephemeral?, max_turns?, max_cost_usd?, deadline_ms?, answer_schema?, settings?, mcp_servers?}` → `{session: SessionInfo, history: [Event], queue, todos, usage, context}`. A session belongs to one process at a time: one that is open elsewhere is `busy`, and the message names the holder |
 | `session.close` | `{session_id}` → `{}`: what still runs is interrupted |
 | `session.list` | `{cwd?, query?, limit?}` → `{sessions: [{id, title, cwd, branch, created_at, updated_at, messages, last_prompt, cost_usd}]}`, newest first |
 | `session.history` | `{session_id}` → `{history: [Event]}`: a saved conversation read from its file, for a preview. The session is not opened: no hook and no MCP server starts |
-| `session.rename`, `session.delete` | `{session_id, title}` / `{session_id}` → `{}` |
+| `session.rename`, `session.delete` | `{session_id, title}` / `{session_id}` → `{}`; `busy` while another process has the session open |
 | `session.messages` | `{session_id, after?: int}` → `{messages: [Message], next: int}`: the core's message records, for export and for mirroring the conversation in the app |
 | `session.rewind` | `{session_id, prompt_id, summarize?: bool}` → `{session, history}`: cuts the conversation before that prompt; with `summarize` the cut part is replaced by a summary of it, shown by a `compaction` event at the end of `history` |
 | `session.prompts` | `{session_id}` → `{prompts: [{id, text, at}]}`, oldest first |
 | `session.clear` | `{session_id}` → `{session, history: []}`: a new session in the same folder |
-| `turn.send` | `{session_id, text, images?: [{mime, data_b64, name}], client_id, mode: "auto" \| "queue", context?: [{title, text}]}` → `{queued: bool}`. `auto` starts a turn, or steers the running one at its next model request; `queue` waits for the turn to end. `context` is what the client attaches: files named with `@`, the output of `!` commands |
+| `turn.send` | `{session_id, text, images?: [{mime, data_b64, name}], client_id, mode: "auto" \| "queue", context?: [{title, text}], display?}` → `{queued: bool}`. `auto` starts a turn, or steers the running one at its next model request; `queue` waits for the turn to end. `context` is what the client attaches: files named with `@`, the output of `!` commands. `display` is what the screen shows in place of a `text` the client put together, such as the prompt of a schedule |
 | `turn.interrupt` | `{session_id}` → `{}`. Running tool calls are cancelled and answered as interrupted; what was said stays |
 | `queue.withdraw` | `{session_id, id}` → `{text}` |
 | `session.set_model` | `{session_id, model, effort?}` → `{model, effort}`; from the next request on |
@@ -197,7 +197,8 @@ own results lower and better; this is the last resort.
 | | |
 |---|---|
 | `<config_dir>/config.json` | the person's settings (`model`, `small_model`, `effort`, `providers`, `finish_check`, …); `.daedalus/settings.json` and `.daedalus/settings.local.json` in the project are laid over it, when the folder is trusted |
-| `<data_dir>/sessions/<folder slug>/<id>.jsonl` | one conversation, append-only, mode 0600 |
+| `<data_dir>/sessions/<folder slug>/<id>.jsonl` | one conversation, append-only, mode 0600. The process that has it open holds a lock on it (on Windows, the only handle that may write) |
+| `<data_dir>/sessions/<folder slug>/<id>.holder` | who that process is: `{name, pid, since}`. It only names the holder in the error another one gets; the lock decides |
 | keychain or `<config_dir>/credentials.json` | provider keys; the client reads them and hands them over in `initialize`. The engine also reads the variables a provider names (`ANTHROPIC_API_KEY`, …) and never writes a key anywhere |
 
 A project's hooks, MCP servers, permission rules and environment act on the person's machine, so the

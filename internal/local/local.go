@@ -4,6 +4,7 @@
 package local
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -61,6 +62,9 @@ type Options struct {
 	AnswerSchema *config.Object
 	// Title names the conversation.
 	Title string
+	// Called is what a run nobody sits at is called to another dae that wants its conversation; empty
+	// is dae.
+	Called string
 	// Headless is a run with nobody to ask.
 	Headless  bool
 	Ephemeral bool
@@ -363,7 +367,7 @@ func (b *Backend) engine(ctx context.Context) (*engine.Process, error) {
 		return nil, err
 	}
 	opt := engine.Options{Path: b.opt.EnginePath, Args: b.opt.EngineArgs, Handler: handler{b}, Initialize: engine.Initialize{
-		Client: engine.ClientInfo{Name: "dae", Version: b.opt.Version}, ConfigDir: b.opt.ConfigDir, DataDir: b.opt.DataDir,
+		Client: engine.ClientInfo{Name: cmp.Or(b.opt.Called, "dae"), Version: b.opt.Version, Pid: os.Getpid()}, ConfigDir: b.opt.ConfigDir, DataDir: b.opt.DataDir,
 		LogFile: filepath.Join(b.opt.DataDir, "engine.log"), Credentials: b.credentials(),
 	}}
 	if b.opt.Tether != nil {

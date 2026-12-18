@@ -637,6 +637,7 @@ impl Session {
             client_id,
             mode: SendMode::Auto,
             context: Vec::new(),
+            display: None,
         };
         let line = format!("/{} {args}", name.trim_start_matches('/'));
         let typed = Typed {
@@ -655,7 +656,7 @@ impl Session {
         }
         let (display, skill) = match typed {
             Some(typed) => (Some(typed.line), typed.skill),
-            None => (None, None),
+            None => (params.display, None),
         };
         let sent = Queued {
             id: new_id(),

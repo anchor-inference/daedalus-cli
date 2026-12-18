@@ -153,7 +153,7 @@ func (b *Backend) Send(ctx context.Context, prompt tui.Prompt) error {
 	if prompt.ClientID == "" {
 		prompt.ClientID = b.newID("prompt")
 	}
-	send := engine.SendTurn{SessionID: id, Text: prompt.Text, ClientID: prompt.ClientID, Mode: "auto"}
+	send := engine.SendTurn{SessionID: id, Text: prompt.Text, ClientID: prompt.ClientID, Mode: "auto", Display: prompt.Display}
 	if prompt.Mode == tui.SendQueue {
 		send.Mode = "queue"
 	}
