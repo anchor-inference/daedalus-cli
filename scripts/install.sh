@@ -250,19 +250,21 @@ reach() {
     /*) [ "$(cd "${first%/*}" && pwd -P)" != "$(cd "$dest" && pwd -P)" ] || first="" ;;
     *) first="" ;;
   esac
+  start=${short:-daedalus-cli}
   if [ -z "$short" ]; then
     say "$dest/dae is another program and was left alone: start this one as daedalus-cli."
   elif [ -n "$first" ]; then
-    say "Another dae comes first on your PATH: $first. Remove it, or start this one as $dest/dae"
+    start="$dest/dae"
+    say "Another dae comes first on your PATH: $first. Until it is gone, start this one by its whole name."
   fi
   case ":$PATH:" in
-    *":$dest:"*) say "To start it, in any folder: ${short:-daedalus-cli}" ;;
+    *":$dest:"*) say "To start it, in any folder: $start" ;;
     *)
       if [ -n "$modify_path" ]; then
         say "To use it in this terminal too, run this here once, or open a new terminal:"
         say "  $now"
       fi
-      say "Then, in any folder: ${short:-daedalus-cli}"
+      say "Then, in any folder: $start"
       ;;
   esac
 }
@@ -409,11 +411,11 @@ if [ -n "$curl" ]; then
   get() { curl -sSL --retry 4 --retry-delay 2 -o "$2" -w '%{http_code}' "$1"; }
   newest() { curl -sSI --retry 4 --retry-delay 2 -o /dev/null -w '%{redirect_url}' "$releases/latest"; }
 elif have wget; then
-  # GNU's and the one of busybox have only these options in common. Both say with -S what the server
-  # answered, one answer for each redirect they follow.
+  # GNU's and the one of busybox have only these options in common; -T too, but the busybox of Debian 12
+  # crashes on it. Both say with -S what the server answered, one answer for each redirect they follow.
   get() {
     ended=0
-    LC_ALL=C wget -S -T 60 -O "$2" "$1" 2>"$work/wget.log" </dev/null || ended=$?
+    LC_ALL=C wget -S -O "$2" "$1" 2>"$work/wget.log" </dev/null || ended=$?
     code=$(awk '$1 ~ /^HTTP\// { code = $2 } END { print code }' "$work/wget.log")
     # No answer, or one that broke off.
     if [ -z "$code" ] || { [ "$code" = 200 ] && [ "$ended" != 0 ]; }; then
