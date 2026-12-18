@@ -294,7 +294,7 @@ fn the_clients_tools_outside_the_list_come_and_go_without_touching_it() {
     );
     let told = first["messages"].to_string();
     assert!(
-        told.contains("- Verify: Check a claim.") && !told.contains("At length."),
+        told.contains("- Verify(path?): Check a claim.") && !told.contains("At length."),
         "{told}"
     );
     assert_eq!(client.calls[0]["params"]["name"], "Verify");

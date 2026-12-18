@@ -52,7 +52,9 @@ fn a_question_waits_while_the_work_goes_on_and_its_answer_begins_a_turn() {
     assert_eq!(opened["questions"], json!([]));
     assert_eq!(client.turn(&id, "Add a flag")["outcome"], "completed");
     let first = client.requests("main").remove(0)["messages"].to_string();
-    assert!(first.contains("- SideQuestion: Leave the person a question that can wait"));
+    assert!(first.contains(
+        "- SideQuestion(question, why?, options?): Leave the person a question that can wait"
+    ));
 
     client.event("questions.changed");
     assert_eq!(

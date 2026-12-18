@@ -81,7 +81,7 @@ func TestWhatOneConversationLearnsTheNextKnows(t *testing.T) {
 		}
 	}
 	main, below := p.asked("main"), p.asked("task")
-	contains(t, "the first request", text(main[0]), true, "# Memory", "There are none yet", "- Remember: Keep a fact")
+	contains(t, "the first request", text(main[0]), true, "# Memory", "There are none yet", "): Keep a fact")
 	contains(t, "what came back", text(main[1]), true, "Remembered everywhere: short-answers")
 	last := text(below[len(below)-1])
 	contains(t, "the subagent", last, true, "reads on the phone", "is for the main agent")
