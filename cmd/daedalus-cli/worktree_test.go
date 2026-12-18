@@ -2,13 +2,17 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/anchor-inference/daedalus-cli/internal/app"
+	"github.com/anchor-inference/daedalus-cli/internal/permission"
 	"github.com/anchor-inference/daedalus-cli/internal/settings"
 )
 
@@ -91,6 +95,73 @@ func TestWorktreeWithoutChangesIsRemoved(t *testing.T) {
 	}
 	if branches, _ := runGit(root, true, "branch", "--list", "worktree-*"); branches != "" || worktrees(t, root) != 1 {
 		t.Fatal(branches)
+	}
+}
+
+// What was made is often what git ignores.
+func TestWorktreeWithIgnoredFilesIsKept(t *testing.T) {
+	root := alone(t, says("", tool("Bash", m{"command": "mkdir -p out && echo 42 > out/result"})), says("Measured."))
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("out/\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	repository(t, root)
+	code, _, errOut := dae(t, "", "-p", "measure it", "-w=measure")
+	if code != 0 || !strings.Contains(errOut, "1 ignored file and was kept") || worktrees(t, root) != 2 {
+		t.Fatal(code, errOut)
+	}
+	kept := strings.TrimSpace(errOut[strings.LastIndex(errOut, "\n  "):])
+	if raw, err := os.ReadFile(filepath.Join(kept, "out", "result")); string(raw) != "42\n" {
+		t.Errorf("%q %v", raw, err)
+	}
+}
+
+func TestSeveralInOneWorktree(t *testing.T) {
+	root := alone(t, says("Looked."))
+	repository(t, root)
+	data, state := t.TempDir(), settings.LoadState(t.TempDir())
+	var all [4]*worktree
+	var errs [4]error
+	var opening sync.WaitGroup
+	for i := range all {
+		opening.Go(func() { all[i], errs[i] = openWorktree(root, data, "same", state, false, io.Discard) })
+	}
+	opening.Wait()
+	if err := errors.Join(errs[:]...); err != nil {
+		t.Fatal(err)
+	}
+	for i, w := range all {
+		var said strings.Builder
+		last := i == len(all)-1
+		if kept := w.leave(&said); kept == last || strings.Contains(said.String(), "Another dae") == last {
+			t.Errorf("leaving as number %d: %s", i, said.String())
+		}
+	}
+	if left, _ := os.ReadDir(filepath.Dir(all[0].root)); len(left) != 0 || worktrees(t, root) != 1 {
+		t.Errorf("there are still %v", left)
+	}
+
+	// One that goes on in the folder holds it without the flag.
+	w, err := openWorktree(root, data, "same", state, false, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, ok := treeOf(data, filepath.Join(permission.Real(w.root), "sub"))
+	if !ok || found != permission.Real(w.root) {
+		t.Fatalf("the worktree of the folder is %q", found)
+	}
+	if _, ok := treeOf(data, root); ok {
+		t.Error("any folder is a worktree")
+	}
+	within, err := lockTree(found, false)
+	if err != nil || within == nil {
+		t.Fatal(err)
+	}
+	if !w.leave(io.Discard) {
+		t.Error("it was removed under the other")
+	}
+	_ = within.Close()
+	if w.remove(io.Discard) {
+		t.Error("it was kept with nobody in it")
 	}
 }
 

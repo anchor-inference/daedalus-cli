@@ -65,7 +65,8 @@ Several conversations can work at once, also without a terminal: [agents in the 
 
 `dae -w [name]` works in a git worktree: the last commit once more in a folder of its own, under the
 program's data, on the branch `worktree-<name>`. What is not committed here is not in it. On leaving, a
-worktree without changes is removed, and one with files changed or commits of its own is kept and named;
+worktree without changes is removed, and one with files changed or commits of its own is kept and named. Files
+that git ignores count too, such as a build or results. Another `dae` in the same worktree keeps it as well;
 `dae -w` with the same name goes on in it.
 
 A conversation you began with Claude Code, Codex, Grok or pi can be gone on with here: `dae import`, or the

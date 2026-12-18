@@ -52,6 +52,8 @@ type session struct {
 	behind *behind
 	// tree is the worktree it runs in, nil without one.
 	tree *worktree
+	// within is the lock of the worktree it goes on in, opened by its folder, nil elsewhere.
+	within *os.File
 	// remote is --remote-control with its name, nil without it; globals say where to connect.
 	remote  *string
 	globals globals
@@ -310,6 +312,16 @@ func openLocal(ctx context.Context, c *chat, t terminal) (*session, error) {
 		}
 	}
 
+	// A conversation that goes on in a worktree is begun in its folder, without the flag.
+	var within *os.File
+	if root, ok := treeOf(o.DataDir, o.Cwd); ok && c.worktree.value == nil {
+		if within, err = lockTree(root, false); err != nil {
+			return nil, err
+		}
+		if within == nil {
+			return nil, fmt.Errorf("another dae is just removing the worktree %s", root)
+		}
+	}
 	var tree *worktree
 	if c.worktree.value != nil {
 		// Everything the command line names was read by now, from where it was typed.
@@ -335,7 +347,7 @@ func openLocal(ctx context.Context, c *chat, t terminal) (*session, error) {
 	if err != nil {
 		return failed(err)
 	}
-	s := &session{Backend: b, local: b, cwd: o.Cwd, trusted: o.Trusted, guard: b.GuardName(), end: b.Close, tree: tree,
+	s := &session{Backend: b, local: b, cwd: o.Cwd, trusted: o.Trusted, guard: b.GuardName(), end: b.Close, tree: tree, within: within,
 		background: newBackground(service.NewClient(o.ConfigDir, o.DataDir, version), o.Features, b)}
 	if err := firstRun(ctx, &t, b, o, c); err != nil {
 		b.Close()
