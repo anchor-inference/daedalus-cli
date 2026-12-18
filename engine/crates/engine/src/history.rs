@@ -199,6 +199,8 @@ fn look(path: &PathBuf, changed: i64, search: &Search) -> Option<Found> {
             messages: transcript.prompts.len(),
             last_prompt: secrets::without(&last.unwrap_or_default(), &search.keys),
             cost_usd: transcript.usage.cost_usd,
+            untouched: transcript.imported.as_ref().is_some_and(|it| it.untouched),
+            origin: transcript.imported.map(|it| it.origin),
         },
         pieces,
         rank,

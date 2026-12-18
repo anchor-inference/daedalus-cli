@@ -296,12 +296,18 @@ func (b *Backend) finished(p engine.ToolFinished) []tui.Event {
 	var out []tui.Event
 	var meta struct {
 		Changes []hands.Change `json:"changes"`
+		Receipt *hands.Receipt `json:"receipt"`
 	}
 	_ = json.Unmarshal(p.Meta, &meta)
 	for _, c := range meta.Changes {
 		out = append(out, tui.FileChanged{ToolID: p.ID, Change: b.changeOf(c)})
 	}
-	return append(out, tui.ToolFinished{ID: p.ID, Output: p.Output, IsError: p.IsError, At: at(p.At)})
+	done := tui.ToolFinished{ID: p.ID, Output: p.Output, IsError: p.IsError, At: at(p.At)}
+	if r := meta.Receipt; r != nil {
+		done.Receipt = &tui.Receipt{Claim: r.Claim, Command: r.Command, ExitCode: r.ExitCode, TestsRun: r.TestsRun, TestsSkipped: r.TestsSkipped, DurationMs: r.DurationMs, Digest: r.Digest,
+			Verified: r.Verified, Why: r.Why, At: at(r.At)}
+	}
+	return append(out, done)
 }
 
 func todos(items []engine.TodoItem) []tui.Todo {

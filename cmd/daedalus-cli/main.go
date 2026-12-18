@@ -67,13 +67,13 @@ func name() string {
 }
 
 // commandNames are what the first argument may be besides a prompt.
-var commandNames = []string{"login", "logout", "status", "sessions", "resume", "doctor", "mcp", "secrets", "skills", "add", "packages", "components", "websearch", "config", "service", "services", "schedule", "setup", "update", "version", "help"}
+var commandNames = []string{"login", "logout", "status", "sessions", "resume", "import", "doctor", "mcp", "secrets", "skills", "add", "packages", "components", "websearch", "config", "service", "services", "schedule", "setup", "update", "version", "help"}
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) > 1 && (args[1] == "-h" || args[1] == "--help") {
 		switch args[0] {
 		case "login", "logout", "status", "sessions", "resume", "doctor", "version":
-			// These have no page of their own; mcp, secrets, components, websearch, config, setup and update do.
+			// These have no page of their own; import, mcp, secrets, components, websearch, config, setup and update do.
 			usage(stdout)
 			return 0
 		}
@@ -92,6 +92,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return cmdResume(args[1:], stdin, stdout, stderr)
 		case "doctor":
 			return cmdDoctor(args[1:], stdout, stderr)
+		case "import":
+			return cmdImport(args[1:], stdin, stdout, stderr)
 		case "mcp":
 			return cmdMCP(args[1:], stdout, stderr)
 		case "skills":
@@ -139,6 +141,7 @@ func usage(w io.Writer) {
   %[1]s login [provider]          add a provider of models: its key is checked and stored
   %[1]s logout <provider>         forget its key
   %[1]s sessions                  list the conversations of this folder (--all: of every folder)
+  %[1]s import                    go on with a conversation of Claude Code, Codex, Grok or pi
   %[1]s mcp add|add-json|list|get|remove
   %[1]s skills [list|add|update|remove|on|off]
   %[1]s add <source>              install a package of skills, agents, commands, hooks, MCP servers

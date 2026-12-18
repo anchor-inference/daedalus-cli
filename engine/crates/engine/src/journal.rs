@@ -15,6 +15,7 @@ use std::sync::OnceLock;
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
+use crate::import::Origin;
 use crate::protocol::{Problem, Reason};
 use crate::transcript::{Header, Prompt, Record, Transcript};
 use crate::usage::Spent;
@@ -77,6 +78,15 @@ impl Journal {
         // One write, so that another reader never sees half of two lines.
         file.write_all(&line)
             .map_err(|error| failed(&self.path, &error))
+    }
+
+    /// Let go of the file. Nothing is written to it from here any more.
+    pub fn release(&mut self) {
+        // Before the lock goes with the file: afterwards it may be another's.
+        if self.file.is_some() {
+            let _ = std::fs::remove_file(holder_of(&self.path));
+        }
+        self.file = None;
     }
 
     pub fn path(&self) -> &Path {
@@ -155,6 +165,48 @@ impl Journal {
         removed
     }
 
+    /// Write a whole session with `write`, or write the one of `held` anew, as if it had last changed
+    /// at `changed_at`. Nobody sees it before it is whole.
+    pub fn compose(
+        data_dir: &Path,
+        header: &Header,
+        held: Option<Self>,
+        changed_at: i64,
+        write: impl FnOnce(&mut Self) -> Result<(), Problem>,
+    ) -> Result<(), Problem> {
+        let path = match &held {
+            Some(held) => held.path.clone(),
+            None => Self::new(data_dir, header).path.clone(),
+        };
+        let part = path.with_extension("part");
+        let dir = path.parent().expect("a session file has a folder");
+        private_dir(dir).map_err(|error| failed(dir, &error))?;
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        private(&mut options);
+        let file = options.open(&part).map_err(|error| failed(&part, &error))?;
+        let mut journal = Self {
+            path: path.clone(),
+            file: Some(file),
+        };
+        let written = write(&mut journal).and_then(|()| {
+            let changed = std::time::Duration::from_millis(changed_at.max(0) as u64);
+            let file = journal.file.take().expect("it was opened above");
+            file.set_modified(std::time::UNIX_EPOCH + changed)
+                .map_err(|error| failed(&part, &error))
+        });
+        // The old file is held until the new one is in its place, so nobody opens it in between.
+        let placed = written
+            .and_then(|()| std::fs::rename(&part, &path).map_err(|error| failed(&path, &error)));
+        if placed.is_err() {
+            let _ = std::fs::remove_file(&part);
+            if held.is_none() {
+                let _ = std::fs::remove_dir_all(journal.outputs());
+            }
+        }
+        placed
+    }
+
     /// Add one record to a session that is not open here.
     pub fn amend(data_dir: &Path, id: &str, record: &Record) -> Result<(), Problem> {
         let (mut journal, _) = Self::resume(data_dir, id)?;
@@ -173,10 +225,7 @@ pub fn header(file: &[u8]) -> Option<Header> {
 
 impl Drop for Journal {
     fn drop(&mut self) {
-        // Before the lock goes with the file: afterwards it may be another's.
-        if self.file.is_some() {
-            let _ = std::fs::remove_file(holder_of(&self.path));
-        }
+        self.release();
     }
 }
 
@@ -369,6 +418,12 @@ pub struct Entry {
     pub messages: usize,
     pub last_prompt: String,
     pub cost_usd: f64,
+    /// The conversation of another program it was made from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Origin>,
+    /// It was brought over and nobody has gone on with it here.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub untouched: bool,
 }
 
 /// Every session file with the time it changed last, newest first.
@@ -438,6 +493,9 @@ fn glance(path: &Path, updated_at: i64) -> Option<Entry> {
         Rewound {
             prompt_id: String,
         },
+        Imported {
+            origin: Origin,
+        },
         #[serde(other)]
         Other,
     }
@@ -447,7 +505,13 @@ fn glance(path: &Path, updated_at: i64) -> Option<Entry> {
     // Going back takes the prompts after that point out of the conversation again.
     let mut prompts: Vec<(String, String)> = Vec::new();
     read(&file, path, |line| {
-        match (serde_json::from_slice(line), &mut entry) {
+        let glimpse = serde_json::from_slice(line);
+        if let (Ok(Glimpse::Message { .. } | Glimpse::Rewound { .. }), Some(entry)) =
+            (&glimpse, &mut entry)
+        {
+            entry.untouched = false;
+        }
+        match (glimpse, &mut entry) {
             (Ok(Glimpse::Session(header)), _) => {
                 entry = Some(Entry {
                     id: header.id,
@@ -459,6 +523,8 @@ fn glance(path: &Path, updated_at: i64) -> Option<Entry> {
                     messages: 0,
                     last_prompt: String::new(),
                     cost_usd: 0.0,
+                    origin: None,
+                    untouched: false,
                 });
             }
             (
@@ -473,6 +539,10 @@ fn glance(path: &Path, updated_at: i64) -> Option<Entry> {
                 prompts.truncate(at.unwrap_or(prompts.len()));
             }
             (Ok(Glimpse::Title { title }), Some(entry)) => entry.title = title,
+            (Ok(Glimpse::Imported { origin }), Some(entry)) => {
+                entry.origin = Some(origin);
+                entry.untouched = true;
+            }
             (Ok(Glimpse::Spent(spent)), Some(entry)) => {
                 entry.cost_usd += spent.cost_usd.unwrap_or(0.0);
             }

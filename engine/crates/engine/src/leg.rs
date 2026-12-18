@@ -38,7 +38,6 @@ use crate::transcript::{INTERRUPTED, interrupted, result_message, unanswered};
 use crate::tuning;
 use crate::usage::Spent;
 use crate::warm::{self, Last};
-use crate::weight;
 
 /// A stream that says nothing for this long is dead. A model that thinks without showing it is
 /// silent for minutes.
@@ -124,21 +123,12 @@ impl Leg {
         if self.agent.choice() != self.choice {
             return Some(Cut::Place);
         }
-        let memory = self.agent.memory.lock().unwrap();
         let history = request
             .messages
             .iter()
             .filter(|m| m.role != MessageRole::System);
         let history: Vec<_> = history.cloned().collect();
-        let used = weight::used(&memory, &self.agent.system, &request.tools, &history);
-        if !self.agent.session.makes_room() {
-            return None;
-        }
-        let window = self.model.context_window;
-        let full = used > self.agent.session.compact_at(window);
-        let half = used > (window as f64 * tuning::EVICT_ABOVE_SHARE) as i64;
-        let room = full || half && compact::evictable(&history, window).is_some();
-        (room && !memory.roomy).then_some(Cut::Room)
+        compact::wanted(&self.agent, &self.model, &request.tools, &history).then_some(Cut::Room)
     }
 
     /// A request is about to go out: remember its shape.

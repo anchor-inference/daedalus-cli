@@ -35,6 +35,9 @@ const (
 	kindRecall
 	kindMemory
 	kindBrowser
+	// kindCheck runs a command that proves something, kindWait waits for something.
+	kindCheck
+	kindWait
 )
 
 func kindOf(name string) toolKind {
@@ -71,6 +74,10 @@ func kindOf(name string) toolKind {
 		return kindMemory
 	case "BrowserOpen", "BrowserRead", "BrowserAct", "BrowserEval":
 		return kindBrowser
+	case "Verify":
+		return kindCheck
+	case "WaitFor", "JobWait":
+		return kindWait
 	}
 	if strings.HasPrefix(name, "mcp__") {
 		return kindMCP
@@ -81,7 +88,7 @@ func kindOf(name string) toolKind {
 // folds reports a kind whose calls collapse into one line with their neighbours.
 func (k toolKind) folds() bool {
 	switch k {
-	case kindRead, kindSearch, kindShell, kindFetch, kindWeb, kindMCP, kindSkill, kindJob, kindRecall, kindBrowser:
+	case kindRead, kindSearch, kindShell, kindFetch, kindWeb, kindMCP, kindSkill, kindJob, kindRecall, kindWait, kindBrowser:
 		return true
 	}
 	return false
@@ -183,6 +190,10 @@ func toolTitle(name string, input map[string]any, cwd string) (display, arg stri
 		return "Browser", browserTitle(name, input)
 	case "AskUser", "AskUserQuestion":
 		return "Question", ""
+	case "Verify":
+		return "Check", oneLine(firstOf(stringArg(input, "claim"), stringArg(input, "criterion"), stringArg(input, "command")))
+	case "WaitFor", "JobWait":
+		return "Wait for", awaitedThing(input, cwd)
 	case "ExitPlanMode", "ProposePlan":
 		return "Plan", ""
 	case "SideQuestion":
@@ -232,6 +243,11 @@ func doing(name string, input map[string]any, cwd string) string {
 		return "Asking " + server + " for " + strings.ReplaceAll(tool, "_", " ")
 	case kindJob:
 		return "Looking at a background job"
+	case kindWait:
+		return "Waiting for " + awaitedThing(input, cwd)
+	case kindCheck:
+		_, claim := toolTitle(name, input, cwd)
+		return "Checking: " + claim
 	case kindRecall:
 		return "Looking into its memory"
 	case kindBrowser:
@@ -303,6 +319,7 @@ func tally(calls []*toolCall) string {
 	add(kindSkill, "read", "skill", "skills")
 	add(kindRecall, "recalled", "thing", "things")
 	add(kindJob, "checked", "background job", "background jobs")
+	add(kindWait, "waited for", "thing", "things")
 	var servers []string
 	asked := map[string]int{}
 	for _, c := range calls {

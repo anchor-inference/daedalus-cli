@@ -9,13 +9,15 @@ use std::sync::Arc;
 
 use dae_extend::Compaction;
 use protocore::contracts::types::{
-    ContentBlock, Message, MessageRole, TextBlock, ToolResultBlock, ToolUseBlock,
+    ContentBlock, IMAGE_REFS_METADATA_KEY, ImageRefBlock, Message, MessageRole, TextBlock,
+    ToolResultBlock, ToolUseBlock,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::goal::Goal;
-use crate::protocol::{Event, Todo};
+use crate::import::Origin;
+use crate::protocol::{Event, Image, Todo};
 use crate::questions::Questions;
 use crate::tools::call_tool;
 use crate::usage::{Spent, Usage};
@@ -43,6 +45,15 @@ pub struct Prompt {
 pub struct ImageName {
     pub mime: String,
     pub name: String,
+}
+
+impl ImageName {
+    pub fn of(image: &Image) -> Self {
+        Self {
+            mime: image.mime.clone(),
+            name: image.name.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -120,6 +131,12 @@ pub enum Record {
     Todos {
         items: Vec<Todo>,
     },
+    /// Everything before it comes from another program. `note` says so on the screen.
+    Imported {
+        at: i64,
+        origin: Origin,
+        note: String,
+    },
     /// The questions left for the person, as they are from now on.
     Questions {
         questions: Questions,
@@ -134,6 +151,26 @@ pub enum Record {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<Value>,
     },
+}
+
+impl Record {
+    /// Whether it changes what was said. What is merely set, such as the model, does not.
+    fn goes_on(&self) -> bool {
+        matches!(
+            self,
+            Self::Message { .. } | Self::Compacted { .. } | Self::Rewound { .. }
+        )
+    }
+}
+
+/// Where a session came from, when another program wrote its beginning.
+#[derive(Clone, Debug)]
+pub struct Imported {
+    pub origin: Origin,
+    /// Its title as it was brought over.
+    pub title: String,
+    /// Nobody has gone on with it here.
+    pub untouched: bool,
 }
 
 /// The state before a prompt.
@@ -164,6 +201,7 @@ pub struct Transcript {
     pub model: String,
     pub effort: Option<String>,
     pub compaction: Option<Compaction>,
+    pub imported: Option<Imported>,
     pub usage: Usage,
     pub goal: Option<Goal>,
     /// Messages ever added: names them on the screen.
@@ -180,6 +218,9 @@ impl Transcript {
 
     /// Take `record` in and give back what it adds to the screen.
     pub fn apply(&mut self, record: &Record) -> Vec<Event> {
+        if let (Some(imported), true) = (&mut self.imported, record.goes_on()) {
+            imported.untouched = false;
+        }
         match record {
             Record::Session(header) => self.header = Some(header.clone()),
             Record::Message {
@@ -234,6 +275,16 @@ impl Transcript {
             }
             Record::Worked { ms } => self.usage.duration_ms += ms,
             Record::Todos { items } => self.todos.clone_from(items),
+            Record::Imported { origin, note, .. } => {
+                self.imported = Some(Imported {
+                    origin: origin.clone(),
+                    title: self.title.clone(),
+                    untouched: true,
+                });
+                let notice = Event::new("notice", json!({"level": "info", "text": note}));
+                self.screen.push(notice.clone());
+                return vec![notice];
+            }
             Record::Questions { questions, event } => {
                 self.questions.clone_from(questions);
                 let event = event.clone();
@@ -485,4 +536,19 @@ pub fn user_message(text: impl Into<String>) -> Message {
         MessageRole::User,
         vec![ContentBlock::Text(TextBlock::new(text))],
     )
+}
+
+/// Put the pictures a person sent into their message, with their bytes in their addresses.
+pub fn show(message: &mut Message, images: &[Image]) {
+    if images.is_empty() {
+        return;
+    }
+    let images = images.iter().map(|image| ImageRefBlock {
+        blob_ref: format!("data:{};base64,{}", image.mime, image.data_b64),
+        mime_type: image.mime.clone(),
+    });
+    let images: Vec<ImageRefBlock> = images.collect();
+    message
+        .metadata
+        .insert(IMAGE_REFS_METADATA_KEY.into(), json!(images));
 }

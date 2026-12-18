@@ -12,8 +12,8 @@ import (
 // stillActive is what GetExitCodeProcess answers for a process that has not ended.
 const stillActive = 259
 
-// processAlive says whether a process with this id is still running.
-func processAlive(pid int) bool {
+// ProcessAlive says whether a process with this id is still running.
+func ProcessAlive(pid int) bool {
 	if pid <= 0 {
 		return false
 	}

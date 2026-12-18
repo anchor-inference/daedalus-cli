@@ -104,7 +104,7 @@ func (m *Model) applyEvent(event Event, replay bool) tea.Cmd {
 				at = now
 			}
 			b.tool.finished, b.tool.output, b.tool.isError, b.tool.ended = true, e.Output, e.IsError, at
-			b.tool.progress = ""
+			b.tool.progress, b.tool.receipt = "", e.Receipt
 			b.touch()
 			if parent := m.byID[b.tool.parent]; parent != nil {
 				parent.touch()

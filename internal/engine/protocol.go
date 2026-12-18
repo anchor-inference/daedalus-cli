@@ -151,6 +151,10 @@ type SessionRow struct {
 	Messages   int     `json:"messages"`
 	LastPrompt string  `json:"last_prompt"`
 	CostUSD    float64 `json:"cost_usd"`
+	// Origin is the conversation of another program it was made from, nil for one that began here.
+	Origin *Origin `json:"origin"`
+	// Untouched is true for such a session as long as nobody went on with it.
+	Untouched bool `json:"untouched"`
 	// Pieces come with a search.
 	Pieces []FoundPiece `json:"pieces"`
 }

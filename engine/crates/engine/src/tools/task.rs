@@ -423,7 +423,19 @@ async fn begin(helper: &Arc<Agent>, prompt: &str, again: bool) -> Message {
     told(prompt, &notes)
 }
 
-/// The tools that are not in the list, by name; with a line on each while they are few.
+/// How a tool is called, as `Name(needed, other?)`. A model that sees a name alone guesses the
+/// arguments, and its first call comes back with what was missing.
+fn signature(definition: &ToolDefinition) -> String {
+    let form = &definition.parameters;
+    let others = form.properties.keys();
+    let others = others.filter(|name| !form.required.contains(name));
+    let names = form.required.iter().cloned();
+    let names: Vec<String> = names.chain(others.map(|name| format!("{name}?"))).collect();
+    format!("{}({})", definition.name, names.join(", "))
+}
+
+/// The tools that are not in the list, by name; with their arguments and a line on each while they
+/// are few.
 pub fn announced(tools: &[Arc<dyn Hand>]) -> Option<String> {
     if tools.is_empty() {
         return None;
@@ -431,12 +443,13 @@ pub fn announced(tools: &[Arc<dyn Hand>]) -> Option<String> {
     let mut text = "More tools can be reached through CallTool:".to_owned();
     for tool in tools {
         let definition = tool.definition();
-        text.push_str(&format!("\n- {}", definition.name));
         // `ToolSearch` knows the tools of servers only, so any other has to say here what it does.
         if tools.len() <= tuning::DESCRIBED_TOOLS || !definition.name.starts_with("mcp__") {
             let about = definition.description.lines().next().unwrap_or_default();
             let about: String = about.chars().take(120).collect();
-            text.push_str(&format!(": {about}"));
+            text.push_str(&format!("\n- {}: {about}", signature(definition)));
+        } else {
+            text.push_str(&format!("\n- {}", definition.name));
         }
     }
     Some(text)

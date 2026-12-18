@@ -17,6 +17,7 @@ use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::history::{self, Words};
+use crate::import::{Import, import};
 use crate::journal::{self, Journal};
 use crate::lender;
 use crate::models::{self, Catalogue};
@@ -432,6 +433,17 @@ impl Server {
                 let asked: Named = params(value)?;
                 let found = Journal::look(&self.engine()?.data_dir, &asked.session_id)?;
                 Ok(json!({"history": found.screen}))
+            }
+            "session.import" => {
+                let asked: Import = params(value)?;
+                let engine = Arc::clone(self.engine()?);
+                let writing = tokio::task::spawn_blocking(move || {
+                    import(&engine.data_dir, engine.catalogue.as_ref(), &asked)
+                });
+                let id = writing
+                    .await
+                    .map_err(|error| Problem::internal(error.to_string()))??;
+                Ok(json!({"session_id": id}))
             }
             "session.close" => {
                 let asked: Named = params(value)?;

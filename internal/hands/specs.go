@@ -114,5 +114,29 @@ func (h *Hands) Specs() []engine.ToolSpec {
 			InputSchema: object(map[string]any{"pattern": text("The pattern"), "path": text("Folder to look in")}, "pattern"),
 			ReadOnly:    true, Parallel: true,
 		},
+		{
+			Name: "Verify",
+			Description: "Check a claim with a command, and keep a receipt: exit code, tests run, time, digest of the output.\n" +
+				"Use it for what you are going to say is so: the tests pass, the service answers, the file is valid. The person sees the claim with what came of it, so choose a command from which the claim can be read. " +
+				"Exit code 0 is verified, unless a test runner ran no test. A failure anywhere in a pipe is a failure, and so is a program that `head` cuts short.",
+			InputSchema: object(map[string]any{
+				"claim": text("What is so when the command succeeds, in one sentence"), "command": text("The command, as Bash takes it"),
+				"timeout_seconds": number("The check is stopped after this long and counts as failed (default 600, at most 3600)"),
+			}, "claim", "command"),
+			Deferred: true,
+		},
+		{
+			Name: "WaitFor",
+			Description: "Wait for one thing: a background command, a line in a log, the end of a process, a file, or an open port.\n" +
+				"Use it instead of a loop with sleep. Name one: bash_id (its end, or with pattern a line it prints), log with pattern, pid, path (until it is there), or port. " +
+				"It answers when it happened, or when the time is up. A wait of more than 600 seconds, or with background, goes on in the background and you are told when it ends; BashOutput and KillShell take its id. " +
+				"You are told of the end of a background command without this: wait for it only if you can do nothing else before.",
+			InputSchema: object(map[string]any{
+				"bash_id": text("The id of a background command"), "log": text("A log file, searched from its beginning"), "pattern": text("A regular expression for the line"),
+				"pid": number("A process"), "path": text("A file or folder"), "port": number("A TCP port"), "host": text("Where the port is (default: this machine)"),
+				"timeout_seconds": number("Give up after this long (default 600, at most 86400)"), "background": yesNo("Do not wait here"),
+			}),
+			ReadOnly: true, Parallel: true, Deferred: true,
+		},
 	}
 }
