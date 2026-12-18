@@ -81,7 +81,8 @@ calls `mcp().start()`, and the first prompt never waits for them.
 
 ```rust
 pub struct Roots { pub cwd: PathBuf, pub config_dir: PathBuf, pub data_dir: PathBuf,
-                   pub home: Option<PathBuf>, pub env: Env, pub credentials: BTreeMap<String, String> }
+                   pub home: Option<PathBuf>, pub env: Env, pub credentials: BTreeMap<String, String>,
+                   pub command_line: CommandLine }         // { settings, mcp_servers } of session.open
 
 impl Extensions {
     pub fn load(roots: Roots, trusted: bool) -> Arc<Extensions>;
@@ -159,15 +160,17 @@ permission rules and the environment of the commands it runs.
 | 4 | `.claude/settings.local.json` | as 3 |
 | 5 | `.daedalus/settings.json` | trusted folder |
 | 6 | `.daedalus/settings.local.json` | trusted folder |
+| 7 | `settings` of `session.open` | always: the person gave them for this run |
 
 Each of 3 to 6 is the nearest one from the working folder up to the repository's root. All that exist
 are read: one of ours never hides one of Claude Code's. Scalars and single variables of `env`: the
 later wins, `null` forgets. The lists of `permissions` and `hooks` add up, and an entry that is there
 twice counts once. Of 1, 3 and 4 only `hooks`, `env`, `permissions`, `disableAllHooks`,
 `claudeMdExcludes` and `disabledMcpjsonServers` are taken. `read_claude_settings` is read from
-`config.json` alone, default true. MCP servers: `mcp_servers` of 2, then `.mcp.json` from the root
+`config.json` and from 7 alone, default true. MCP servers: `mcp_servers` of 2, then `.mcp.json` from the root
 down, then the folder's own entries in `~/.claude.json` (unless `read_claude_settings` is false), then
-`mcp_servers` of 5 and 6; a later entry replaces one of the same name whole.
+`mcp_servers` of 5 to 7, then those of `session.open`; a later entry replaces one of the same name
+whole.
 
 **Hooks.** `hooks().run(&Moment, &HookEvent) -> Outcome`. The outcome says what the hooks decided
 together: `blocked` (a reason), `permission` (allow or ask, for `hook` of `tool.call` and

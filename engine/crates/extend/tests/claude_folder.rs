@@ -125,6 +125,7 @@ fn roots(root: &Path) -> Roots {
         home: Some(root.to_owned()),
         env: env.into_iter().collect::<Env>(),
         credentials: Default::default(),
+        command_line: Default::default(),
     }
 }
 

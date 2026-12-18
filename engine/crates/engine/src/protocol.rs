@@ -158,6 +158,9 @@ pub struct OpenParams {
     pub max_turns: Option<i64>,
     pub max_cost_usd: Option<f64>,
     pub deadline_ms: Option<i64>,
+    /// `--settings` and `--mcp-config`: the person's own word for this run, trusted folder or not.
+    pub settings: Map<String, Value>,
+    pub mcp_servers: Map<String, Value>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]

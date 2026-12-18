@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
+use serde_json::{Map, Value};
+
 /// The places everything is found in. Nothing in the crate asks the process for its folder, its home
 /// or its variables: a test, or a second session in another folder, sees exactly what is here.
 #[derive(Clone, Debug)]
@@ -16,6 +18,26 @@ pub struct Roots {
     pub env: Env,
     /// What the client handed over at `initialize`: a web search key may be kept there.
     pub credentials: BTreeMap<String, String>,
+    pub command_line: CommandLine,
+}
+
+/// What the person gave for this one run. It outweighs every file, and it is their own word: it
+/// counts in a folder nobody vouched for as well.
+#[derive(Clone, Default)]
+pub struct CommandLine {
+    /// Settings, with the keys of the files.
+    pub settings: Map<String, Value>,
+    /// Servers, in the shape of `.mcp.json`.
+    pub mcp_servers: Map<String, Value>,
+}
+
+/// Not the values: they hold keys, and a debug print ends up in a log.
+impl fmt::Debug for CommandLine {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_set()
+            .entries(self.settings.keys().chain(self.mcp_servers.keys()))
+            .finish()
+    }
 }
 
 /// The variables of the process, as they were when the session was opened.
