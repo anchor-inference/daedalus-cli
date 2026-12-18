@@ -1,0 +1,379 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/creack/pty"
+
+	"github.com/anchor-inference/daedalus-cli/internal/app"
+	"github.com/anchor-inference/daedalus-cli/internal/auth"
+	"github.com/anchor-inference/daedalus-cli/internal/config"
+	"github.com/anchor-inference/daedalus-cli/internal/engine"
+)
+
+type m = map[string]any
+
+func tool(name string, input m) m { return m{"name": name, "input": input} }
+
+func says(text string, tools ...m) m { return m{"text": text, "tools": append([]m{}, tools...)} }
+
+// alone is a machine with no server: a project folder, and the real engine with scripted models when
+// replies are given. It is skipped where the engine is not built.
+func alone(t *testing.T, replies ...m) (root string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the scripted engine is started through a shell script")
+	}
+	home := t.TempDir()
+	root = filepath.Join(home, "project")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range map[string]string{"HOME": home, config.EnvConfigDir: filepath.Join(home, "config"), config.EnvDataDir: filepath.Join(home, "data"),
+		auth.EnvStore: "file", auth.EnvToken: "", config.EnvServer: "", config.EnvProfile: "", "ANTHROPIC_API_KEY": "", "OPENAI_API_KEY": "", "OPENROUTER_API_KEY": "", "GEMINI_API_KEY": "", "GOOGLE_API_KEY": "",
+		"XAI_API_KEY": "", "DEEPSEEK_API_KEY": "", "GROQ_API_KEY": ""} {
+		t.Setenv(k, v)
+	}
+	t.Chdir(root)
+	real := os.Getenv(engine.Variable)
+	if real == "" {
+		_, file, _, _ := runtime.Caller(0)
+		real = filepath.Join(filepath.Dir(file), "..", "..", "engine", "target", "debug", "dae-engine")
+	}
+	if _, err := os.Stat(real); err != nil {
+		t.Skip("the engine is not built")
+	}
+	if len(replies) == 0 {
+		t.Setenv(engine.Variable, real)
+		return root
+	}
+	raw, _ := json.Marshal(m{"replies": m{"main": replies}, "record": filepath.Join(home, "requests.jsonl")})
+	script, wrapper := filepath.Join(home, "script.json"), filepath.Join(home, "engine.sh")
+	_ = os.WriteFile(script, raw, 0o600)
+	_ = os.WriteFile(wrapper, []byte(fmt.Sprintf("#!/bin/sh\nexec '%s' --script '%s'\n", real, script)), 0o755)
+	t.Setenv(engine.Variable, wrapper)
+	return root
+}
+
+func dae(t *testing.T, stdin string, args ...string) (int, string, string) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	done := make(chan int, 1)
+	go func() { done <- run(args, strings.NewReader(stdin), &out, &errOut) }()
+	select {
+	case code := <-done:
+		return code, out.String(), errOut.String()
+	case <-time.After(60 * time.Second):
+		t.Fatalf("dae %v did not finish", args)
+	}
+	return 0, "", ""
+}
+
+func TestLocalPrint(t *testing.T) {
+	root := alone(t, says("Looking.", tool("Bash", m{"command": "echo made > made.txt"})), says("It is done."))
+	code, out, errOut := dae(t, "", "-p", "make it")
+	if code != 0 || out != "It is done.\n" || errOut != "" {
+		t.Fatalf("exit %d\n%s\n%s", code, out, errOut)
+	}
+	if raw, _ := os.ReadFile(filepath.Join(root, "made.txt")); string(raw) != "made\n" {
+		t.Fatalf("%q", raw)
+	}
+	if code, out, _ = dae(t, "", "sessions"); code != 0 || !strings.Contains(out, "make it") {
+		t.Fatal(code, out)
+	}
+	code, out, errOut = dae(t, "", "-c", "-p", "again")
+	if code != 0 {
+		t.Fatal(code, out, errOut)
+	}
+	if code, out, _ = dae(t, "", "sessions"); code != 0 || strings.Count(out, "\n") != 2 {
+		t.Fatal("--continue opened another conversation:\n" + out)
+	}
+}
+
+func TestLocalJSON(t *testing.T) {
+	alone(t, says("", tool("Bash", m{"command": "touch /outside-the-folder"})), says("Not allowed."))
+	code, out, errOut := dae(t, "", "-p", "try", "--output-format", "json")
+	var r app.Record
+	if err := json.Unmarshal([]byte(out), &r); err != nil {
+		t.Fatal(err, out, errOut)
+	}
+	if code != 0 || r.Result != "Not allowed." || r.Subtype != "success" || r.NumTurns != 2 || r.Usage == nil || r.CostUSD == nil || len(r.Denials) != 1 || r.Denials[0].Tool != "Bash" {
+		t.Fatalf("%d %s", code, out)
+	}
+}
+
+func TestLocalStreamOfMessages(t *testing.T) {
+	alone(t, says("One."), says("Two."))
+	in := `{"type":"user","message":{"role":"user","content":"first"}}` + "\n" + `{"type":"user","message":{"role":"user","content":[{"type":"text","text":"second"}]}}` + "\n"
+	code, out, errOut := dae(t, in, "-p", "--input-format", "stream-json", "--output-format", "stream-json")
+	if code != 0 || strings.Count(out, `"type":"result"`) != 2 || !strings.Contains(out, `"result":"One."`) || !strings.Contains(out, `"result":"Two."`) {
+		t.Fatalf("%d %s %s", code, out, errOut)
+	}
+	if strings.Count(out, `"type":"init"`) != 1 {
+		t.Fatal(out)
+	}
+}
+
+func TestLocalFailuresHaveTheirExitCodes(t *testing.T) {
+	alone(t, m{"error": m{"reason": "auth", "message": "bad key"}})
+	if code, _, errOut := dae(t, "", "-p", "hi"); code != app.ExitAuth || !strings.Contains(errOut, "bad key") {
+		t.Fatal(code, errOut)
+	}
+	for _, args := range [][]string{{"-p", "hi", "--permission-mode", "yolo"}, {"-p", "hi", "--allowedTools", "Bash(("}, {"-p", "hi", "--add-dir", "nowhere"}, {"-p"}, {"-p", "x", "--model", "script/none"}, {"-p", "x", "--settings", `{"hooks":{}}`}, {"statu"}, {"-p", "x", "--server", "http://127.0.0.1:1", "--max-turns", "2"}} {
+		if code, out, errOut := dae(t, "", args...); code != app.ExitUsage || errOut == "" {
+			t.Errorf("%v: exit %d %s %s", args, code, out, errOut)
+		}
+	}
+}
+
+func TestLocalTimeout(t *testing.T) {
+	alone(t, says("", tool("Bash", m{"command": "sleep 60"})), says("Never."))
+	start := time.Now()
+	code, _, _ := dae(t, "", "-p", "wait", "--timeout", "2s")
+	if code != app.ExitTimeout && code != app.ExitFailed {
+		t.Fatal(code)
+	}
+	if time.Since(start) > 20*time.Second {
+		t.Fatal("it waited for the command")
+	}
+}
+
+func TestLocalRulesAndSettingsForOneRun(t *testing.T) {
+	root := alone(t, says("", tool("Bash", m{"command": "touch no.txt"}), tool("Bash", m{"command": "echo $GREETING > yes.txt"})), says("Ok."))
+	code, _, errOut := dae(t, "", "-p", "go", "--disallowedTools", "Bash(touch *)", "--settings", `{"env":{"GREETING":"hello"}}`)
+	if code != 0 {
+		t.Fatal(code, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(root, "no.txt")); err == nil {
+		t.Fatal("the deny rule was not kept")
+	}
+	if raw, _ := os.ReadFile(filepath.Join(root, "yes.txt")); string(raw) != "hello\n" {
+		t.Fatalf("%q", raw)
+	}
+}
+
+func TestNoProvider(t *testing.T) {
+	alone(t)
+	code, _, errOut := dae(t, "", "-p", "hi")
+	if code != app.ExitAuth && code != 0 { // a local model server on the machine is a provider
+		t.Fatal(code, errOut)
+	}
+	if code == app.ExitAuth && !strings.Contains(errOut, "dae login") {
+		t.Fatal(errOut)
+	}
+	if code, _, errOut := dae(t, "", "login", "nobody"); code != app.ExitUsage || !strings.Contains(errOut, "openrouter") {
+		t.Fatal(code, errOut)
+	}
+}
+
+func TestLocalLine(t *testing.T) {
+	root := alone(t, says("", tool("Write", m{"file_path": "a.txt", "content": "x\n"})), says("Written."))
+	in, keys := io.Pipe()
+	var mu sync.Mutex
+	var shown bytes.Buffer
+	answered := false
+	screen := writerFunc(func(p []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		shown.Write(p)
+		if !answered && strings.Contains(shown.String(), "May it") {
+			answered = true
+			go func() { _, _ = io.WriteString(keys, "y\n"); _ = keys.Close() }()
+		}
+		return len(p), nil
+	})
+	go func() { _, _ = io.WriteString(keys, "write it\n") }()
+	var errs bytes.Buffer
+	code := run([]string{"--plain", "--permission-mode", "ask"}, in, screen, &errs)
+	out, errOut := shown.String(), errs.String()
+	if code != 0 || !strings.Contains(out, "+ x") || !strings.Contains(out, "Written.") || !strings.Contains(out, "--resume") {
+		t.Fatalf("%d\n%s\n%s", code, out, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(root, "a.txt")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+func TestMCPCommands(t *testing.T) {
+	root := alone(t, says("x"))
+	ok := func(args ...string) string {
+		t.Helper()
+		code, out, errOut := dae(t, "", args...)
+		if code != 0 {
+			t.Fatalf("%v: %d %s", args, code, errOut)
+		}
+		return out
+	}
+	ok("mcp", "add", "files", "-e", "KEY=secret-value", "--", "npx", "-y", "server", "--root", ".")
+	ok("mcp", "add", "--scope", "user", "--transport", "http", "docs", "https://example.com/mcp", "--header", "X: y")
+	if err := os.WriteFile(filepath.Join(root, ".mcp.json"), []byte(`{"mcpServers":{"shared":{"command":"serve"}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	list := ok("mcp", "list")
+	for _, want := range []string{"files", "npx -y server --root .", "docs", "https://example.com/mcp", "shared", "not used until you trust"} {
+		if !strings.Contains(list, want) {
+			t.Errorf("no %q in\n%s", want, list)
+		}
+	}
+	if out := ok("mcp", "get", "files"); strings.Contains(out, "secret-value") || !strings.Contains(out, "KEY") {
+		t.Fatal(out)
+	}
+	raw, _ := os.ReadFile(filepath.Join(root, ".daedalus", "settings.local.json"))
+	var file struct {
+		Servers map[string]struct {
+			Command string            `json:"command"`
+			Args    []string          `json:"args"`
+			Env     map[string]string `json:"env"`
+		} `json:"mcp_servers"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil || file.Servers["files"].Command != "npx" || len(file.Servers["files"].Args) != 4 || file.Servers["files"].Env["KEY"] != "secret-value" {
+		t.Fatalf("%s %v", raw, err)
+	}
+	ok("mcp", "remove", "files")
+	if code, _, _ := dae(t, "", "mcp", "remove", "shared"); code == 0 {
+		t.Fatal("changed a file that is not ours")
+	}
+}
+
+func TestConfigCommand(t *testing.T) {
+	alone(t, says("x"))
+	for _, args := range [][]string{{"set", "model", "script/gpt-scripted"}, {"set", "providers.work.base_url", "http://127.0.0.1:1/v1"}, {"set", "read_claude_settings", "false"}} {
+		if code, _, errOut := dae(t, "", append([]string{"config"}, args...)...); code != 0 {
+			t.Fatal(args, errOut)
+		}
+	}
+	if _, out, _ := dae(t, "", "config", "get", "read_claude_settings"); out != "false\n" {
+		t.Fatal(out)
+	}
+	if _, out, _ := dae(t, "", "-p", "x", "--output-format", "stream-json"); !strings.Contains(out, "script/gpt-scripted") {
+		t.Fatal(out)
+	}
+	if code, _, _ := dae(t, "", "config", "unset", "providers.work.base_url"); code != 0 {
+		t.Fatal(code)
+	}
+	if code, _, _ := dae(t, "", "config", "get", "providers"); code == 0 {
+		t.Fatal("an empty object was left")
+	}
+	if code, _, _ := dae(t, "", "config", "set", "permissions.default_mode", "bypass"); code != app.ExitUsage {
+		t.Fatal("a file may not switch every question off")
+	}
+	if code, out, errOut := dae(t, "", "doctor"); code != 0 || !strings.Contains(out, "engine") {
+		t.Fatal(code, out, errOut)
+	}
+}
+
+// screen runs the built program in a terminal.
+type screen struct {
+	t    *testing.T
+	f    *os.File
+	mu   sync.Mutex
+	seen bytes.Buffer
+}
+
+var escapes = regexp.MustCompile(`\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[()][A-Z0-9]|\x1b[=>78]`)
+
+func (s *screen) text() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return escapes.ReplaceAllString(s.seen.String(), "")
+}
+
+func (s *screen) wait(want string) {
+	s.t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		if strings.Contains(strings.ReplaceAll(s.text(), " ", ""), strings.ReplaceAll(want, " ", "")) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	s.t.Fatalf("%q did not appear in\n%s", want, s.text())
+}
+
+func (s *screen) send(keys string) {
+	s.t.Helper()
+	if _, err := s.f.WriteString(keys); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+func TestLocalScreen(t *testing.T) {
+	root := alone(t, says("", tool("Write", m{"file_path": "../beside.txt", "content": "x\n"})), says("The answer is heron."))
+	binary := filepath.Join(filepath.Dir(root), "dae")
+	_, file, _, _ := runtime.Caller(0)
+	build := exec.Command("go", "build", "-o", binary, ".")
+	build.Dir = filepath.Dir(file)
+	build.Env = append(os.Environ(), "HOME="+realHome, "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	cmd := exec.Command(binary)
+	cmd.Env = append(os.Environ(), "TERM=xterm-256color")
+	f, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 40, Cols: 120})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	defer func() { _ = cmd.Process.Kill() }()
+	s := &screen{t: t, f: f}
+	go func() {
+		buf := make([]byte, 32<<10)
+		for {
+			n, err := f.Read(buf)
+			s.mu.Lock()
+			s.seen.Write(buf[:n])
+			s.mu.Unlock()
+			if err != nil {
+				return
+			}
+		}
+	}()
+	s.wait("trust?")
+	s.send("1\r")
+	s.wait("script/claude-scripted")
+	s.send("tell me")
+	s.wait("tell me")
+	s.send("\r")
+	s.wait("beside.txt")
+	s.send("1")
+	s.wait("The answer is heron.")
+	if _, err := os.Stat(filepath.Join(filepath.Dir(root), "beside.txt")); err != nil {
+		t.Fatal(err)
+	}
+	s.send("\x03")
+	s.send("\x03")
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err, s.text())
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("it did not end:\n" + s.text())
+	}
+	s.wait("--resume")
+	// The folder is trusted from now on.
+	if raw, _ := os.ReadFile(filepath.Join(filepath.Dir(root), "config", "state.json")); !strings.Contains(string(raw), "project") {
+		t.Fatalf("%s", raw)
+	}
+}
+
+// realHome is where the Go build cache is, before the tests move HOME away.
+var realHome = os.Getenv("HOME")

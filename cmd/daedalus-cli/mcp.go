@@ -100,6 +100,13 @@ func mcpAdd(p settings.Places, args []string, stdout io.Writer) error {
 	entry := map[string]any{}
 	target := rest[1]
 	address := strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://")
+	if address && len(rest) > 2 {
+		// An address takes no arguments, so what follows it are flags of ours.
+		if err := fs.Parse(permute(fs, rest[2:])); err != nil {
+			return usageError{fmt.Errorf("mcp add: %w", err)}
+		}
+		rest = append(rest[:2:2], fs.Args()...)
+	}
 	kind := f.transport
 	if kind == "" {
 		kind = "stdio"

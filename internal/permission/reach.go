@@ -60,6 +60,10 @@ var machinePrograms = map[string]bool{
 	"visudo": true, "mount": true, "umount": true, "reg": true, "sc": true, "schtasks": true, "bcdedit": true, "format": true,
 }
 
+// fileMakers are programs whose arguments are always files: a new one at the root of the disk is not
+// mistaken for a route or an expression.
+var fileMakers = map[string]bool{"touch": true, "mkdir": true, "cp": true, "mv": true, "ln": true, "install": true, "tee": true, "rm": true, "rmdir": true, "mkfifo": true, "truncate": true}
+
 // harmless are devices every script uses.
 var harmless = map[string]bool{
 	"/dev/null": true, "/dev/stdin": true, "/dev/stdout": true, "/dev/stderr": true, "/dev/tty": true, "/dev/zero": true,
@@ -130,6 +134,13 @@ func (rd reader) follow(commands []guard.Command, dir string) {
 		for i, w := range c.Words[1:] {
 			if len(c.Inner) > 0 && i > 0 {
 				break // `sh -c` is judged by what it runs
+			}
+			if name := guard.ProgramName(prog); fileMakers[name] && filepath.IsAbs(Native(w)) {
+				// Their arguments are files, there already or not.
+				if p := rd.resolve(w, dir); p != "" && !harmless[p] {
+					*into = append(*into, p)
+				}
+				continue
 			}
 			rd.word(w, dir, into)
 		}

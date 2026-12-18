@@ -136,6 +136,11 @@ func openLocal(ctx context.Context, c *chat, t terminal) (*session, error) {
 	o.MaxTurns, o.MaxCostUSD = c.maxTurns, c.maxCost
 	o.Folders, o.Allow, o.Deny = nil, ruleList(c.allow), ruleList(c.deny)
 	o.Bypass, o.Ephemeral, o.Headless = c.bypass, c.ephemeral, c.print
+	for _, text := range append(append([]string(nil), o.Allow...), o.Deny...) {
+		if _, ok := permission.Parse(permission.KindAllow, text, permission.ScopeFlag, o.Cwd); !ok {
+			return nil, usageError{fmt.Errorf("%q is not a permission rule, such as Bash(npm test *) or WebSearch", text)}
+		}
+	}
 	for _, dir := range c.folders {
 		if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 			return nil, usageError{fmt.Errorf("--add-dir: %s is not a folder", dir)}
