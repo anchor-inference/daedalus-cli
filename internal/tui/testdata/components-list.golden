@@ -1,0 +1,30 @@
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Components
+
+  ❯ ✔ Background service          ready │ Background service                                           ready
+    · Browser             not installed │ Work that goes on when dae is closed
+    ○ Dictation                     off │
+    · Computer control      unavailable │ A small process that keeps schedules, waits and goals going after
+                                        │ you have closed the terminal. It starts with the first thing that
+                                        │ needs it, and ends when nothing does.
+                                        │
+                                        │ Running, 2 schedules
+                                        │
+                                        │   Enabled                                                     ✔ on
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+
+  enter for settings · space to switch off · esc to close

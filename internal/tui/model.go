@@ -113,6 +113,8 @@ type Model struct {
 	unseen int
 	// look counts the changes of colours that make every cached rendering stale.
 	look int
+	// installs are the components being installed now.
+	installs []Installation
 	// drawn is where the last frame put things, for the mouse.
 	drawn drawn
 
@@ -444,6 +446,8 @@ func (m *Model) animatedDialog() bool {
 		return d.checking
 	case *remoteDialog:
 		return m.remoteWaiting()
+	case *componentsDialog:
+		return d.busy != ""
 	}
 	return false
 }
@@ -583,6 +587,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.MouseWheelMsg:
 		if m.pager != nil {
 			return m, m.pager.wheel(m, msg)
+		}
+		if d, ok := m.clickableDialog(); ok {
+			if msg.Button == tea.MouseWheelUp || msg.Button == tea.MouseWheelDown {
+				d.wheel(m, msg.X, map[tea.MouseButton]int{tea.MouseWheelUp: -1, tea.MouseWheelDown: 1}[msg.Button])
+			}
+			return m, m.pointSoon()
 		}
 		if msg.Button == tea.MouseWheelUp {
 			m.scrollBy(-3)
