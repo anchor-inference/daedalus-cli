@@ -4,6 +4,7 @@ package features
 
 import (
 	"github.com/anchor-inference/daedalus-cli/internal/auth"
+	"github.com/anchor-inference/daedalus-cli/internal/browser"
 	"github.com/anchor-inference/daedalus-cli/internal/feature"
 	"github.com/anchor-inference/daedalus-cli/internal/memory"
 	"github.com/anchor-inference/daedalus-cli/internal/secrets"
@@ -21,6 +22,7 @@ type Places struct {
 func All(p Places) []feature.Feature {
 	return []feature.Feature{
 		memory.Feature{Config: feature.Config{Dir: p.ConfigDir}},
+		browser.Feature{Config: feature.Config{Dir: p.ConfigDir}, DataDir: p.DataDir},
 		Secrets{Keeper: p.Secrets},
 		skills.Feature{Store: skills.Store{ConfigDir: p.ConfigDir, DataDir: p.DataDir}},
 	}
