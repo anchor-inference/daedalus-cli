@@ -780,9 +780,11 @@ func (b *Backend) PreviewSession(ctx context.Context, id string) ([]tui.Event, e
 	return b.history(out.History), nil
 }
 
-// Notify runs the Notification hooks: the screen shows the person something they may not see.
-func (b *Backend) Notify(ctx context.Context, title, message, kind string) {
-	_ = b.call(ctx, "hook.run", map[string]any{"event": "Notification", "title": title, "message": message, "notification_type": kind}, nil)
+// notifyHooks runs the Notification hooks: the person may not be looking at the screen.
+func (b *Backend) notifyHooks(message, kind string) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	_ = b.call(ctx, "hook.run", map[string]any{"event": "Notification", "message": message, "notification_type": kind}, nil)
 }
 
 func (b *Backend) Providers(ctx context.Context) ([]tui.ProviderInfo, error) {

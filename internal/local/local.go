@@ -44,8 +44,10 @@ type Options struct {
 	// Allow and Deny are rules from the command line, Folders additional working folders.
 	Allow, Deny []string
 	Folders     []string
-	// Settings are laid over the files, for this run.
-	Settings *config.Object
+	// Settings are laid over the files, for this run, and MCPServers added to those of the files, in
+	// the shape of .mcp.json.
+	Settings   *config.Object
+	MCPServers map[string]any
 
 	Model, Effort      string
 	AppendSystemPrompt string
@@ -428,6 +430,12 @@ func (b *Backend) open(ctx context.Context, request engine.OpenSession) (engine.
 	request.Cwd, request.Trusted, request.Tools = b.opt.Cwd, b.opt.Trusted, b.tools()
 	request.AppendSystemPrompt, request.Headless, request.Ephemeral = b.opt.AppendSystemPrompt, b.opt.Headless, b.opt.Ephemeral
 	request.MaxTurns, request.MaxCostUSD = b.opt.MaxTurns, b.opt.MaxCostUSD
+	if b.opt.Settings != nil {
+		request.Settings = b.opt.Settings
+	}
+	if len(b.opt.MCPServers) > 0 {
+		request.MCPServers = map[string]any{"mcpServers": b.opt.MCPServers}
+	}
 	if !b.opt.Deadline.IsZero() {
 		request.DeadlineMs = b.opt.Deadline.UnixMilli()
 	}

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/anchor-inference/daedalus-cli/internal/auth"
+	"github.com/anchor-inference/daedalus-cli/internal/engine"
 	"github.com/anchor-inference/daedalus-cli/internal/permission"
 	"github.com/anchor-inference/daedalus-cli/internal/settings"
 	"github.com/anchor-inference/daedalus-cli/internal/tui"
@@ -470,6 +471,10 @@ func TestMentionedFilesAndClear(t *testing.T) {
 	if err != nil || fresh.Info.ID == s.Info.ID || len(fresh.History) != 0 {
 		t.Fatalf("%+v %v", fresh, err)
 	}
+	preview, err := p.PreviewSession(p.ctx(), s.Info.ID)
+	if err != nil || len(preview) == 0 {
+		t.Fatalf("%+v %v", preview, err)
+	}
 	p.send("hi")
 	p.ended()
 	if r := p.requests(); strings.Contains(r[len(r)-1], "copper") {
@@ -558,6 +563,33 @@ func TestCloseLeavesNothingBehind(t *testing.T) {
 					t.Fatal("the job is still running")
 				}
 			}
+		}
+	}
+}
+
+// What the engine runs itself is asked about by the same rules.
+func TestToolsOfTheEngineAreJudgedHere(t *testing.T) {
+	o := home(t)
+	o.Headless, o.Mode, o.Allow, o.Deny = true, mode(permission.Ask), []string{"mcp__docs__*"}, []string{"WebFetch(domain:example.com)"}
+	p, _ := start(t, o, m{"replies": m{"main": []m{}}}, tui.StartRequest{})
+	ask := func(tool string, input m, readOnly bool) string {
+		var r engine.PermissionRequest
+		r.Name, r.Input, r.ReadOnly = tool, input, readOnly
+		return p.permissionRequest(p.ctx(), r).Decision
+	}
+	for _, c := range []struct {
+		tool     string
+		input    m
+		readOnly bool
+		want     string
+	}{
+		{"mcp__docs__search", m{"q": "x"}, false, "allow"},
+		{"mcp__mail__send", m{}, false, "deny"},
+		{"WebFetch", m{"url": "https://example.com/a"}, true, "deny"},
+		{"WebFetch", m{"url": "https://example.org/a"}, true, "allow"},
+	} {
+		if got := ask(c.tool, c.input, c.readOnly); got != c.want {
+			t.Errorf("%s %v: %s", c.tool, c.input, got)
 		}
 	}
 }

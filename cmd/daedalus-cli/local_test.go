@@ -131,7 +131,7 @@ func TestLocalFailuresHaveTheirExitCodes(t *testing.T) {
 	if code, _, errOut := dae(t, "", "-p", "hi"); code != app.ExitAuth || !strings.Contains(errOut, "bad key") {
 		t.Fatal(code, errOut)
 	}
-	for _, args := range [][]string{{"-p", "hi", "--permission-mode", "yolo"}, {"-p", "hi", "--allowedTools", "Bash(("}, {"-p", "hi", "--add-dir", "nowhere"}, {"-p"}, {"-p", "x", "--model", "script/none"}, {"-p", "x", "--settings", `{"hooks":{}}`}, {"statu"}, {"-p", "x", "--server", "http://127.0.0.1:1", "--max-turns", "2"}} {
+	for _, args := range [][]string{{"-p", "hi", "--permission-mode", "yolo"}, {"-p", "hi", "--allowedTools", "Bash(("}, {"-p", "hi", "--add-dir", "nowhere"}, {"-p"}, {"-p", "x", "--model", "script/none"}, {"-p", "x", "--settings", `{"env":`}, {"statu"}, {"-p", "x", "--server", "http://127.0.0.1:1", "--max-turns", "2"}} {
 		if code, out, errOut := dae(t, "", args...); code != app.ExitUsage || errOut == "" {
 			t.Errorf("%v: exit %d %s %s", args, code, out, errOut)
 		}

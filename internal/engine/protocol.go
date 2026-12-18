@@ -95,6 +95,9 @@ type OpenSession struct {
 	MaxTurns           int        `json:"max_turns,omitempty"`
 	MaxCostUSD         float64    `json:"max_cost_usd,omitempty"`
 	DeadlineMs         int64      `json:"deadline_ms,omitempty"`
+	// Settings and MCPServers come from the command line and count for this session alone.
+	Settings   any `json:"settings,omitempty"`
+	MCPServers any `json:"mcp_servers,omitempty"`
 }
 
 type OpenedSession struct {
@@ -396,6 +399,8 @@ type HookRun struct {
 type HookDecision struct {
 	Decision string `json:"decision"`
 	Message  string `json:"message"`
+	// Input replaces what the tool is called with.
+	Input map[string]any `json:"input"`
 }
 
 type AgentInfo struct {

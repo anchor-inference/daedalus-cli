@@ -169,8 +169,8 @@ func openLocal(ctx context.Context, c *chat, t terminal) (*session, error) {
 		}
 		o.AppendSystemPrompt = strings.TrimSpace(o.AppendSystemPrompt + "\n\n" + string(raw))
 	}
-	if c.mcpConfig != "" {
-		return nil, usageError{errors.New("--mcp-config is not supported yet: put the servers into .mcp.json, or add them with `dae mcp add`")}
+	if o.MCPServers, err = oneRunServers(c.mcpConfig); err != nil {
+		return nil, usageError{err}
 	}
 	if c.settings != "" {
 		if err := oneRunSettings(&o, c.settings); err != nil {
@@ -213,14 +213,7 @@ func openLocal(ctx context.Context, c *chat, t terminal) (*session, error) {
 
 // oneRunSettings reads --settings: a file, or the JSON itself.
 func oneRunSettings(o *local.Options, text string) error {
-	raw := []byte(text)
-	if !strings.HasPrefix(strings.TrimSpace(text), "{") {
-		var err error
-		if raw, err = os.ReadFile(text); err != nil {
-			return fmt.Errorf("--settings: %w", err)
-		}
-	}
-	object, err := config.ParseObject(raw)
+	object, err := fileOrJSON(text)
 	if err != nil {
 		return fmt.Errorf("--settings: %w", err)
 	}
@@ -231,14 +224,38 @@ func oneRunSettings(o *local.Options, text string) error {
 	if o.Effort == "" {
 		object.Get("effort", &o.Effort)
 	}
-	for _, key := range object.Keys() {
-		switch key {
-		case "permissions", "env", "model", "effort":
-		default:
-			return fmt.Errorf("--settings: %q cannot be set for one run; permissions, env, model and effort can", key)
+	return nil
+}
+
+func fileOrJSON(text string) (*config.Object, error) {
+	raw := []byte(text)
+	if !strings.HasPrefix(strings.TrimSpace(text), "{") {
+		var err error
+		if raw, err = os.ReadFile(text); err != nil {
+			return nil, err
 		}
 	}
-	return nil
+	return config.ParseObject(raw)
+}
+
+// oneRunServers reads --mcp-config: files in the form of .mcp.json, or the JSON itself. The later
+// of two servers with one name counts.
+func oneRunServers(given []string) (map[string]any, error) {
+	all := map[string]any{}
+	for _, text := range given {
+		object, err := fileOrJSON(text)
+		if err != nil {
+			return nil, fmt.Errorf("--mcp-config: %w", err)
+		}
+		servers := map[string]any{}
+		if !object.Get("mcpServers", &servers) {
+			return nil, fmt.Errorf("--mcp-config: %.60q has no \"mcpServers\"", text)
+		}
+		for name, entry := range servers {
+			all[name] = entry
+		}
+	}
+	return all, nil
 }
 
 // askTrust asks about a folder nobody vouched for. What is in it acts on this machine: the agent

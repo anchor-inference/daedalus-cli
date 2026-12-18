@@ -22,11 +22,11 @@ type chat struct {
 	timeout                                          time.Duration
 
 	// What follows is for the agent on this machine.
-	model, effort, mode, system, systemFile, settings, mcpConfig string
-	bypass, ephemeral                                            bool
-	folders, allow, deny                                         list
-	maxTurns                                                     int
-	maxCost                                                      float64
+	model, effort, mode, system, systemFile, settings string
+	bypass, ephemeral                                 bool
+	folders, allow, deny, mcpConfig                   list
+	maxTurns                                          int
+	maxCost                                           float64
 }
 
 // list is a flag that may be given more than once.
@@ -72,7 +72,7 @@ func (c *chat) register(fs *flag.FlagSet) {
 	fs.StringVar(&c.system, "append-system-prompt", "", "")
 	fs.StringVar(&c.systemFile, "append-system-prompt-file", "", "")
 	fs.StringVar(&c.settings, "settings", "", "")
-	fs.StringVar(&c.mcpConfig, "mcp-config", "", "")
+	fs.Var(&c.mcpConfig, "mcp-config", "")
 	fs.BoolVar(&c.bypass, "dangerously-skip-permissions", false, "")
 	fs.BoolVar(&c.ephemeral, "no-session-persistence", false, "")
 	fs.Var(&c.folders, "add-dir", "")
