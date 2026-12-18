@@ -52,6 +52,8 @@ type Options struct {
 	MaxTurns           int
 	MaxCostUSD         float64
 	Deadline           time.Time
+	// Title names the conversation.
+	Title string
 	// Headless is a run with nobody to ask.
 	Headless  bool
 	Ephemeral bool
@@ -500,3 +502,7 @@ func (b *Backend) tellMode(p *engine.Process, id string) {
 }
 
 func (b *Backend) snapshotDir(id string) string { return filepath.Join(b.opt.DataDir, "snapshots", id) }
+
+// Resumable reports a conversation worth coming back to: one that is kept and in which something was
+// said.
+func (b *Backend) Resumable() bool { return b.transcript(b.SessionID()) != "" }

@@ -1,6 +1,7 @@
-// daedalus-cli is a terminal client for a Daedalus server: the agent and its memory stay on the
-// server, and the tools of a conversation started here run on this machine, in this folder. The
-// install also names it `dae`; both names are the same binary.
+// daedalus-cli is an agent for the terminal. By itself it runs on this machine: dae-engine, which lies
+// beside it, talks to the models, and this program is its hands and its screen. With a Daedalus
+// server named, the agent and its memory are there and only the tools run here. The install also
+// names it `dae`; both names are the same binary.
 package main
 
 import (
@@ -51,7 +52,7 @@ func (g *globals) register(fs *flag.FlagSet) {
 	fs.StringVar(&g.server, "server", "", "the server's address (default: the profile's)")
 	fs.StringVar(&g.profile, "profile", "", "the profile to use (default: the configuration's default)")
 	fs.StringVar(&g.token, "token", "", "use the server's API token instead of this device's (development; never stored)")
-	fs.StringVar(&g.guard, "guard", "", "the local guard to start in: ask, auto or plan")
+	fs.StringVar(&g.guard, "guard", "", "the permission mode to start in")
 }
 
 func name() string {
@@ -63,11 +64,14 @@ func name() string {
 	return n
 }
 
+// commandNames are what the first argument may be besides a prompt.
+var commandNames = []string{"login", "logout", "status", "sessions", "resume", "doctor", "mcp", "config", "version", "help"}
+
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		switch args[0] {
 		case "login":
-			return cmdLogin(args[1:], stdout, stderr)
+			return cmdLogin(args[1:], stdin, stdout, stderr)
 		case "logout":
 			return cmdLogout(args[1:], stdout, stderr)
 		case "status":
@@ -78,8 +82,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return cmdResume(args[1:], stdin, stdout, stderr)
 		case "doctor":
 			return cmdDoctor(args[1:], stdout, stderr)
+		case "mcp":
+			return cmdMCP(args[1:], stdout, stderr)
+		case "config":
+			return cmdConfig(args[1:], stdout, stderr)
 		case "version":
-			fmt.Fprintf(stdout, "daedalus-cli %s\n", version)
+			fmt.Fprintf(stdout, "dae %s\n", version)
 			return 0
 		case "help":
 			usage(stdout)
@@ -90,34 +98,51 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 func usage(w io.Writer) {
-	n := name()
-	fmt.Fprintf(w, `%[1]s: a terminal for your Daedalus server. The agent runs on the server; its tools run here.
+	fmt.Fprintf(w, `%[1]s: an agent that works in this folder, with the models you bring.
 
-  %[1]s [prompt]                  open a conversation in this folder (the prompt is its first message)
-  %[1]s -p "prompt"               run one turn and print the answer (headless)
-  %[1]s -c                        continue the latest conversation of this folder
-  %[1]s -r <session>              resume a conversation
-  %[1]s login <server>            pair this machine with a server
-  %[1]s logout                    forget this machine's token
-  %[1]s status                    where this terminal is connected
-  %[1]s sessions                  list recent conversations
-  %[1]s resume [session]          resume a conversation (pick one when none is named)
-  %[1]s doctor                    check the configuration, the credential and the connection
+  %[1]s [prompt]                  open a conversation here (the prompt is its first message)
+  %[1]s -p "prompt"               run one turn, print the answer and exit
+  %[1]s -c                        go on with the latest conversation of this folder
+  %[1]s -r [session]              go on with a conversation, by id or title; without one, choose
+  %[1]s login [provider]          add a provider of models: its key is checked and stored
+  %[1]s logout <provider>         forget its key
+  %[1]s sessions                  list the conversations of this folder (--all: of every folder)
+  %[1]s mcp add|add-json|list|get|remove
+  %[1]s config [list|get|set|unset|path]
+  %[1]s status                    what this is set up with
+  %[1]s doctor                    check the setup and say what is wrong
   %[1]s version
 
 Flags of a conversation:
-  -p, --print                 headless: run one turn of the prompt and exit
-  --output-format FORMAT      text (default), json or stream-json, with -p
-  --verbose                   with -p: tool calls on stderr (text) or thinking (stream-json)
-  --timeout DURATION          with -p: stop the turn after this long (exit 124)
-  --guard LEVEL               ask, auto (default) or plan; Shift+Tab cycles it
-  --permission-mode LEVEL     the same as --guard
-  --plain                     line mode instead of the full screen
-  --server URL, --profile NAME, --token TOKEN
+  -p, --print                     run one turn of the prompt and exit
+  --output-format FORMAT          with -p: text (default), json or stream-json
+  --input-format FORMAT           with -p: text (default) or stream-json, one message a line
+  --verbose                       with -p: tool calls on stderr (text), thinking and output (stream-json)
+  --timeout DURATION              with -p: stop the turn after this long (exit 124)
+  --model PROVIDER/MODEL, --effort LEVEL
+  --permission-mode MODE          auto (default), ask, accept-edits or plan; Shift+Tab cycles them
+  --dangerously-skip-permissions  ask nothing and check nothing but deny rules
+  --allowedTools RULES            permission rules for this run, as "Bash(git *) WebSearch"
+  --disallowedTools RULES
+  --add-dir FOLDER                work in this folder too (may be repeated)
+  --max-turns N                   model requests one turn may take
+  --max-cost-usd AMOUNT           stop the conversation at this cost
+  --append-system-prompt TEXT, --append-system-prompt-file FILE
+  --settings FILE|JSON            settings for this run, over all files
+  --fork-session                  with -c or -r: go on in a copy
+  --no-session-persistence        keep nothing of the conversation
+  -n, --name TITLE                name the conversation
+  --plain                         line mode instead of the full screen
 
-Exit codes of -p: 0 done, 1 the turn failed, 2 usage, 3 not paired or token refused,
-4 server unreachable, 5 waiting for an approval or an answer, 124 timeout, 130 interrupted.
-`, n)
+A Daedalus server instead of this machine: the agent runs there, its tools here.
+  %[1]s login <server>            pair this machine with it
+  %[1]s --server URL [prompt]     a conversation there; --profile NAME and --token TOKEN as well,
+                                  and "start": "server" in the configuration makes it the default
+
+Exit codes of -p: 0 done, 1 the turn failed or reached a limit, 2 usage, 3 no key or a refused one,
+4 provider or server unreachable, 5 (server) waiting for an approval or an answer, 124 timeout,
+130 interrupted.
+`, name())
 }
 
 // env is everything a command that talks to the server needs.
@@ -287,113 +312,12 @@ func permute(fs *flag.FlagSet, args []string) []string {
 			i++
 		}
 	}
-	return append(flags, rest...)
+	// What followed a `--` may look like a flag and is none.
+	return append(append(flags, "--"), rest...)
 }
 
 func signalContext() (context.Context, context.CancelFunc) {
 	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-}
-
-func cmdMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet(name(), flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	var g globals
-	g.register(fs)
-	var print, verbose, plain, cont, showVersion bool
-	var format, resume, permission string
-	var timeout time.Duration
-	fs.BoolVar(&print, "p", false, "")
-	fs.BoolVar(&print, "print", false, "")
-	fs.BoolVar(&verbose, "verbose", false, "")
-	fs.BoolVar(&plain, "plain", false, "")
-	fs.BoolVar(&cont, "c", false, "")
-	fs.BoolVar(&cont, "continue", false, "")
-	fs.BoolVar(&showVersion, "version", false, "")
-	fs.StringVar(&format, "output-format", "text", "")
-	fs.StringVar(&resume, "r", "", "")
-	fs.StringVar(&resume, "resume", "", "")
-	fs.StringVar(&permission, "permission-mode", "", "")
-	fs.DurationVar(&timeout, "timeout", 0, "")
-	help := fs.Bool("h", false, "")
-	fs.BoolVar(help, "help", false, "")
-	if err := fs.Parse(permute(fs, args)); err != nil {
-		fmt.Fprintf(stderr, "%s: %v\n\n", name(), err)
-		usage(stderr)
-		return app.ExitUsage
-	}
-	if *help {
-		usage(stdout)
-		return 0
-	}
-	if showVersion {
-		fmt.Fprintf(stdout, "daedalus-cli %s\n", version)
-		return 0
-	}
-	if permission != "" && g.guard == "" {
-		g.guard = permission
-	}
-	outFormat, err := app.ParseFormat(format)
-	if err != nil {
-		fmt.Fprintf(stderr, "%s: %v\n", name(), err)
-		return app.ExitUsage
-	}
-	prompt := strings.Join(fs.Args(), " ")
-	if print && !isTerminal(stdin) {
-		// Piped input is the prompt, or context for it, as `cat log | daedalus-cli -p "why?"`.
-		piped, _ := io.ReadAll(io.LimitReader(stdin, 4<<20))
-		if text := strings.TrimSpace(string(piped)); text != "" {
-			if prompt == "" {
-				prompt = text
-			} else {
-				prompt = prompt + "\n\n" + text
-			}
-		}
-	}
-	if print && strings.TrimSpace(prompt) == "" {
-		fmt.Fprintf(stderr, "%s: -p needs a prompt, as an argument or on stdin\n", name())
-		return app.ExitUsage
-	}
-
-	e, err := setup(g, true)
-	if errors.Is(err, app.ErrNotPaired) && !print && isTerminal(stdin) && isTerminalWriter(stdout) {
-		// A first start on a machine that knows its server but has no token pairs right here, with
-		// the QR code in the terminal, and then opens the conversation.
-		if code := cmdLogin(loginArgs(g), stdout, stderr); code != 0 {
-			return code
-		}
-		e, err = setup(g, true)
-	}
-	if err != nil {
-		fmt.Fprintf(stderr, "%s: %v\n", name(), err)
-		if errors.Is(err, app.ErrNotPaired) {
-			return app.ExitAuth
-		}
-		return app.ExitUsage
-	}
-	ctx, cancel := signalContext()
-	defer cancel()
-	if print && timeout > 0 {
-		var cancelTimeout context.CancelFunc
-		ctx, cancelTimeout = context.WithTimeout(ctx, timeout)
-		defer cancelTimeout()
-	}
-	b, _, err := e.backend(ctx, !print)
-	if err != nil {
-		fmt.Fprintf(stderr, "%s: %v\n", name(), err)
-		return app.ExitCodeFor(err)
-	}
-	defer b.Close()
-
-	if print {
-		h := &app.Headless{Backend: b, Format: outFormat, Stdout: stdout, Stderr: stderr, Verbose: verbose, Resume: resume, Continue: cont}
-		return h.Run(ctx, prompt)
-	}
-	req := startRequest(resume, cont, prompt)
-	if err := runScreen(ctx, b, e, req, plain || !isTerminal(stdin) || !isTerminalWriter(stdout), stdin, stdout); err != nil {
-		fmt.Fprintf(stderr, "%s: %v\n", name(), err)
-		return app.ExitCodeFor(err)
-	}
-	return 0
 }
 
 // loginArgs carries the conversation's server and profile flags over to login.
@@ -423,4 +347,36 @@ func isTerminal(r io.Reader) bool {
 func isTerminalFile(f *os.File) bool {
 	st, err := f.Stat()
 	return err == nil && st.Mode()&os.ModeCharDevice != 0
+}
+
+// openServer makes a conversation on a server ready. A first start on a machine that knows its server
+// but has no token pairs right here, with the QR code in the terminal.
+func openServer(ctx context.Context, c *chat, stdin io.Reader, stdout, stderr io.Writer) (*session, error) {
+	e, err := setup(c.globals, true)
+	if errors.Is(err, app.ErrNotPaired) && !c.print && isTerminal(stdin) && isTerminalWriter(stdout) {
+		if code := cmdPair(loginArgs(c.globals), stdout, stderr); code != 0 {
+			return nil, errLeft
+		}
+		e, err = setup(c.globals, true)
+	}
+	if err != nil {
+		if errors.Is(err, app.ErrNotPaired) {
+			return nil, err
+		}
+		return nil, usageError{err}
+	}
+	return e.open(ctx, !c.print)
+}
+
+// open starts the backend of a server's conversation.
+func (e *env) open(ctx context.Context, interactive bool) (*session, error) {
+	b, _, err := e.backend(ctx, interactive)
+	if err != nil {
+		return nil, err
+	}
+	s := &session{Backend: b, cwd: e.cwd, end: b.Close}
+	if e.guardChosen {
+		s.guard = e.guard.String()
+	}
+	return s, nil
 }
