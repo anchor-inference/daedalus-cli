@@ -25,17 +25,40 @@ Run on 18 December 2026 with Claude Sonnet 5.5 at medium effort: 28 tasks, each 
 - **Claude Code costs about a third more for a solved task**, mostly for what it sends: it begins at 17 thousand
   tokens, `dae` at five.
 - **Ouroboros costs three times as much here.** It begins at over 100 thousand tokens, which tasks
-  this short do not earn back. Long ones might, and this does not measure them.
+  this short do not earn back.
 - **The number of solved tasks tells the agents apart hardly at all.** 48 and 53 of 56 is within what chance does
   with two tries a task. The model solves them, or does not.
 - These tasks take minutes. Nothing here says how the agents do in a day's work on a large project.
+
+## Harder tasks
+
+The other 15 tasks of the same set that fit the machine, which give an agent from 40 minutes to eight hours. Again
+each was tried twice by each agent.
+
+| | solved | a task | a solved task | the median task | requests | time |
+|---|---|---|---|---|---|---|
+| **dae** 0.1.0 | **13 of 30** | $0.160 | **$0.370** | **$0.085** | 7.4 | 188 s |
+| Pi 1.10.0 | 12 of 30 | **$0.155** | $0.388 | $0.095 | 8.0 | **171 s** |
+| OpenCode 2.2.7 | 11 of 30 | $0.192 | $0.523 | $0.100 | 8.6 | 204 s |
+| Claude Code 2.1.352 | 12 of 30 | $0.200 | $0.501 | $0.116 | 8.9 | 247 s |
+| Ouroboros 7.13.3 | 12 of 30 | $0.339 | $0.849 | $0.273 | 7.4 | 177 s |
+
+- **The agents solve the same tasks.** Five were solved by everybody every time and eight by nobody. The whole
+  difference between 11 and 13 is one task, `video-processing`, so it says nothing about which agent is better.
+- **The order of the costs is that of the short tasks.** `dae` and Pi are level again, Claude Code costs a quarter more
+  for a task, Ouroboros twice as much.
+- Hard does not mean long here: half of the tries were over in about a minute, also where the task allows hours.
+  In all but two of the 150 the agent ended by itself.
+- `dae` loses money on commands that run for more than five minutes. The provider's cache is gone by then, and the
+  whole conversation is paid for again. In one try this was about $0.24 of $0.75.
 
 ## How it was done
 
 - The tasks are those of [Terminal-Bench 2](https://www.tbench.ai) in the
   [FrontierHarness](https://frontierharness.org) set that give an agent at most 30 minutes and 4 GB
   of memory. Left out were those a model's safety filter may decline: attacks, secrets, biology. The rule was set
-  before there was any result. Each task runs in a container of its own and is checked by its own tests.
+  before there was any result. The harder tasks are all the others under the same rule, without the limit on time;
+  those that allow eight hours were given one. Each task runs in a container of its own and is checked by its own tests.
 - Every agent ran without asking for permission, with its own defaults otherwise, two tasks at a time. The agents
   ran side by side on one machine, only the first round of Ouroboros by itself, after the others.
 - All requests went through one gateway, which counted tokens and worked out the cost at the list prices. No request
@@ -44,10 +67,13 @@ Run on 18 December 2026 with Claude Sonnet 5.5 at medium effort: 28 tasks, each 
 - Ouroboros ran as its own benchmark tools run it, with three changes: the address of the gateway written into it,
   no time limit passed to it, and its check of the network skipped.
 
+- Two tries of a harder task, `embedding-drift-monitor`, one of `dae` and one of Pi, were thrown away and repeated: the
+  machine was so busy that the task's own check ran out of time. The second round gave every check three times as long.
+
 This is our own measurement of our own program, so take it as such. One change to `dae` came out of it: a first
 trial on a few tasks showed that it missed the cache between requests. That was fixed before the rounds counted here.
 
-### What `dae` did not solve
+### Which short tasks `dae` did not solve
 
 - `make-doom-for-mips`, twice. The game it built starts and draws the right picture, and the test did not find a line
   it expects in the output.
@@ -88,3 +114,23 @@ Solved of tries, and the average cost of one.
 | sqlite-db-truncate | 2/2 · $0.028 | 2/2 · $0.051 | 2/2 · $0.059 | 2/2 · $0.058 | 1/2 · $0.159 |
 | sqlite-with-gcov | 2/2 · $0.019 | 2/2 · $0.019 | 2/2 · $0.019 | 2/2 · $0.041 | 2/2 · $0.153 |
 | tune-mjcf | 2/2 · $0.092 | 2/2 · $0.045 | 2/2 · $0.035 | 1/2 · $0.048 | 2/2 · $0.178 |
+
+The harder ones:
+
+| Task | dae | Pi | OpenCode | Claude Code | Ouroboros |
+|---|---|---|---|---|---|
+| batched-eval-parity | 1/2 · $0.317 | 1/2 · $0.289 | 1/2 · $0.405 | 1/2 · $0.391 | 1/2 · $0.568 |
+| bun-sourcemap-leak | 0/2 · $0.043 | 0/2 · $0.044 | 0/2 · $0.089 | 0/2 · $0.091 | 0/2 · $0.166 |
+| cargo-flight-dispatch | 0/2 · $0.105 | 0/2 · $0.097 | 0/2 · $0.121 | 0/2 · $0.116 | 0/2 · $0.310 |
+| circuit-fibsqrt | 2/2 · $0.070 | 2/2 · $0.128 | 2/2 · $0.100 | 2/2 · $0.098 | 2/2 · $0.339 |
+| embedding-drift-monitor | 2/2 · $0.093 | 2/2 · $0.095 | 2/2 · $0.087 | 2/2 · $0.119 | 2/2 · $0.230 |
+| fix-ocaml-gc | 2/2 · $0.118 | 2/2 · $0.118 | 2/2 · $0.129 | 2/2 · $0.131 | 2/2 · $0.242 |
+| freecad-impeller | 0/2 · $0.056 | 0/2 · $0.071 | 0/2 · $0.075 | 0/2 · $0.128 | 0/2 · $0.276 |
+| music-harmony | 0/2 · $0.203 | 0/2 · $0.157 | 0/2 · $0.188 | 0/2 · $0.200 | 0/2 · $0.519 |
+| mvcc-lsm-compaction | 0/2 · $0.050 | 0/2 · $0.049 | 0/2 · $0.048 | 0/2 · $0.067 | 0/2 · $0.162 |
+| ontology-kg-querying | 0/2 · $0.532 | 0/2 · $0.579 | 0/2 · $0.839 | 0/2 · $0.659 | 0/2 · $0.665 |
+| portfolio-optimization | 2/2 · $0.050 | 2/2 · $0.050 | 2/2 · $0.059 | 2/2 · $0.063 | 2/2 · $0.190 |
+| schemelike-metacircular-eval | 2/2 · $0.573 | 2/2 · $0.420 | 2/2 · $0.494 | 2/2 · $0.657 | 2/2 · $0.724 |
+| session-window-debug | 0/2 · $0.076 | 0/2 · $0.071 | 0/2 · $0.075 | 0/2 · $0.096 | 0/2 · $0.205 |
+| video-processing | 2/2 · $0.035 | 1/2 · $0.084 | 0/2 · $0.064 | 1/2 · $0.090 | 1/2 · $0.224 |
+| wal-recovery-ordering | 0/2 · $0.085 | 0/2 · $0.078 | 0/2 · $0.102 | 0/2 · $0.100 | 0/2 · $0.273 |
