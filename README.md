@@ -122,6 +122,9 @@ install a SearXNG of your own. [The web](docs/web.md)
 **A browser, if you want one.** It opens the page it has just built, clicks through it and reads the console. It
 uses the Chrome you have, with a profile of its own. [The browser](docs/browser.md)
 
+**Speak instead of typing**, if you want. Hold a key, and the words appear in the prompt. They are recognised on
+your machine and no sound leaves it. [Voice](docs/voice.md)
+
 **Secrets it can use and not see.** The command gets the password; the model and the conversation do not.
 [Secrets](docs/secrets.md)
 
@@ -176,7 +179,7 @@ What you install is downloaded from where it is published.
 - [Components](docs/components.md): what can be switched off or installed
 - [Goals](docs/goal.md), [questions that can wait](docs/questions.md), [memory](docs/memory.md)
 - [In the background](docs/background.md): programs that stay, schedules, loops
-- [The web](docs/web.md), [the browser](docs/browser.md)
+- [The web](docs/web.md), [the browser](docs/browser.md), [voice](docs/voice.md)
 - [Skills](docs/skills.md), [packages](docs/packages.md), [secrets](docs/secrets.md)
 - [Going on with a conversation of another agent](docs/import.md)
 - [Headless mode](docs/headless.md): scripts and CI
