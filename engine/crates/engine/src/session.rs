@@ -42,6 +42,7 @@ use crate::transcript::{
 };
 use crate::tuning;
 use crate::usage::{Spent, Usage};
+use crate::warm::Latest;
 use crate::weight;
 use crate::{host, models};
 
@@ -1042,6 +1043,7 @@ impl Session {
             halted: OnceLock::new(),
             stopped: AtomicUsize::new(0),
             corrected: AtomicUsize::new(0),
+            latest: Latest::default(),
         })
     }
 
@@ -1424,6 +1426,13 @@ impl Session {
     pub fn spent_out(&self) -> bool {
         let state = self.open_turn();
         state.limits.passed(0, state.transcript.usage.cost_usd)
+    }
+
+    /// Whether the session may pay `more` beside what its conversation needs.
+    pub fn affords(&self, more: f64) -> bool {
+        let state = self.open_turn();
+        let cost = state.transcript.usage.cost_usd;
+        state.limits.affords(cost, more)
     }
 
     fn open_turn(&self) -> MutexGuard<'_, State> {

@@ -10,9 +10,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use dae_providers::{
-    Opened, Price, ProviderInfo, ProviderProblem, Reason, SearchReport, SearchRequest, TokenUsage,
-    Wire,
+    Opened, Price, PromptCache, ProviderInfo, ProviderProblem, Reason, SearchReport, SearchRequest,
+    TokenUsage, Wire,
 };
+use futures::future::BoxFuture;
 use protocore::contracts::llm::{
     FinishReason, LLMRequest, LLMResponse, LlmError, LlmErrorKind, ProviderDelta,
     ProviderDeltaKind, ProviderFailure, ProviderFailureReason,
@@ -35,12 +36,15 @@ use crate::tools::definition;
 #[serde(default, deny_unknown_fields)]
 struct Script {
     models: Option<Vec<ScriptedModel>>,
-    /// Replies by purpose: `main`, `task`, `compact`, `side`, `title`, `suggest`, `ask`, `search`.
+    /// Replies by purpose: `main`, `task`, `compact`, `side`, `title`, `suggest`, `ask`, `search`,
+    /// `refresh`.
     replies: HashMap<String, VecDeque<Reply>>,
     /// A file every request is added to, as one line of JSON.
     record: Option<String>,
     /// Tools of an extension, as an MCP server would bring them.
     tools: Vec<ScriptedTool>,
+    /// How long the models' prompt cache keeps what is not read. Without it there is none to keep.
+    cache_lifetime_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -154,6 +158,7 @@ pub struct Scripted {
     models: Vec<Model>,
     tools: Vec<ScriptedTool>,
     shared: Arc<Shared>,
+    cache_lifetime: Option<Duration>,
 }
 
 struct Shared {
@@ -191,6 +196,7 @@ impl Scripted {
                 None => models(),
             },
             tools: script.tools,
+            cache_lifetime: script.cache_lifetime_ms.map(Duration::from_millis),
             shared: Arc::new(Shared {
                 replies: Mutex::new(script.replies),
                 record: record.map(Mutex::new),
@@ -264,15 +270,16 @@ impl Catalogue for Scripted {
         let model = self.model(id).ok_or_else(|| {
             ProviderProblem::new(Reason::UnknownModel, "script", format!("no model {id}"))
         })?;
-        let llm = Voice {
+        let llm = Arc::new(Voice {
             shared: Arc::clone(&self.shared),
             key: session_key.to_owned(),
             callbacks,
-        };
-        Ok(Opened {
-            llm: Arc::new(llm),
-            model,
-        })
+        });
+        let cache = self.cache_lifetime.map(|lifetime| {
+            let voice = Arc::clone(&llm);
+            Arc::new(ScriptedCache { voice, lifetime }) as Arc<dyn PromptCache>
+        });
+        Ok(Opened { llm, model, cache })
     }
     async fn search(
         &self,
@@ -471,6 +478,36 @@ impl Voice {
         });
         pieces.extend([usage, finish].map(|delta| Piece::Say(Box::new(delta), 0)));
         Ok(pieces)
+    }
+}
+
+struct ScriptedCache {
+    voice: Arc<Voice>,
+    lifetime: Duration,
+}
+
+impl PromptCache for ScriptedCache {
+    fn lifetime(&self) -> Duration {
+        self.lifetime
+    }
+
+    fn refresh(&self, request: LLMRequest) -> BoxFuture<'_, Result<TokenUsage, ProviderProblem>> {
+        const PURPOSE: &str = "refresh";
+        let voice = &self.voice;
+        voice.write(PURPOSE, &request);
+        let reply = voice.shared.next(PURPOSE).unwrap_or_default();
+        Box::pin(async move {
+            tokio::time::sleep(Duration::from_millis(reply.delay_ms)).await;
+            if let Some(failure) = &reply.error {
+                let message = &failure.message;
+                return Err(ProviderProblem::new(Reason::Overloaded, "script", message));
+            }
+            let counted = voice.count(PURPOSE, &request, &reply);
+            Ok(TokenUsage {
+                output: 0,
+                ..TokenUsage::from_map(reply.usage.as_ref().unwrap_or(&counted))
+            })
+        })
     }
 }
 

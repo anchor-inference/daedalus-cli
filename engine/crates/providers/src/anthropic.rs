@@ -7,6 +7,7 @@
 //! in its place, so a reply's thinking is kept whole beside its text and its calls.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use protocore::contracts::llm::{
     FinishReason, LLMRequest, ProviderDelta, ProviderDeltaKind as Kind,
@@ -23,7 +24,8 @@ use serde_json::{Map, Value, json};
 
 use crate::price::CACHE_WRITE_LONG_KEY;
 use crate::wire::{
-    Dialect, Images, OpenCall, Reader, StreamError, closing, content_delta, declined, usage_map,
+    Dialect, Images, KeptCache, OpenCall, Reader, StreamError, closing, content_delta, declined,
+    usage_map,
 };
 
 pub(crate) const VERSION: &str = "2026-10-21";
@@ -35,6 +37,9 @@ const BINDING_BETA: &str = "thinking-binding-controls-2026-08-01";
 const REPLAY_FORMAT: &str = "anthropic.content";
 /// The most cache breakpoints a request may carry.
 const BREAKPOINTS: usize = 4;
+/// How long a cache entry lives after the start of the last request that read or wrote it, unless it
+/// was written for an hour.
+const CACHE_LIFETIME: Duration = Duration::from_secs(300);
 /// Begins the part of a system prompt that is about this machine and this project. The tools and what
 /// comes before it are the same for every conversation, so they get a cache entry of their own and a
 /// new conversation reads what the last one wrote.
@@ -57,6 +62,8 @@ pub(crate) struct AnthropicCapabilities {
     pub thinking_binding: bool,
     /// Keep the tools and the system prompt in the cache for an hour.
     pub long_cache: bool,
+    /// Take a request for no tokens at all, which reads the prompt and so renews its cache entry.
+    pub cache_refresh: bool,
     /// The body field that names the conversation, for a router that keeps it on one upstream.
     pub session_field: Option<String>,
 }
@@ -198,18 +205,43 @@ impl Dialect for Anthropic {
     }
 
     fn reader(&self, request: &LLMRequest) -> Box<dyn Reader> {
-        Box::new(MessageReader {
-            provider: self.provider.clone(),
-            model: request.model.clone(),
-            blocks: BTreeMap::new(),
-            layout: Vec::new(),
-            input: Counts::default(),
-            output: 0,
-            reasoning: None,
-            cost: None,
-            stop: None,
-            finished: false,
-        })
+        Box::new(MessageReader::new(&self.provider, &request.model))
+    }
+
+    fn kept_cache(&self) -> Option<&dyn KeptCache> {
+        self.capabilities.cache_refresh.then_some(self)
+    }
+}
+
+impl KeptCache for Anthropic {
+    fn lifetime(&self) -> Duration {
+        CACHE_LIFETIME
+    }
+
+    /// Everything the prompt is made of stays, the thinking settings, the effort and the breakpoints
+    /// among it: a difference in one of them is another cache entry, and this would write it.
+    fn only_read(&self, body: &mut Map<String, Value>) -> bool {
+        // Each of these asks for output, and the API refuses it beside `max_tokens: 0`.
+        let budget = body
+            .get("thinking")
+            .is_some_and(|thinking| thinking["type"] == "enabled");
+        let format = body
+            .get("output_config")
+            .is_some_and(|config| config.get("format").is_some());
+        if budget || format || body.contains_key("tool_choice") {
+            return false;
+        }
+        body.insert("max_tokens".into(), json!(0));
+        body.insert("stream".into(), json!(false));
+        true
+    }
+
+    fn usage(&self, answer: &Map<String, Value>) -> Map<String, Value> {
+        let mut reader = MessageReader::new(&self.provider, "");
+        if let Some(Value::Object(usage)) = answer.get("usage") {
+            reader.count(usage);
+        }
+        reader.counted()
     }
 }
 
@@ -728,6 +760,21 @@ fn why_refused(details: Option<&Value>) -> String {
 }
 
 impl MessageReader {
+    fn new(provider: &str, model: &str) -> Self {
+        Self {
+            provider: provider.to_owned(),
+            model: model.to_owned(),
+            blocks: BTreeMap::new(),
+            layout: Vec::new(),
+            input: Counts::default(),
+            output: 0,
+            reasoning: None,
+            cost: None,
+            stop: None,
+            finished: false,
+        }
+    }
+
     fn start(&mut self, index: u64, block: &Map<String, Value>) -> Vec<ProviderDelta> {
         let text = |key: &str| block.get(key).and_then(Value::as_str).unwrap_or_default();
         let (open, delta) = match text("type") {

@@ -30,6 +30,7 @@ queue; an empty queue answers `(the script has no more replies)`.
 | `title` | the name of a new session, when `small_model` is set in `config.json` |
 | `suggest` | `prompt.suggest`, when the models have a `price` |
 | `ask` | a tool's question to the small model, such as `WebFetch` puts |
+| `refresh` | the engine itself, to keep the cache during a long wait; see `cache_lifetime_ms`. Of its reply only `usage`, `delay_ms` and `error` are used |
 | `search` | `WebSearch`, for a model with `"search": true`. Not a request: only `text` is used |
 
 A reply:
@@ -45,6 +46,10 @@ A reply:
 
 `record` is a file every request is added to, one JSON object a line, with its `purpose` and
 `session_key`: what the model would have read, in the core's form (`messages`, `tools`, …).
+
+`cache_lifetime_ms` gives the models a prompt cache that forgets what was not read for that long, as
+Anthropic's does after five minutes. A short one makes the engine refresh it soon: after four fifths of
+that time, while a tool runs. Without it there is no cache to keep.
 
 `tools` are tools of an extension, as an MCP server would bring them: `[{name, description,
 input_schema, output, after?}]`. `output` is what every call returns, and `after` the number of model

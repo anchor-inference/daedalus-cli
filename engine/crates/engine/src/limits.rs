@@ -37,6 +37,12 @@ impl Limits {
         Some((end - share.clamp(0, tuning::LAST_ANSWER_MS), end))
     }
 
+    /// Whether `more` can be paid after `cost` and still leave enough for a last answer.
+    pub fn affords(&self, cost: f64, more: f64) -> bool {
+        self.cost
+            .is_none_or(|most| cost + more + self.dearest < most)
+    }
+
     /// Which limit is used up altogether.
     pub fn passed(&self, steps: i64, cost: f64) -> bool {
         self.steps.is_some_and(|most| steps >= most)

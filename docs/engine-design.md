@@ -29,8 +29,9 @@ impl Catalogue {
     pub fn open_with(&self, id: &str, session_key: &str, callbacks: Callbacks) -> Result<Opened, ProviderProblem>;
     pub async fn search(&self, id: &str, request: &SearchRequest) -> Result<SearchReport, ProviderProblem>;
                                                        // the provider's own web search, when `Model::search`
-    // Opened { llm: Arc<dyn LlmProvider>, model: Model }; `session_key` keeps one
-    // conversation on one cache shard where the provider has such a field
+    // Opened { llm: Arc<dyn LlmProvider>, model: Model, cache: Option<Arc<dyn PromptCache>> };
+    // `session_key` keeps one conversation on one cache shard where the provider has such a field.
+    // PromptCache { lifetime(), refresh(request) }: has a request read again and not answered
 }
 // Callbacks { on_retry, on_usage, on_failure, load_image }: `on_retry` is the protocol's `retry`;
 // `on_usage` hears every request once with the cost the provider reported, which the loop's own
@@ -51,6 +52,27 @@ On the `anthropic` wire the system prompt goes out in two blocks, each with a ca
 what every conversation shares, and what begins with `# Environment`. A new conversation anywhere on the
 machine then reads the tools and the rules that the last one wrote. Both are kept for an hour where
 somebody may pause, and for five minutes, at less of a price, in a headless run and for subagents.
+
+**A long wait does not lose the cache** (`warm.rs`). The conversation itself is cached for five minutes
+from the start of the last request that read it, and a build or a subagent may take longer. While a turn
+waits between a reply and the next request, the last request is sent again after four minutes and every
+four minutes from then on, with `max_tokens: 0`: the provider reads it from the cache, answers nothing,
+and keeps it for five minutes more.
+
+- The refreshes of one wait together cost no more than the lost cache would, at the model's own prices.
+  That is at most 24 of them (an hour and a half) for Claude Sonnet 5.5 and Opus 5.5, and 11 for a model
+  whose cache reads cost a tenth of the input. A command that hangs is not paid for after that.
+- A question to the person is a wait too: the turn goes on with the answer, and the engine cannot tell a
+  client that asks for permission from one that works. Between two turns nothing is sent.
+- A refresh that fails ends them for this wait, and only the debug log says so.
+- Its tokens and cost are counted, and it is not sent when the cost limit would then leave too little for
+  the last answer. It is no step and no request of the conversation. One given up on its way is counted as
+  if it had been answered.
+
+Caching the conversation for an hour instead would cost 2 times the input price for every new token, where
+five minutes cost 1.25 times, in every conversation and not only in those that wait. Only a provider whose
+`capabilities` have `cache_refresh` is asked: of others nobody here knows how long they keep an entry, or
+whether they take a request for no answer.
 
 **A turn is a sequence of drives of the core.** The core's `QueryEngine` runs the rounds of model
 request and tool calls, with its own ceilings, reminders, recovery and compaction switched off
@@ -232,7 +254,7 @@ be read is left out with a warning, and a built-in stays as it was.
 | `api_key_env` | the variable the key is read from, or a list of them; without one the provider needs no key |
 | `auth` | `x-api-key` (the default of the `anthropic` wire) or `bearer` |
 | `headers` | sent with every request |
-| `capabilities` | what the server supports beyond the core of its API: for `chat` the fields of protocore's `ProviderCapabilities`; for `anthropic` `eager_tools`, `thinking_binding`, `long_cache`, `session_field`; for `responses` `system_role`, `summary`, `forced_tool_choice` |
+| `capabilities` | what the server supports beyond the core of its API: for `chat` the fields of protocore's `ProviderCapabilities`; for `anthropic` `eager_tools`, `thinking_binding`, `long_cache`, `cache_refresh` (a request with `max_tokens: 0` renews the cache), `session_field`; for `responses` `system_role`, `summary`, `forced_tool_choice` |
 | `models` | names, or `{id, label, context_window, max_output_tokens, efforts, default_effort, images, price}`; `price` is dollars per million tokens: `{input, output, cache_read, cache_write, cache_write_long}` |
 | `default_model`, `small_model` | the provider's own names of the two |
 | `list_models` | ask `<base_url>/models`; on by default for a provider that names no model |
