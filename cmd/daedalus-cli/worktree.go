@@ -8,12 +8,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 
+	"github.com/anchor-inference/daedalus-cli/internal/git"
 	"github.com/anchor-inference/daedalus-cli/internal/settings"
 )
 
@@ -27,6 +27,8 @@ type worktree struct {
 	name, branch      string
 	// base is the commit it began with; empty when an earlier run left it.
 	base string
+	// trusted is whether the repository may run programs of its own: hooks, filters.
+	trusted bool
 }
 
 var worktreeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
@@ -34,18 +36,13 @@ var worktreeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 // gitWall bounds one git command. A checkout of a large repository takes its time.
 const gitWall = 5 * time.Minute
 
-// git runs a command in a folder and returns what it printed. What went wrong is git's own word.
-func git(dir string, args ...string) (string, error) {
+// runGit runs a command in a folder. Where that is not trusted, it starts nothing the repository brings.
+func runGit(dir string, trusted bool, args ...string) (string, error) {
 	// Not the run's context: the folder is looked after when that is over, too.
 	ctx, cancel := context.WithTimeout(context.Background(), gitWall)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	out, err := cmd.Output()
-	var failed *exec.ExitError
-	if errors.As(err, &failed) && len(failed.Stderr) > 0 {
-		err = errors.New(strings.TrimSpace(string(failed.Stderr)))
-	}
-	return strings.TrimSpace(string(out)), err
+	out, err := git.Run(ctx, dir, trusted, args...)
+	return strings.TrimSpace(out), err
 }
 
 // openWorktree makes the checkout and moves the program into it. One that an earlier run left under the
@@ -57,33 +54,49 @@ func openWorktree(origin, dataDir, name string, state *settings.State, trusted b
 	if !worktreeName.MatchString(name) || strings.Contains(name, "..") || strings.HasSuffix(name, ".lock") {
 		return nil, usageError{fmt.Errorf("--worktree: %q cannot name a worktree, letters, digits, dots and dashes do. A prompt goes before the flag", name)}
 	}
-	top, err := git(origin, "rev-parse", "--show-toplevel")
+	top, err := runGit(origin, trusted, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return nil, usageError{fmt.Errorf("--worktree needs a git repository: %w", err)}
 	}
 	// The same for every worktree of the repository, this one's own among them.
-	common, err := git(origin, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	common, err := runGit(origin, trusted, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return nil, err
 	}
 	sum := sha256.Sum256([]byte(common))
 	project := filepath.Base(filepath.Dir(common)) + "-" + hex.EncodeToString(sum[:4])
-	w := &worktree{origin: origin, name: name, branch: "worktree-" + name, root: filepath.Join(dataDir, "worktrees", project, name)}
+	w := &worktree{origin: origin, name: name, branch: "worktree-" + name, root: filepath.Join(dataDir, "worktrees", project, name), trusted: trusted}
 
 	if _, err := os.Stat(filepath.Join(w.root, ".git")); err != nil {
-		if w.base, err = git(origin, "rev-parse", "--verify", "HEAD^{commit}"); err != nil {
+		if w.base, err = runGit(origin, trusted, "rev-parse", "--verify", "HEAD^{commit}"); err != nil {
 			return nil, usageError{errors.New("--worktree: the repository has no commit to begin with")}
 		}
 		// A checkout somebody deleted by hand is still in git's list and would bar its name.
-		_, _ = git(origin, "worktree", "prune")
-		args := []string{"worktree", "add", "--quiet", "-b", w.branch, w.root, w.base}
-		if _, err := git(origin, "rev-parse", "--verify", "--quiet", "refs/heads/"+w.branch); err == nil {
-			args, w.base = []string{"worktree", "add", "--quiet", w.root, w.branch}, ""
+		_, _ = runGit(origin, trusted, "worktree", "prune")
+		add := []string{"worktree", "add", "--quiet"}
+		if !trusted {
+			add = append(add, "--no-checkout")
 		}
-		if _, err := git(origin, args...); err != nil {
+		at := []string{"-b", w.branch, w.root, w.base}
+		if _, err := runGit(origin, trusted, "rev-parse", "--verify", "--quiet", "refs/heads/"+w.branch); err == nil {
+			at, w.base = []string{w.root, w.branch}, ""
+		}
+		if _, err := runGit(origin, trusted, append(add, at...)...); err != nil {
 			return nil, fmt.Errorf("--worktree: %w", err)
 		}
-		if dirty, err := git(origin, "status", "--porcelain"); err == nil && dirty != "" {
+		if !trusted {
+			// The files come in a second step: the configuration can have a part that counts for this
+			// worktree alone, and the filters in it are only known now that there is one.
+			if _, err := runGit(w.root, w.trusted, "reset", "--quiet", "--hard"); err != nil {
+				_ = os.RemoveAll(w.root)
+				_, _ = runGit(origin, trusted, "worktree", "prune")
+				if w.base != "" {
+					_, _ = runGit(origin, trusted, "branch", "--quiet", "-D", w.branch)
+				}
+				return nil, fmt.Errorf("--worktree: %w", err)
+			}
+		}
+		if dirty, err := runGit(origin, trusted, "status", "--porcelain"); err == nil && dirty != "" {
 			fmt.Fprintln(say, "dae: the worktree begins with the last commit; the changes in this folder that are not committed are not in it")
 		}
 	}
@@ -109,7 +122,7 @@ func openWorktree(origin, dataDir, name string, state *settings.State, trusted b
 
 // changes says what is in the worktree and nowhere else; empty when nothing is.
 func (w *worktree) changes() (string, error) {
-	files, err := git(w.root, "status", "--porcelain")
+	files, err := runGit(w.root, w.trusted, "status", "--porcelain")
 	if err != nil {
 		return "", err
 	}
@@ -117,10 +130,10 @@ func (w *worktree) changes() (string, error) {
 	if w.base != "" {
 		args = append(args, w.base)
 	}
-	if head, err := git(w.origin, "rev-parse", "--verify", "HEAD^{commit}"); err == nil {
+	if head, err := runGit(w.origin, w.trusted, "rev-parse", "--verify", "HEAD^{commit}"); err == nil {
 		args = append(args, head)
 	}
-	commits, err := git(w.root, args...)
+	commits, err := runGit(w.root, w.trusted, args...)
 	if err != nil {
 		return "", err
 	}
@@ -162,11 +175,11 @@ func (w *worktree) remove(say io.Writer) (kept bool) {
 		fmt.Fprintf(say, "The worktree has %s and was kept, on the branch %s:\n  %s\n", changes, w.branch, w.root)
 		return true
 	}
-	if _, err := git(w.origin, "worktree", "remove", w.root); err != nil {
+	if _, err := runGit(w.origin, w.trusted, "worktree", "remove", w.root); err != nil {
 		fmt.Fprintf(say, "dae: the worktree %s was kept: %v\n", w.root, err)
 		return true
 	}
-	_, _ = git(w.origin, "branch", "--quiet", "-D", w.branch)
+	_, _ = runGit(w.origin, w.trusted, "branch", "--quiet", "-D", w.branch)
 	fmt.Fprintln(say, "The worktree had no changes and was removed.")
 	return false
 }

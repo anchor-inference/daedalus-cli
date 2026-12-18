@@ -21,6 +21,7 @@ import (
 	"github.com/anchor-inference/daedalus-cli/internal/config"
 	"github.com/anchor-inference/daedalus-cli/internal/local"
 	"github.com/anchor-inference/daedalus-cli/internal/service"
+	"github.com/anchor-inference/daedalus-cli/internal/settings"
 	"github.com/anchor-inference/daedalus-cli/internal/tui"
 	"github.com/anchor-inference/daedalus-cli/internal/voice"
 )
@@ -61,7 +62,6 @@ func (f followed) SetGuard(ctx context.Context, g tui.Guard) error {
 	defer f.hub.Look()
 	return f.Backend.SetGuard(ctx, g)
 }
-
 func (f followed) AddRule(ctx context.Context, r tui.PermissionRule) error {
 	defer f.hub.Look()
 	return f.Backend.AddRule(ctx, r)
@@ -74,6 +74,7 @@ func (f followed) AddFolder(ctx context.Context, path string) error {
 	defer f.hub.Look()
 	return f.Backend.AddFolder(ctx, path)
 }
+
 // follow lets other terminals look into the conversation, until ctx ends. It comes before the
 // conversation is opened.
 func (s *session) follow(ctx context.Context, kind tui.AgentKind, title string) {
@@ -124,12 +125,12 @@ func (s *session) live(ctx context.Context, id string, request tui.StartRequest,
 	if err := json.NewDecoder(in).Decode(&errand); err != nil && !errors.Is(err, io.EOF) {
 		return err
 	}
-	control, err := remoteControl(s.Backend, s.globals)
 	if errand.Grants != nil {
 		if err := s.local.Regrant(*errand.Grants); err != nil {
 			return err
 		}
 	}
+	control, err := remoteControl(s.Backend, s.globals)
 	if err != nil {
 		return err
 	}
@@ -290,12 +291,16 @@ func (s *session) handOver(args []string, out io.Writer) error {
 
 // discardTree removes the worktree of an agent that was deleted, if nothing is in it that is nowhere else.
 func discardTree(r agents.Row) string {
-	root, err := git(r.Folder, "rev-parse", "--show-toplevel")
+	root, err := runGit(r.Folder, false, "rev-parse", "--show-toplevel")
 	if err != nil || r.Origin == "" {
 		return ""
 	}
+	dir, err := config.Dir()
+	if err != nil {
+		return ""
+	}
 	var said bytes.Buffer
-	w := &worktree{origin: r.Origin, root: filepath.FromSlash(root), branch: r.Branch}
+	w := &worktree{origin: r.Origin, root: filepath.FromSlash(root), branch: r.Branch, trusted: settings.LoadState(dir).Trusts(r.Origin)}
 	w.remove(&said)
 	return strings.Join(strings.Fields(said.String()), " ")
 }
@@ -354,7 +359,7 @@ func (a *allAgents) Begin(ctx context.Context, n tui.NewAgent) (tui.AgentRow, er
 		args = append(args, "--permission-mode="+n.Mode)
 	}
 	if n.Worktree {
-		if _, err := git(folder, "rev-parse", "--verify", "HEAD^{commit}"); err != nil {
+		if _, err := runGit(folder, false, "rev-parse", "--verify", "HEAD^{commit}"); err != nil {
 			return none, fmt.Errorf("a worktree needs a git repository with a commit, and %s has none", n.Folder)
 		}
 		args = append(args, "--worktree="+treeName(n.Prompt))

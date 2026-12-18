@@ -3,15 +3,15 @@
 package files
 
 import (
-	"bytes"
 	"context"
 	"io/fs"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/anchor-inference/daedalus-cli/internal/git"
 )
 
 // Index is the list of paths under one folder, relative to it, directories ending in "/". It is
@@ -59,22 +59,17 @@ func Build(ctx context.Context, root string, limit int) (*Index, error) {
 	return newIndex(paths, limit), nil
 }
 
-// Git is a git command that only looks at the folder. It takes no lock, since the person or the agent
-// may be committing at the same moment, and starts no file monitor: a downloaded folder may name any
-// program for one in its .git/config, and nobody has asked for anything yet when the first of these runs.
-func Git(ctx context.Context, dir string, args ...string) *exec.Cmd {
-	return exec.CommandContext(ctx, "git", append([]string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-C", dir}, args...)...)
-}
-
 func gitFiles(ctx context.Context, root string) ([]string, error) {
-	out, err := Git(ctx, root, "ls-files", "-co", "--exclude-standard", "-z").Output()
+	// None of the repository's programs has a part in this, so nothing is lost by treating every folder as
+	// one that is not trusted.
+	out, err := git.Look(ctx, root, false, "ls-files", "-co", "--exclude-standard", "-z")
 	if err != nil {
 		return nil, err
 	}
 	var paths []string
-	for _, p := range bytes.Split(out, []byte{0}) {
+	for _, p := range strings.Split(out, "\x00") {
 		if len(p) > 0 {
-			paths = append(paths, filepath.ToSlash(string(p)))
+			paths = append(paths, filepath.ToSlash(p))
 		}
 	}
 	return paths, nil

@@ -5,15 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/anchor-inference/daedalus-cli/internal/git"
 	"github.com/anchor-inference/daedalus-cli/internal/tui/diff"
-	"github.com/anchor-inference/daedalus-cli/internal/tui/files"
 )
 
 // diffDialog is /diff: the files that differ from the last commit, and those each turn changed, with
@@ -69,8 +68,8 @@ func (m *Model) openDiff() tea.Cmd {
 	}
 	flush()
 	m.dialog = d
-	cwd := m.cwdForDisplay()
-	return m.load("worktree", func(ctx context.Context) (any, error) { return workTree(ctx, cwd) })
+	cwd, trusted := m.cwdForDisplay(), m.options.Trusted
+	return m.load("worktree", func(ctx context.Context) (any, error) { return workTree(ctx, cwd, trusted) })
 }
 
 // foldChange adds a change to a turn's files: a second edit that goes on from the first is one change.
@@ -85,22 +84,21 @@ func foldChange(files []FileChange, change FileChange) []FileChange {
 }
 
 // workTree is what git sees as changed under a folder, with the new files.
-func workTree(ctx context.Context, cwd string) ([]FileChange, error) {
+func workTree(ctx context.Context, cwd string, trusted bool) ([]FileChange, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitWall)
 	defer cancel()
-	git := func(args ...string) (string, error) {
-		out, err := files.Git(ctx, cwd, args...).Output()
-		var exit *exec.ExitError
-		if errors.As(err, &exit) {
-			return "", errors.New(firstLine(strings.TrimSpace(string(exit.Stderr))))
+	look := func(args ...string) (string, error) {
+		out, err := git.Look(ctx, cwd, trusted, args...)
+		if err != nil {
+			err = errors.New(firstLine(err.Error()))
 		}
-		return string(out), err
+		return out, err
 	}
-	changed, err := git("diff", "--name-only", "--relative", "-z", "HEAD")
+	changed, err := look("diff", "--name-only", "--relative", "-z", "HEAD")
 	if err != nil {
 		return nil, err
 	}
-	added, err := git("ls-files", "--others", "--exclude-standard", "-z")
+	added, err := look("ls-files", "--others", "--exclude-standard", "-z")
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +112,7 @@ func workTree(ctx context.Context, cwd string) ([]FileChange, error) {
 		}
 		change := FileChange{Path: filepath.Join(cwd, filepath.FromSlash(name))}
 		// A file that is not in the commit has nothing before.
-		change.Before, _ = git("show", "HEAD:./"+name)
+		change.Before, _ = look("show", "HEAD:./"+name)
 		if info, err := os.Lstat(change.Path); err == nil && info.Mode().IsRegular() && info.Size() <= maxDiffBytes {
 			if data, err := os.ReadFile(change.Path); err == nil {
 				change.After = string(data)

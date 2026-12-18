@@ -47,7 +47,7 @@ func (s *session) show(ctx context.Context, request tui.StartRequest, plain bool
 	} else {
 		// The interface's prefs and prompt history live beside the configuration.
 		dir, _ := config.Dir()
-		options := tui.Options{Cwd: s.cwd, AgentName: "Daedalus", Version: version, Start: request, Guard: s.guard, Remote: s.remote, Store: &tui.FileStore{Dir: dir}}
+		options := tui.Options{Cwd: s.cwd, Trusted: s.trusted, AgentName: "Daedalus", Version: version, Start: request, Guard: s.guard, Remote: s.remote, Store: &tui.FileStore{Dir: dir}}
 		if data, err := config.DataDir(); err == nil {
 			options.Voice = voice.New(dir, data)
 		}

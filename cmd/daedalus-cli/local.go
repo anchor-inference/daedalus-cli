@@ -38,6 +38,8 @@ import (
 type session struct {
 	tui.Backend
 	cwd, guard string
+	// trusted is whether the person has vouched for the folder.
+	trusted bool
 	// local is the same backend when the agent runs on this machine.
 	local *local.Backend
 	end   func()
@@ -333,7 +335,7 @@ func openLocal(ctx context.Context, c *chat, t terminal) (*session, error) {
 	if err != nil {
 		return failed(err)
 	}
-	s := &session{Backend: b, local: b, cwd: o.Cwd, guard: b.GuardName(), end: b.Close, tree: tree,
+	s := &session{Backend: b, local: b, cwd: o.Cwd, trusted: o.Trusted, guard: b.GuardName(), end: b.Close, tree: tree,
 		background: newBackground(service.NewClient(o.ConfigDir, o.DataDir, version), o.Features, b)}
 	if err := firstRun(ctx, &t, b, o, c); err != nil {
 		b.Close()

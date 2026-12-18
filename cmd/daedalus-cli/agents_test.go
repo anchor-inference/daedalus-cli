@@ -33,7 +33,7 @@ func becomes(t *testing.T, c *service.Client, want tui.AgentState) tui.AgentRow 
 func TestAnAgentInTheBackground(t *testing.T) {
 	root := alone(t, says("", tool("Bash", m{"command": "touch made.txt"})), says("It is `made`."))
 	for _, args := range [][]string{{"init", "-q"}, {"config", "user.name", "someone"}, {"config", "user.email", "someone@example.com"}, {"commit", "-q", "--allow-empty", "-m", "begin"}} {
-		if _, err := git(root, args...); err != nil {
+		if _, err := runGit(root, true, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
