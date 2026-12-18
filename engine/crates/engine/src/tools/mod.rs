@@ -82,15 +82,16 @@ pub trait Hand: Send + Sync {
     async fn call(&self, call: Call) -> Outcome;
 }
 
-/// The tools of one session, in an order that never changes: they are the beginning of the prompt a
-/// provider caches.
+/// The tools of one session, by name as the core sends them: they are the beginning of the prompt a
+/// provider caches, so their order must never change.
 #[derive(Clone, Default)]
 pub struct Toolbox {
     hands: Vec<Arc<dyn Hand>>,
 }
 
 impl Toolbox {
-    pub fn new(hands: Vec<Arc<dyn Hand>>) -> Self {
+    pub fn new(mut hands: Vec<Arc<dyn Hand>>) -> Self {
+        hands.sort_by(|a, b| a.definition().name.cmp(&b.definition().name));
         Self { hands }
     }
 

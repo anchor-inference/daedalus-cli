@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use protocore::contracts::llm::{
@@ -23,6 +23,7 @@ use protocore::runtime::query_engine::{EngineSeams, QueryEngine, QueryEngineConf
 use protocore::runtime::tool_registry::{LexiconChoice, ToolRegistry};
 use serde_json::{Map, Value};
 use tokio::sync::Notify;
+use tokio_util::sync::CancellationToken;
 
 use crate::agent::{Agent, Choice, Finished};
 use crate::compact;
@@ -66,6 +67,7 @@ pub enum Ended {
 struct Leg {
     agent: Arc<Agent>,
     model: Model,
+    choice: Choice,
     /// The core's engine, for the history it builds. Taken out at the end: the engine holds the
     /// ports, and the ports hold this.
     engine: Mutex<Option<QueryEngine>>,
@@ -73,6 +75,10 @@ struct Leg {
     known: Mutex<usize>,
     cut: Mutex<Option<Cut>>,
     stop: Notify,
+    /// Ends the running tools, with the reason their results give. The core's own cancellation does
+    /// not reach a call that runs alone.
+    halt: CancellationToken,
+    halted: OnceLock<&'static str>,
     /// Results that are there before their message is: the core adds those of one reply together.
     results: Mutex<HashMap<String, ToolResultBlock>>,
     running: AtomicUsize,
@@ -104,6 +110,9 @@ impl Leg {
     fn gate(&self, request: &LLMRequest) -> Option<Cut> {
         if let Some(cut) = self.agent.stage.waiting() {
             return Some(cut);
+        }
+        if self.agent.stage.choice() != self.choice {
+            return Some(Cut::Place);
         }
         let memory = self.agent.memory.lock().unwrap();
         let history = request
@@ -172,21 +181,32 @@ impl Leg {
     }
 }
 
+struct LetGo<'a>(&'a Leg);
+
+impl Drop for LetGo<'_> {
+    fn drop(&mut self) {
+        *self.0.engine.lock().unwrap() = None;
+    }
+}
+
 /// Drive the core over the conversation until it is done or something stops it.
 pub async fn run(agent: &Arc<Agent>, opened: Opened, choice: &Choice) -> Ended {
     let leg = Arc::new(Leg {
         agent: Arc::clone(agent),
         model: opened.model.clone(),
+        choice: choice.clone(),
         engine: Mutex::default(),
         known: Mutex::default(),
         cut: Mutex::default(),
         stop: Notify::new(),
+        halt: CancellationToken::new(),
+        halted: OnceLock::new(),
         results: Mutex::default(),
         running: AtomicUsize::new(0),
     });
-    let ended = drive(&leg, opened, choice).await;
-    *leg.engine.lock().unwrap() = None;
-    match ended {
+    // Also when this is dropped in the middle: a helper's conversation ends with the last owner.
+    let _loop_broken = LetGo(&leg);
+    match drive(&leg, opened, choice).await {
         Ok(ended) => ended,
         Err(message) => Ended::Broken(Problem::internal(message)),
     }
@@ -205,20 +225,20 @@ async fn drive(leg: &Arc<Leg>, opened: Opened, choice: &Choice) -> Result<Ended,
     let cx = engine.call_cx(scope, DriveId::next());
     let mut work = engine.drive(cx, admitted);
     let mut refused = None;
-    let mut interrupted_by: Option<&str> = None;
+    let halt = |why| {
+        let _ = leg.halted.set(why);
+        leg.halt.cancel();
+        engine.stop();
+    };
     let mut open = true;
     let result = loop {
         tokio::select! {
             biased;
-            () = agent.cancel.cancelled(), if interrupted_by.is_none() => {
-                interrupted_by = Some(INTERRUPTED);
-                engine.stop();
-            }
+            () = agent.cancel.cancelled(), if !leg.halt.is_cancelled() => halt(INTERRUPTED),
             () = leg.stop.notified() => engine.stop(),
-            () = until_cut(leg), if interrupted_by.is_none() => {
-                interrupted_by = Some("[stopped: the time limit was reached]");
+            () = until_cut(leg), if !leg.halt.is_cancelled() => {
                 *leg.cut.lock().unwrap() = Some(Cut::Place);
-                engine.stop();
+                halt("[stopped: the time limit was reached]");
             }
             event = events.next(), if open => match event {
                 None => open = false,
@@ -236,8 +256,8 @@ async fn drive(leg: &Arc<Leg>, opened: Opened, choice: &Choice) -> Result<Ended,
     // Taken once: a cut that came with the interruption has nothing to say any more.
     let cut = leg.cut.lock().unwrap().take();
     let stopped = agent.cancel.is_cancelled();
-    if stopped || interrupted_by.is_some() {
-        settle(leg, interrupted_by.unwrap_or(INTERRUPTED));
+    if stopped || leg.halt.is_cancelled() {
+        settle(leg, leg.halted.get().unwrap_or(&INTERRUPTED));
     }
     if stopped {
         return Ok(Ended::Interrupted);
@@ -354,7 +374,13 @@ impl LegTool {
             .lock()
             .unwrap()
             .repeats(format!("{} {input}", self.hand.definition().name));
-        let mut outcome = self.hand.call(call).await;
+        let mut outcome = tokio::select! {
+            biased;
+            () = self.leg.halt.cancelled() => {
+                Outcome::error(*self.leg.halted.get().unwrap_or(&INTERRUPTED))
+            }
+            outcome = self.hand.call(call) => outcome,
+        };
         agent
             .check
             .lock()
@@ -363,8 +389,9 @@ impl LegTool {
         let dir = agent.session.outputs();
         outcome.text = tools::cut(outcome.text, limit, dir.as_deref(), &id);
         if tuning::REPEAT_REMINDERS.contains(&repeats) {
+            let nth = if repeats == 3 { "rd" } else { "th" };
             outcome.text.push_str(&format!(
-                "\n\n<note>This is the same call for the {repeats}th time in a row. If the result is not what you need, do something else.</note>"
+                "\n\n<note>This is the same call for the {repeats}{nth} time in a row. If the result is not what you need, do something else.</note>"
             ));
         }
         outcome

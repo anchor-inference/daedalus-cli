@@ -43,6 +43,11 @@ A reply:
 `record` is a file every request is added to, one JSON object a line, with its `purpose` and
 `session_key`: what the model would have read, in the core's form (`messages`, `tools`, …).
 
+`tools` are tools of an extension, as an MCP server would bring them: `[{name, description,
+input_schema, output, after?}]`. `output` is what every call returns, and `after` the number of model
+requests that pass before the tool is there. They are announced to the model and called through
+`CallTool`.
+
 `models` replaces the two models there are otherwise, `script/claude-scripted` (a window of 200,000
 tokens) and `script/gpt-scripted` (100,000), whose names put them in the families `anthropic` and
 `openai`. Its items are the protocol's `Model`. A small `context_window` is the way to see a

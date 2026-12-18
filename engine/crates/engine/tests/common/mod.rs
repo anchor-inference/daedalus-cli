@@ -1,6 +1,9 @@
 //! A client for the engine's tests: it starts the engine with a script, answers the engine's
 //! requests and keeps everything that was said.
 
+// Each test file is a program of its own and uses its own part of this.
+#![allow(dead_code)]
+
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};

@@ -30,7 +30,6 @@ use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 
-use crate::models::Catalogue;
 use crate::rpc::Peer;
 use crate::script::Scripted;
 use crate::server::Server;
@@ -51,13 +50,19 @@ fn main() -> ExitCode {
         }
     };
     let script = match script.map(|path| Scripted::read(&path)).transpose() {
-        Ok(script) => script.map(|script| Arc::new(script) as Arc<dyn Catalogue>),
+        Ok(script) => script.map(Arc::new),
         Err(problem) => {
             eprintln!("{problem}");
             return ExitCode::from(2);
         }
     };
-    let runtime = tokio::runtime::Runtime::new().expect("a runtime can be built");
+    // A helper's drive is polled inside the call of its parent's drive, and one drive of the core
+    // alone takes most of the usual two megabytes.
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(16 * 1024 * 1024)
+        .build()
+        .expect("a runtime can be built");
     runtime.block_on(async {
         let (peer, writing) = Peer::new(tokio::io::stdout());
         let over = CancellationToken::new();

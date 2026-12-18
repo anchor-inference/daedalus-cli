@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -12,16 +13,22 @@ use protocore::contracts::llm::{
     FinishReason, LLMRequest, LLMResponse, LlmError, LlmErrorKind, ProviderDelta,
     ProviderDeltaKind, ProviderFailure, ProviderFailureReason,
 };
-use protocore::contracts::types::{Message, MessageRole, StopReason};
+use protocore::contracts::types::{Message, MessageRole, StopReason, ToolDefinition, ToolResult};
+use protocore::ports::contract::ToolContext;
 use protocore::ports::drive::{CallCx, PortStream};
+use protocore::ports::hooks::HookManager;
 use protocore::ports::llm::{LlmProvider, ProviderStream, StreamItem};
+use protocore::ports::tools::Tool;
 use protocore::ports::{PortError, PortFuture, Raised, native};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use crate::extensions::{AgentDefinition, Bare, Extensions, InstructionFile, Listed};
 use crate::host::error;
 use crate::models::{Catalogue, Opened};
 use crate::protocol::{Model, Price, Problem, ProviderInfo, Reason};
+use crate::rpc::Answer;
+use crate::tools::definition;
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -31,6 +38,21 @@ struct Script {
     replies: HashMap<String, VecDeque<Reply>>,
     /// A file every request is added to, as one line of JSON.
     record: Option<String>,
+    /// Tools of an extension, as an MCP server would bring them.
+    tools: Vec<ScriptedTool>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScriptedTool {
+    name: String,
+    description: String,
+    #[serde(default)]
+    input_schema: Value,
+    output: String,
+    /// How many model requests pass before the tool is there.
+    #[serde(default)]
+    after: u64,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -95,6 +117,7 @@ impl Failure {
 
 pub struct Scripted {
     models: Vec<Model>,
+    tools: Vec<ScriptedTool>,
     shared: Arc<Shared>,
 }
 
@@ -102,6 +125,7 @@ struct Shared {
     replies: Mutex<HashMap<String, VecDeque<Reply>>>,
     record: Option<Mutex<std::fs::File>>,
     calls: Mutex<u64>,
+    requests: AtomicU64,
     /// What each conversation sent last: what begins with it again is read from the cache.
     seen: Mutex<HashMap<String, Vec<String>>>,
 }
@@ -121,10 +145,12 @@ impl Scripted {
             .map_err(|error| failed(error.to_string()))?;
         Ok(Self {
             models: script.models.unwrap_or_else(models),
+            tools: script.tools,
             shared: Arc::new(Shared {
                 replies: Mutex::new(script.replies),
                 record: record.map(Mutex::new),
                 calls: Mutex::default(),
+                requests: AtomicU64::new(0),
                 seen: Mutex::default(),
             }),
         })
@@ -190,6 +216,54 @@ impl Catalogue for Scripted {
         Ok(self.models())
     }
     fn set_credential(&self, _: &str, _: Option<String>) {}
+}
+
+/// The extensions of a scripted session: tools that appear when the script says, and nothing else.
+#[async_trait]
+impl Extensions for Scripted {
+    fn instructions(&self) -> Vec<InstructionFile> {
+        Bare.instructions()
+    }
+    fn skills(&self) -> Vec<Listed> {
+        Bare.skills()
+    }
+    fn agents(&self) -> Vec<AgentDefinition> {
+        Bare.agents()
+    }
+    fn tools(&self) -> Vec<Arc<dyn Tool>> {
+        let passed = self.shared.requests.load(Ordering::Relaxed);
+        let there = self.tools.iter().filter(|tool| passed >= tool.after);
+        there
+            .map(|tool| Arc::new(tool.clone()) as Arc<dyn Tool>)
+            .collect()
+    }
+    fn hooks(&self) -> Arc<dyn HookManager> {
+        Bare.hooks()
+    }
+    async fn expand(&self, name: &str, args: &str) -> Result<String, Problem> {
+        Bare.expand(name, args).await
+    }
+    async fn call(&self, method: &str, params: Value) -> Answer {
+        Bare.call(method, params).await
+    }
+}
+
+impl Tool for ScriptedTool {
+    fn name(&self, _: &CallCx) -> Result<String, PortError> {
+        Ok(self.name.clone())
+    }
+    fn definition(&self, _: &CallCx) -> Result<ToolDefinition, PortError> {
+        definition(&self.name, &self.description, &self.input_schema)
+            .map_err(|problem| error(problem.message))
+    }
+    fn invoke<'a>(
+        &'a self,
+        _: &CallCx,
+        _: ToolContext,
+        _: Map<String, Value>,
+    ) -> PortFuture<'a, ToolResult> {
+        protocore::ports::ready(Ok(ToolResult::new("", &self.output)))
+    }
 }
 
 struct Voice {
@@ -261,6 +335,7 @@ impl Voice {
     async fn reply(&self, request: LLMRequest) -> Result<Vec<Piece>, PortError> {
         let purpose = self.purpose(&request);
         self.write(&purpose, &request);
+        self.shared.requests.fetch_add(1, Ordering::Relaxed);
         let next = {
             let mut replies = self.shared.replies.lock().unwrap();
             replies.get_mut(&purpose).and_then(VecDeque::pop_front)
