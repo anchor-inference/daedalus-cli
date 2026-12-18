@@ -30,8 +30,8 @@ before the model sees it. This too stops accidents and not intent.
 Rules are written as Claude Code writes them: `Bash(npm test *)`, `Read(./.env)`, `Edit(docs/**)`,
 `WebFetch(domain:example.com)`, `mcp__server__tool`. Deny is stronger than ask, ask than allow. A command
 line is judged part by part: `a && b` runs by itself only when both are allowed, and one denied part
-refuses it. "Don't ask again" writes the rule into `.daedalus/settings.local.json`, which is kept out of
-git.
+refuses it. Rules for `WebFetch` hold for the pages of [the browser](browser.md) as well. "Don't ask again"
+writes the rule into `.daedalus/settings.local.json`, which is kept out of git.
 
 ```json
 {"permissions": {"allow": ["Bash(npm test *)"], "ask": ["Bash(git push *)"], "deny": ["Read(./.env)"]}}

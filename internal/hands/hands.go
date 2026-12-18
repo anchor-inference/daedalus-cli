@@ -146,6 +146,8 @@ type Prepared struct {
 	// only once reading them is known to be allowed. It may put what it found into Text.
 	Preview func() ([]Change, error)
 	Run     func(ctx context.Context) Result
+	// Agreed is told when the person themselves said yes.
+	Agreed func()
 	// MainOnly keeps a call from subagents, which do not see enough to make it.
 	MainOnly bool
 }
@@ -301,7 +303,7 @@ func Prune(dir string) {
 		fresh := err != nil || made.ModTime().After(cutoff)
 		left := len(files)
 		for _, f := range files {
-			if info, err := f.Info(); err == nil && info.ModTime().Before(cutoff) && os.Remove(filepath.Join(folder, f.Name())) == nil {
+			if info, err := f.Info(); err == nil && info.ModTime().Before(cutoff) && os.RemoveAll(filepath.Join(folder, f.Name())) == nil {
 				left--
 			}
 		}

@@ -6,6 +6,9 @@ description: Use when a local web page or app has to be checked in a real browse
 
 To test local web applications, write native Python Playwright scripts.
 
+**Can you reach `BrowserOpen`?** Then look at the page with that tool and its companions: they open, click,
+read the console and take pictures without a script. Write a script where the test is to be run again.
+
 **Is Playwright there?** `python3 -c "import playwright"` says so. If not, ask the person before you
 install it: `pip install playwright && playwright install chromium` in a virtual environment, which
 downloads a browser of about 150 MB. In a project that has Playwright for Node already, use that one.

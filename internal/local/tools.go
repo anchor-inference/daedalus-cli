@@ -2,6 +2,7 @@ package local
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -10,6 +11,7 @@ import (
 	"github.com/anchor-inference/daedalus-cli/internal/engine"
 	"github.com/anchor-inference/daedalus-cli/internal/feature"
 	"github.com/anchor-inference/daedalus-cli/internal/hands"
+	"github.com/anchor-inference/daedalus-cli/internal/secrets"
 	"github.com/anchor-inference/daedalus-cli/internal/tui"
 )
 
@@ -142,6 +144,9 @@ func (b *Backend) prepare(callID, name string, input map[string]any) (*hands.Pre
 		return nil, err
 	}
 	p.Call.Tool, p.Call.Input = name, input
+	if secret := b.opt.Secrets.Shown(fmt.Sprint(input)); secret != "" && len(p.Call.Sites) > 0 {
+		return nil, fmt.Errorf("«secret:%s» stands for a value you do not see, and the page would get these very words. Only a command can use the value, as $%s%s", secret, secrets.Prefix, strings.ToUpper(secret))
+	}
 	return p, nil
 }
 

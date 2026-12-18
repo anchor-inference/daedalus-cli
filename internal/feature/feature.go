@@ -13,6 +13,7 @@ import (
 
 	"github.com/anchor-inference/daedalus-cli/internal/engine"
 	"github.com/anchor-inference/daedalus-cli/internal/hands"
+	"github.com/anchor-inference/daedalus-cli/internal/tether"
 )
 
 // Feature is one row of the components screen. Its methods are called from several goroutines.
@@ -146,6 +147,8 @@ type Session struct {
 	Outputs, Temp string
 	// Env are the variables the settings give the commands of the agent.
 	Env map[string]string
+	// Tether ends programs and deletes folders when this program dies without doing so. It may be nil.
+	Tether *tether.Tether
 	// Headless is a run with nobody to ask.
 	Headless bool
 	// Ephemeral is one of which nothing is to be kept.

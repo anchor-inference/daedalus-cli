@@ -238,7 +238,7 @@ func New(opt Options) (*Backend, error) {
 		},
 	})
 	b.tools = newToolset(opt.Features, feature.Session{ID: b.SessionID, Cwd: opt.Cwd, ConfigDir: opt.ConfigDir, DataDir: opt.DataDir,
-		Outputs: outputs, Temp: b.temp, Env: b.settings.Env, Headless: opt.Headless, Ephemeral: opt.Ephemeral, Tell: b.tell, Turn: b.turn, Reload: b.reload, Log: opt.Log,
+		Outputs: outputs, Temp: b.temp, Env: b.settings.Env, Tether: opt.Tether, Headless: opt.Headless, Ephemeral: opt.Ephemeral, Tell: b.tell, Turn: b.turn, Reload: b.reload, Log: opt.Log,
 		Notice: func(text string) { b.emit(tui.Notice{Level: tui.NoticeInfo, Text: text}) }})
 	for _, n := range b.settings.Notices {
 		b.emit(tui.Notice{Level: tui.NoticeWarning, Text: n})
