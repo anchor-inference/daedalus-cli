@@ -65,6 +65,9 @@ func home(t *testing.T) Options {
 			t.Fatal(err)
 		}
 	}
+	// The engine finds the person's own Claude Code settings by these, and would run their hooks.
+	t.Setenv("HOME", o.Home)
+	t.Setenv("USERPROFILE", o.Home)
 	t.Setenv(auth.EnvStore, "file")
 	store, err := auth.OpenStore(o.ConfigDir)
 	if err != nil {

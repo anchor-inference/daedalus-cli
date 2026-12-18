@@ -64,8 +64,10 @@ pub async fn before(hand: &Arc<dyn Hand>, call: &mut Call) -> Result<Vec<String>
         return Err(Box::new(refused));
     }
     call.hook = said.permission;
-    if let Some(input) = said.updated_input {
-        call.input = input;
+    if let Some(input) = said.updated_input
+        && input != call.input
+    {
+        call.asked = Some(std::mem::replace(&mut call.input, input));
     }
     Ok(said.context)
 }

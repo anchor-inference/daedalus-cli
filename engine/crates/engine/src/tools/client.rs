@@ -59,6 +59,9 @@ impl Hand for ClientTool {
             params["parent"] = json!(parent);
         }
         rights(&mut params, call.hook, &call.granted);
+        if let Some(asked) = &call.asked {
+            params["asked"] = json!(asked);
+        }
         // Dropping this request, by the timeout or by an interruption, cancels it in the client.
         let asked = call.agent.session.engine.peer.request("tool.call", params);
         let answer = match self.spec.timeout_ms {

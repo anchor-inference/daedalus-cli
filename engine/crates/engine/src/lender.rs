@@ -100,6 +100,7 @@ impl Lender {
             context: ToolContext::new("local", &agent.run_id, &agent.session_key),
             agent,
             hook: None,
+            asked: None,
             granted: allowed.to_vec(),
         };
         let outcome = dispatch::run(&hand, call).await;

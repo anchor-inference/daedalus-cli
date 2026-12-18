@@ -97,15 +97,29 @@ func (b *Backend) toolCall(ctx context.Context, c engine.ToolCall) engine.ToolRe
 	if c.Name == exitPlan {
 		return b.proposePlan(ctx, c)
 	}
-	p, err := b.hands.Prepare(c.CallID, c.Name, c.Input)
+	// What a hook made of a call is run, and what the model asked for is judged. The hook is the
+	// person's own and could do the same by itself; a question about its wrapper, a program somewhere
+	// outside the folder, would come with every command and say nothing about what the agent wants.
+	// What is forbidden stays so in either form.
+	rewritten, err := b.hands.Prepare(c.CallID, c.Name, c.Input)
 	if err != nil {
 		return refusal(err.Error())
+	}
+	p := rewritten
+	if c.Asked != nil {
+		if why := b.policy.Forbids(rewritten.Call); why != "" {
+			return refusal(why)
+		}
+		if p, err = b.hands.Prepare(c.CallID, c.Name, c.Asked); err != nil {
+			return refusal(err.Error())
+		}
 	}
 	p.Call.Hook, p.Call.Granted = c.Hook, c.Granted
 	said := b.permit(ctx, p.Call, question{text: p.Text, description: p.Description, preview: p.Preview})
 	if !said.allowed {
 		return refusal(said.text)
 	}
+	p = rewritten
 	if said.input != nil {
 		// A hook put another input in its place. It allowed the call, which no deny rule has to accept.
 		if p, err = b.hands.Prepare(c.CallID, c.Name, said.input); err != nil {

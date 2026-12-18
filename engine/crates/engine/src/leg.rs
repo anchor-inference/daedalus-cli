@@ -502,6 +502,7 @@ impl Tool for LegTool {
                         cx,
                         context,
                         hook: None,
+                        asked: None,
                         granted: Vec::new(),
                     };
                     let (outcome, input) = self.run(&hand, call).await;

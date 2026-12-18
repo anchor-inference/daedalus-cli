@@ -38,6 +38,8 @@ pub struct Call {
     pub context: ToolContext,
     /// What a hook said of it: no question, or one in any case.
     pub hook: Option<Permission>,
+    /// The input as the model gave it, when a hook put another in its place.
+    pub asked: Option<Map<String, Value>>,
     /// The permission rules the skills in use bring.
     pub granted: Vec<String>,
 }
