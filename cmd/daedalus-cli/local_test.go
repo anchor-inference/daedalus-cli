@@ -23,6 +23,7 @@ import (
 	"github.com/anchor-inference/daedalus-cli/internal/config"
 	"github.com/anchor-inference/daedalus-cli/internal/engine"
 	"github.com/anchor-inference/daedalus-cli/internal/engine/enginetest"
+	"github.com/anchor-inference/daedalus-cli/internal/permission"
 )
 
 type m = map[string]any
@@ -35,7 +36,8 @@ func says(text string, tools ...m) m { return m{"text": text, "tools": append([]
 // replies are given.
 func alone(t *testing.T, replies ...m) (root string) {
 	t.Helper()
-	home := t.TempDir()
+	// On macOS the folder for temporary files is a link, and dae goes by where a folder really is.
+	home := permission.Real(t.TempDir())
 	root = filepath.Join(home, "project")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
