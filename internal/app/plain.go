@@ -23,8 +23,20 @@ type Plain struct {
 	Out io.Writer
 }
 
+// printed spells out the control characters of what passes: here nothing stands between the terminal
+// and somebody else's text, and an escape sequence in a command would draw over the question about it.
+type printed struct{ io.Writer }
+
+func (w printed) Write(b []byte) (int, error) {
+	if _, err := io.WriteString(w.Writer, tui.Visible(string(b))); err != nil {
+		return 0, err
+	}
+	return len(b), nil
+}
+
 // Run shows the session until /exit, end of input or a second Ctrl+C.
 func (p *Plain) Run(ctx context.Context, req tui.StartRequest) error {
+	p.Out = printed{p.Out}
 	b := p.Backend
 	snap, err := b.Start(ctx, req)
 	if err != nil {

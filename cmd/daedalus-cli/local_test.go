@@ -439,3 +439,11 @@ func TestLocalScreen(t *testing.T) {
 
 // realHome is where the Go build cache is, before the tests move HOME away.
 var realHome = os.Getenv("HOME")
+
+func TestLineModeShowsTheControlCharactersOfACommand(t *testing.T) {
+	alone(t, says("", tool("Bash", m{"command": "touch x # \x1b[2K\rls"})))
+	code, out, errOut := dae(t, "go\n", "--plain", "--permission-mode", "ask")
+	if code != 0 || !strings.Contains(out, "May it: Bash touch x # <U+001B>[2K<U+000D>ls") || strings.ContainsAny(out, "\x1b\r") {
+		t.Fatalf("%d %q %s", code, out, errOut)
+	}
+}
