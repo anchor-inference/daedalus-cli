@@ -47,3 +47,29 @@ impl Extensions {
 }
 pub trait Gate;            // asks the client: permission.request
 ```
+
+## Providers in the configuration
+
+`providers.<id>` describes a provider, and the built-in ones are written in the same terms
+(`engine/crates/providers/src/providers.json`). What the configuration gives for a built-in id is laid
+over it key by key, so a gateway in front of a known provider is one `base_url`. An entry that cannot
+be read is left out with a warning, and a built-in stays as it was.
+
+| Key | Meaning |
+|---|---|
+| `label`, `key_url` | the name to show, and where a person gets a key |
+| `wire` | `anthropic`, `responses` or `chat` (the default) |
+| `base_url` | the API root with its version: the wire adds `/messages`, `/responses` or `/chat/completions` |
+| `api_key_env` | the variable the key is read from, or a list of them; without one the provider needs no key |
+| `auth` | `x-api-key` (the default of the `anthropic` wire) or `bearer` |
+| `headers` | sent with every request |
+| `capabilities` | what the server supports beyond the core of its API: for `chat` the fields of protocore's `ProviderCapabilities`; for `anthropic` `eager_tools`, `thinking_binding`, `long_cache`, `session_field`; for `responses` `system_role`, `summary`, `forced_tool_choice` |
+| `models` | names, or `{id, label, context_window, max_output_tokens, efforts, default_effort, images, price}`; `price` is dollars per million tokens: `{input, output, cache_read, cache_write, cache_write_long}` |
+| `default_model`, `small_model` | the provider's own names of the two |
+| `list_models` | ask `<base_url>/models`; on by default for a provider that names no model |
+| `local` | `ollama`, `lm_studio`, `llama_cpp` or `plain`: a server that needs no key and is asked for its models every time |
+| `cache_key_field`, `extra_body` | `chat` only: the body field for the session's cache key, and fields added to every request |
+| `timeout_seconds` | the longest silence of a reply |
+
+The model snapshot (`src/models.json`) is written by `engine/scripts/models.py` from models.dev and
+OpenRouter's public list.

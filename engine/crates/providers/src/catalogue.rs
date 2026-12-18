@@ -18,10 +18,10 @@ use protocore_openai::host;
 use protocore_openai::http::{
     build_client, header_map, read_head, request_header_map, transport_error, with_headers,
 };
-use protocore_openai::spec::{ApiKey, ImageLimits};
+use protocore_openai::spec::ApiKey;
 use protocore_openai::wire::ImageLoader;
 use protocore_openai::{EndpointSpec, OpenAiCompatProvider, ProviderCapabilities, ProviderOptions};
-use serde::de::{DeserializeOwned, Error as _};
+use serde::de::{DeserializeOwned, Error as _, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
@@ -268,7 +268,8 @@ pub struct Opened {
     pub model: Model,
 }
 
-type Environment = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+/// Reads an environment variable.
+pub type Environment = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 /// Every provider that could be used, and what is known of its models.
 pub struct Catalogue {
@@ -304,7 +305,7 @@ impl Catalogue {
         configuration: &Map<String, Value>,
         credentials: BTreeMap<String, String>,
         data_dir: &Path,
-        environment: Arc<dyn Fn(&str) -> Option<String> + Send + Sync>,
+        environment: Environment,
     ) -> Self {
         let built_in: Map<String, Value> =
             serde_json::from_str(PROVIDERS).expect("providers.json is checked by a test");
@@ -707,6 +708,37 @@ fn parse<T: DeserializeOwned>(capabilities: &Map<String, Value>) -> Result<T, St
         .map_err(|error| format!("capabilities: {error}"))
 }
 
+/// The names of the fields a structure is read from.
+fn fields_of<T: DeserializeOwned>() -> &'static [&'static str] {
+    struct Ask(&'static [&'static str]);
+    impl<'de> Deserializer<'de> for &mut Ask {
+        type Error = serde::de::value::Error;
+
+        fn deserialize_any<V: Visitor<'de>>(self, _: V) -> Result<V::Value, Self::Error> {
+            Err(Self::Error::custom("only asked for its fields"))
+        }
+
+        fn deserialize_struct<V: Visitor<'de>>(
+            self,
+            _: &'static str,
+            fields: &'static [&'static str],
+            visitor: V,
+        ) -> Result<V::Value, Self::Error> {
+            self.0 = fields;
+            self.deserialize_any(visitor)
+        }
+
+        serde::forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf
+            option unit unit_struct newtype_struct seq tuple tuple_struct map enum identifier
+            ignored_any
+        }
+    }
+    let mut ask = Ask(&[]);
+    let _ = T::deserialize(&mut ask);
+    ask.0
+}
+
 impl Definition {
     /// Finds now what would otherwise fail the first request.
     fn checked(self) -> Result<Self, String> {
@@ -721,7 +753,17 @@ impl Definition {
             match wire {
                 Wire::Anthropic => drop(parse::<AnthropicCapabilities>(capabilities)?),
                 Wire::Responses => drop(parse::<ResponsesCapabilities>(capabilities)?),
-                Wire::Chat => drop(parse::<ProviderCapabilities>(capabilities)?),
+                Wire::Chat => {
+                    drop(parse::<ProviderCapabilities>(capabilities)?);
+                    // protocore-openai passes over a key it does not know.
+                    let known = fields_of::<ProviderCapabilities>();
+                    let unknown = capabilities
+                        .keys()
+                        .find(|key| !known.contains(&key.as_str()));
+                    if let Some(key) = unknown {
+                        return Err(format!("capabilities: unknown field `{key}`"));
+                    }
+                }
             }
         }
         Ok(self)
@@ -856,7 +898,7 @@ impl Provider {
         let mut capabilities: ProviderCapabilities = parse(route.capabilities).map_err(internal)?;
         capabilities.images = model
             .images
-            .then(|| capabilities.images.unwrap_or_else(ImageLimits::default));
+            .then(|| capabilities.images.unwrap_or_default());
         if model.efforts.iter().any(|effort| effort == "none") {
             capabilities
                 .reasoning_off_effort

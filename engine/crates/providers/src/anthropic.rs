@@ -223,7 +223,7 @@ impl Anthropic {
             match traits.off {
                 Off::Never => {
                     body.insert("thinking".into(), self.adaptive());
-                    Some("low").filter(|_| self.takes_effort)
+                    self.takes_effort.then_some("low")
                 }
                 // Both are refused beside the two highest efforts, and an effort says nothing
                 // about a model that does not think.

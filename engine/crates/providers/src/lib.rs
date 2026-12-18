@@ -14,7 +14,7 @@ mod responses;
 mod retry;
 mod wire;
 
-pub use catalogue::{Catalogue, Model, Opened, ProviderInfo, Wire};
+pub use catalogue::{Catalogue, Environment, Model, Opened, ProviderInfo, Wire};
 pub use price::{Price, PriceTier, TokenUsage, cost};
 pub use problem::{ProviderProblem, Reason};
 pub use protocore_openai::wire::ImageLoader;

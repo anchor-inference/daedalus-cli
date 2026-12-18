@@ -16,7 +16,6 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
 futures = { workspace = true }
-async-trait = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 reqwest = { workspace = true }
@@ -25,5 +24,8 @@ base64 = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+# The in-memory ports a turn of the real loop is driven over.
+protocore = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["net"] }
 wiremock = { workspace = true }
 tempfile = { workspace = true }
