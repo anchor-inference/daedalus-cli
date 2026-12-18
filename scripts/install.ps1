@@ -1,25 +1,18 @@
-# Installs daedalus-cli.exe and its short name, dae.exe, for the current user. dae.exe is a hard link
-# to the same file, not a second build: whatever name it is started under, it is one program.
+# Installs dae for the current user: the client daedalus-cli.exe, its engine dae-engine.exe beside it,
+# and dae.exe, a hard link to the client.
 #
-#   install.ps1                          the newest desktop release's build for this machine
-#   install.ps1 -Tag desktop-v0.23.0     that release's build instead
-#   install.ps1 -FromSource              build from the checkout this script is in (needs Go)
-#   install.ps1 -Binary .\daedalus-cli.exe   a binary already built or downloaded
+#   install.ps1                       the newest release
+#   install.ps1 -Tag v0.26.0          that release
+#   install.ps1 -FromSource           build the checkout this script is in
+#   install.ps1 -Files <folder>       programs already built or downloaded
 #
-# Under `irm | iex` there are no arguments; $env:DAEDALUS_CLI_TAG picks a release there.
+# Under `irm | iex` there are no arguments; $env:DAE_TAG picks a release there.
 #
-# The client is released with the desktop application: every desktop-vX.Y.Z release carries
-# daedalus-cli-windows-amd64.zip and daedalus-cli-windows-arm64.zip, listed in the release's
-# SHA256SUMS. This picks the newest such release as desktop\install.ps1 does, checks the release's
-# signature over its tag and SHA256SUMS by the project's release key, then the archive against
-# SHA256SUMS, and only then unpacks it into %LOCALAPPDATA%\Programs\daedalus-cli and puts that folder
-# on the user's PATH. The executable carries no Authenticode signature, so SmartScreen may warn.
+# They go into %LOCALAPPDATA%\Programs\daedalus-cli, which is put on the user's PATH. A release is
+# installed only if SHA256SUMS.sig is the project's signature over its tag and SHA256SUMS, and the
+# archive matches SHA256SUMS. The programs carry no Authenticode signature, so SmartScreen may warn.
 #
-# DAEDALUS_RELEASES_API and DAEDALUS_DOWNLOAD_BASE point it at another release source (a local
-# fixture); it says so when they are set.
-#
-# This script has not been run on a real Windows machine yet; its signature check is
-# desktop\install.ps1's, which has the same caveat.
+# $env:DAE_RELEASES names another place to take releases from; it says so when it is set.
 
 # Nothing here calls `exit` under `irm | iex`, which would close the user's window together with the
 # message explaining why: every failure is thrown, caught once at the bottom, printed, and left in
@@ -27,26 +20,19 @@
 
 $ErrorActionPreference = 'Stop'
 
-# The release keys this installer trusts, the same as the Daedalus repository's desktop\install.ps1
-# and launcher (desktop/SIGNING.md there): the project's release key, id df535393fa2485a1 (minisign
-# shows it as A18524FA935353DF). Windows PowerShell has no Ed25519 of its own; the check uses
-# OpenSSL 3 (on PATH, or the one Git for Windows ships) and without it the installer refuses.
+# The project's release key, the same line as in install.sh and internal/update/release.go. Windows
+# PowerShell has no Ed25519 of its own; the check uses OpenSSL 3 (on PATH, or the one Git for Windows
+# ships) and without it the installer refuses.
 $ReleaseKeys = @('RWTfU1OT+iSFoaxGzNfGzkwHdVs2o8WmnCzBUo/LBUw2L4ssGN4xYx/2')
 
 function Fail([string]$message) {
     throw [System.InvalidOperationException]::new($message)
 }
 
-function Prop($object, [string]$name) {
-    $property = $object.PSObject.Properties[$name]
-    if ($property) { return $property.Value }
-    return $null
-}
-
 # Test-ReleaseSignature checks SHA256SUMS.sig over "daedalus-release <tag>\n" + SHA256SUMS with one
-# of $ReleaseKeys, through OpenSSL 3. Any doubt is a refusal. desktop\install.ps1 has the same.
+# of $ReleaseKeys, through OpenSSL 3. Any doubt is a refusal.
 function Test-ReleaseSignature([string]$tag, [string]$sums, [string]$sig, [string]$work) {
-    if (-not (Test-Path $sig)) { Fail "$tag has no SHA256SUMS.sig, and this installer only installs signed releases. Nothing was installed." }
+    if (-not (Test-Path $sig)) { Fail "$tag has no SHA256SUMS.sig. Nothing was installed." }
     # The first OpenSSL 3 found: an older one on PATH (1.1.1 is still common) has no -rawin.
     $candidates = @(Get-Command openssl -All -ErrorAction SilentlyContinue | ForEach-Object { $_.Source })
     if ($env:ProgramFiles) { $candidates += Join-Path $env:ProgramFiles 'Git\usr\bin\openssl.exe' }
@@ -64,7 +50,7 @@ function Test-ReleaseSignature([string]$tag, [string]$sums, [string]$sig, [strin
         }
         if ($said -match '^OpenSSL [3-9]\.') { $opensslPath = $candidate; break }
     }
-    if (-not $opensslPath) { Fail 'Checking the release''s signature needs OpenSSL 3 (for example the one Git for Windows ships), which is not here. Nothing was installed.' }
+    if (-not $opensslPath) { Fail 'Checking the release''s signature needs OpenSSL 3; Git for Windows brings one (winget install Git.Git). Nothing was installed.' }
     $message = Join-Path $work 'message'
     $header = [Text.Encoding]::ASCII.GetBytes("daedalus-release $tag`n")
     [IO.File]::WriteAllBytes($message, [byte[]]($header + [IO.File]::ReadAllBytes($sums)))
@@ -91,86 +77,140 @@ function Test-ReleaseSignature([string]$tag, [string]$sums, [string]$sig, [strin
             $ErrorActionPreference = $savedAction
         }
         if ($verifyExit -eq 0) {
-            Write-Host "The release's signature verifies (key $keyId), for $tag."
+            Write-Host "The signature is the project's, for $tag."
             return
         }
         break
     }
-    Fail "SHA256SUMS.sig does not verify with this installer's release key for $tag. Nothing was installed."
+    Fail "SHA256SUMS.sig is not the project's signature for $tag. Nothing was installed."
 }
 
-# Install-Binary puts the file in place under both names and the folder on the user's PATH.
-function Install-Binary([string]$binary) {
-    $dest = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\daedalus-cli'
+# Read-Version runs a program of a new installation: what does not start here must not replace what
+# does.
+function Read-Version([string]$program, [string]$prefix) {
+    $said = ''
+    try { $said = (& $program --version | Out-String).Trim() } catch { }
+    if (-not $said.StartsWith($prefix)) { Fail "$program does not start on this machine. Nothing was installed." }
+    return $said.Substring($prefix.Length)
+}
+
+# Install-Programs puts the two programs of a folder in place, and the folder they go to on the
+# user's PATH.
+function Install-Programs([string]$from) {
+    foreach ($name in 'dae-engine.exe', 'daedalus-cli.exe') {
+        if (-not (Test-Path (Join-Path $from $name) -PathType Leaf)) { Fail "There is no $name in $from. Nothing was installed." }
+    }
+    $version = Read-Version (Join-Path $from 'daedalus-cli.exe') 'dae '
+    $engine = Read-Version (Join-Path $from 'dae-engine.exe') 'dae-engine '
+    if ($version -ne $engine) { Fail "The two programs are of different versions ($version, $engine). Nothing was installed." }
+
+    $dest = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) (Join-Path 'Programs' 'daedalus-cli')
     New-Item -ItemType Directory -Force -Path $dest | Out-Null
-    $target = Join-Path $dest 'daedalus-cli.exe'
-    $short = Join-Path $dest 'dae.exe'
-    # Both names go first: a hard link is the same file, so copying over one would rewrite the other
-    # in place, and Windows refuses to replace a program that is running.
-    foreach ($path in @($short, $target)) {
-        if (Test-Path $path) {
-            try { Remove-Item -Force $path } catch { Fail "$path is in use; close every daedalus-cli and dae and run this again." }
+    # Windows refuses to delete or overwrite a program that runs and lets it be renamed. So the old
+    # ones are moved aside, all or none, and deleted where they can be; `dae update` does the same and
+    # deletes the rest later.
+    $mark = '.replaced-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+    $names = 'dae-engine.exe', 'daedalus-cli.exe', 'dae.exe'
+    $moved = @()
+    try {
+        foreach ($name in $names) {
+            $path = Join-Path $dest $name
+            if (Test-Path $path) {
+                Move-Item $path "$path$mark"
+                $moved += $path
+            }
         }
+        Copy-Item (Join-Path $from 'dae-engine.exe') (Join-Path $dest 'dae-engine.exe')
+        Copy-Item (Join-Path $from 'daedalus-cli.exe') (Join-Path $dest 'daedalus-cli.exe')
+        New-Item -ItemType HardLink -Path (Join-Path $dest 'dae.exe') -Target (Join-Path $dest 'daedalus-cli.exe') | Out-Null
+    } catch {
+        $problem = $_.Exception.Message
+        foreach ($path in $moved) {
+            Remove-Item -Force $path -ErrorAction SilentlyContinue
+            Move-Item "$path$mark" $path -ErrorAction SilentlyContinue
+        }
+        Fail "The programs could not be put into ${dest}: $problem"
     }
-    Copy-Item -Force $binary $target
-    New-Item -ItemType HardLink -Path $short -Target $target | Out-Null
+    foreach ($name in $names) {
+        Remove-Item -Force (Join-Path $dest "$name.replaced-*") -ErrorAction SilentlyContinue
+    }
+
     $path = [Environment]::GetEnvironmentVariable('Path', 'User')
+    Write-Host "Installed dae ${version}: dae.exe, daedalus-cli.exe and dae-engine.exe in $dest"
     if (-not ($path -split ';' | Where-Object { $_ -eq $dest })) {
-        [Environment]::SetEnvironmentVariable('Path', "$path;$dest", 'User')
-        Write-Host "added $dest to your PATH; open a new terminal to use it"
+        [Environment]::SetEnvironmentVariable('Path', ("$path;$dest".TrimStart(';')), 'User')
+        Write-Host 'The folder was added to your PATH; open a new terminal to use it.'
     }
-    Write-Host "installed $target and $short"
     return 0
 }
 
-function Install-DaedalusCli([string[]]$arguments) {
+# Build-Programs builds both programs of the checkout this script is in, into a folder.
+function Build-Programs([string]$into) {
+    if (-not $PSScriptRoot) { Fail '-FromSource builds the checkout this script is in; run scripts\install.ps1 from a clone.' }
+    $source = Split-Path -Parent $PSScriptRoot
+    $manifest = Join-Path $source 'engine\Cargo.toml'
+    if (-not (Test-Path $manifest)) { Fail "$source is not the source folder of dae." }
+    $missing = @()
+    if (-not (Get-Command go -ErrorAction SilentlyContinue)) { $missing += 'Go, for the client: https://go.dev/dl' }
+    if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { $missing += 'Rust, for the engine: https://rustup.rs' }
+    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    $tools = if (Test-Path $vswhere) { & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 Microsoft.VisualStudio.Component.VC.Tools.ARM64 -requiresAny -property installationPath }
+    if (-not $tools) { $missing += 'the C++ Build Tools of Visual Studio, for the engine: https://visualstudio.microsoft.com/visual-cpp-build-tools' }
+    if ($missing) { Fail ("Building from source needs what is not here:`n  " + ($missing -join "`n  ") + "`nOr install a release, without -FromSource.") }
+    $version = (Select-String -Path $manifest -Pattern '^version = "(.*)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+    $saved = $env:CGO_ENABLED
+    try {
+        Push-Location (Join-Path $source 'engine')
+        try {
+            & cargo build --release --locked -p dae-engine
+            if ($LASTEXITCODE -ne 0) { Fail 'The engine was not built.' }
+        } finally { Pop-Location }
+        $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $source 'engine\target' }
+        Copy-Item (Join-Path $target 'release\dae-engine.exe') $into
+        $env:CGO_ENABLED = '0'
+        Push-Location $source
+        try {
+            & go build -trimpath -ldflags "-s -w -X main.version=$version" -o (Join-Path $into 'daedalus-cli.exe') ./cmd/daedalus-cli
+            if ($LASTEXITCODE -ne 0) { Fail 'The client was not built.' }
+        } finally { Pop-Location }
+    } finally { $env:CGO_ENABLED = $saved }
+}
+
+function Install-Dae([string[]]$arguments) {
     Set-StrictMode -Version 3
-    $tag = $env:DAEDALUS_CLI_TAG
-    $binary = $null
+    $usage = 'usage: install.ps1 [-Tag vX.Y.Z | -FromSource | -Files <folder>]'
+    $tag = $env:DAE_TAG
+    $files = $null
     $fromSource = $false
     for ($i = 0; $i -lt $arguments.Count; $i++) {
         switch ($arguments[$i]) {
-            '-Tag' { $i++; if ($i -ge $arguments.Count) { Fail 'usage: install.ps1 [-Tag desktop-vX.Y.Z | -FromSource | -Binary <file>]' }; $tag = $arguments[$i] }
-            '-Binary' { $i++; if ($i -ge $arguments.Count) { Fail 'usage: install.ps1 [-Tag desktop-vX.Y.Z | -FromSource | -Binary <file>]' }; $binary = $arguments[$i] }
+            '-Tag' { $i++; if ($i -ge $arguments.Count) { Fail $usage }; $tag = $arguments[$i] }
+            '-Files' { $i++; if ($i -ge $arguments.Count) { Fail $usage }; $files = $arguments[$i] }
             '-FromSource' { $fromSource = $true }
-            default { Fail 'usage: install.ps1 [-Tag desktop-vX.Y.Z | -FromSource | -Binary <file>]' }
+            default { Fail $usage }
         }
     }
+    if ($files) { return (Install-Programs (Resolve-Path $files).Path) }
 
-    if ($binary) {
-        if (-not (Test-Path $binary -PathType Leaf)) { Fail "$binary is not a file." }
-        return (Install-Binary (Resolve-Path $binary).Path)
-    }
-
-    $work = Join-Path ([IO.Path]::GetTempPath()) ("daedalus-cli-install-" + [guid]::NewGuid())
-    New-Item -ItemType Directory -Path $work | Out-Null
+    $work = Join-Path ([IO.Path]::GetTempPath()) ('dae-install-' + [guid]::NewGuid())
+    $new = Join-Path $work 'new'
+    New-Item -ItemType Directory -Path $new | Out-Null
     try {
         if ($fromSource) {
-            # The checkout this script is in; under `irm | iex` there is none.
-            if (-not $PSScriptRoot) { Fail '-FromSource builds the checkout this script is in; run scripts\install.ps1 from a clone.' }
-            $source = Split-Path -Parent $PSScriptRoot
-            if (-not (Test-Path (Join-Path $source 'cmd\daedalus-cli\main.go'))) { Fail "$source is not daedalus-cli's source folder." }
-            if (-not (Get-Command go -ErrorAction SilentlyContinue)) { Fail 'Go is needed to build from source (https://go.dev/dl); or install a release without -FromSource.' }
-            $out = Join-Path $work 'daedalus-cli.exe'
-            $env:CGO_ENABLED = '0'
-            Push-Location $source
-            try {
-                & go build -trimpath -ldflags '-s -w' -o $out ./cmd/daedalus-cli
-                if ($LASTEXITCODE -ne 0) { Fail 'go build failed.' }
-            } finally {
-                Pop-Location
-            }
-            return (Install-Binary $out)
+            # Out-Host: what a tool prints would otherwise be part of this function's result.
+            Build-Programs $new | Out-Host
+            return (Install-Programs $new)
         }
 
-        $repo = if ($env:DAEDALUS_REPO) { $env:DAEDALUS_REPO } else { 'anchor-inference/daedalus' }
-        $api = if ($env:DAEDALUS_RELEASES_API) { $env:DAEDALUS_RELEASES_API.TrimEnd('/') } else { "https://api.github.com/repos/$repo" }
-        $downloads = if ($env:DAEDALUS_DOWNLOAD_BASE) { $env:DAEDALUS_DOWNLOAD_BASE.TrimEnd('/') } else { "https://github.com/$repo/releases/download" }
-        if ($env:DAEDALUS_RELEASES_API -or $env:DAEDALUS_DOWNLOAD_BASE) {
-            Write-Host "Using a release source other than GitHub's: $api / $downloads"
+        $releases = 'https://github.com/anchor-inference/daedalus-cli/releases'
+        if ($env:DAE_RELEASES) {
+            $releases = $env:DAE_RELEASES.TrimEnd('/')
+            Write-Host "Using a release source other than GitHub's: $releases"
         }
         # Windows PowerShell 5.1 may still default to TLS 1.0, which GitHub refuses.
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        # Its progress bar makes a download many times slower.
+        $ProgressPreference = 'SilentlyContinue'
 
         # The machine's own architecture, not this PowerShell's: an x64 PowerShell under emulation on
         # an ARM machine reports AMD64 in PROCESSOR_ARCHITECTURE.
@@ -183,29 +223,28 @@ function Install-DaedalusCli([string[]]$arguments) {
         }
         $asset = "daedalus-cli-windows-$arch.zip"
 
-        if ($tag) {
-            if ($tag -notmatch '^desktop-v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') { Fail "$tag is not a desktop-vX.Y.Z tag." }
-        } else {
-            Write-Host "Looking for the newest release of $repo..."
-            $releases = Invoke-RestMethod -UseBasicParsing -Uri "$api/releases?per_page=30" -Headers @{ 'User-Agent' = 'daedalus-cli-install' }
-            $release = @($releases) |
-                Where-Object { -not (Prop $_ 'draft') -and -not (Prop $_ 'prerelease') -and "$(Prop $_ 'tag_name')" -match '^desktop-v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$' } |
-                Sort-Object { [version]($_.tag_name -replace '^desktop-v', '') } -Descending |
-                Select-Object -First 1
-            if (-not $release) { Fail "No desktop-v* release found in $repo." }
-            $tag = $release.tag_name
+        if (-not $tag) {
+            # GitHub answers releases/latest with a redirect to the newest release's page, whose last
+            # part is the tag. Invoke-WebRequest treats a redirect it may not follow as an error, and
+            # differently in each PowerShell.
+            $request = [Net.WebRequest]::Create("$releases/latest")
+            $request.Method = 'HEAD'
+            $request.AllowAutoRedirect = $false
+            try { $response = $request.GetResponse() } catch { Fail "Found no release at ${releases}: $($_.Exception.InnerException.Message)" }
+            $location = "$($response.Headers['Location'])"
+            $response.Close()
+            if ($location -notmatch '/tag/([^/]+)$') { Fail "Found no release at $releases." }
+            $tag = $Matches[1]
         }
+        if ($tag -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { Fail "$tag is not a tag such as v0.26.0." }
 
+        Write-Host "Downloading $asset of $tag..."
         $zip = Join-Path $work $asset
         $sums = Join-Path $work 'SHA256SUMS'
         $sig = "$sums.sig"
-        Write-Host "Downloading $asset from $tag..."
-        try { Invoke-WebRequest -UseBasicParsing -Uri "$downloads/$tag/$asset" -OutFile $zip } catch { Fail "$tag has no $asset, or it could not be downloaded: $($_.Exception.Message)" }
-        Invoke-WebRequest -UseBasicParsing -Uri "$downloads/$tag/SHA256SUMS" -OutFile $sums
-        try {
-            Invoke-WebRequest -UseBasicParsing -Uri "$downloads/$tag/SHA256SUMS.sig" -OutFile $sig
-        } catch {
-            if (Test-Path $sig) { Remove-Item $sig }
+        foreach ($file in $sums, $sig, $zip) {
+            $name = Split-Path -Leaf $file
+            try { Invoke-WebRequest -UseBasicParsing -Uri "$releases/download/$tag/$name" -OutFile $file } catch { Fail "$tag has no $name, or it could not be downloaded: $($_.Exception.Message)" }
         }
         $sha = [Security.Cryptography.SHA256]::Create()
         $fingerprint = -join ($sha.ComputeHash([Text.Encoding]::ASCII.GetBytes(($ReleaseKeys -join "`n"))) | ForEach-Object { $_.ToString('x2') })
@@ -213,7 +252,7 @@ function Install-DaedalusCli([string[]]$arguments) {
         Test-ReleaseSignature $tag $sums $sig $work
 
         $line = Get-Content $sums | Where-Object { $_ -match "^([0-9a-fA-F]{64})\s+\*?$([regex]::Escape($asset))$" } | Select-Object -First 1
-        if (-not $line) { Fail "SHA256SUMS does not mention $asset. Nothing was installed." }
+        if (-not $line) { Fail "SHA256SUMS does not name $asset. Nothing was installed." }
         $expected = ($line -split '\s+')[0].ToLowerInvariant()
         $stream = [IO.File]::OpenRead($zip)
         try {
@@ -222,21 +261,21 @@ function Install-DaedalusCli([string[]]$arguments) {
             $stream.Dispose()
         }
         if ($actual -ne $expected) { Fail 'The download does not match its checksum. Nothing was installed.' }
-        Write-Host 'Checksum matches.'
 
-        # Only the one file is taken out, by its exact name: nothing in the archive is unpacked by a
-        # path of its own choosing.
+        # Only the two programs are taken out, by their exact names: nothing in the archive is unpacked
+        # to a path of its own choosing.
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         $archive = [IO.Compression.ZipFile]::OpenRead($zip)
-        $exe = Join-Path $work 'daedalus-cli.exe'
         try {
-            $entry = $archive.Entries | Where-Object { $_.FullName -eq 'daedalus-cli.exe' } | Select-Object -First 1
-            if (-not $entry) { Fail "$asset holds no daedalus-cli.exe. Nothing was installed." }
-            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $exe)
+            foreach ($entry in $archive.Entries) {
+                if ('dae-engine.exe', 'daedalus-cli.exe' -ccontains $entry.FullName) {
+                    [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $new $entry.FullName))
+                }
+            }
         } finally {
             $archive.Dispose()
         }
-        return (Install-Binary $exe)
+        return (Install-Programs $new)
     } finally {
         Remove-Item -Recurse -Force -Path $work -ErrorAction SilentlyContinue
     }
@@ -245,7 +284,7 @@ function Install-DaedalusCli([string[]]$arguments) {
 $code = 1
 try {
     # One array, not splatted: every argument reaches the function's own parsing.
-    $code = @(Install-DaedalusCli ([string[]]@($args)))[-1]
+    $code = @(Install-Dae ([string[]]@($args)))[-1]
 } catch {
     Write-Host $_.Exception.Message -ForegroundColor Red
     $code = 1
