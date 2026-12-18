@@ -91,22 +91,23 @@ func TestAComponentIsInstalledWhileAConversationIsOpen(t *testing.T) {
 	}
 }
 
-func TestAConversationThatBeganWithoutComponentsTakesThemToo(t *testing.T) {
+func TestAConversationThatBeganWithoutComponentsTakesTheirTools(t *testing.T) {
 	o := withComponents(t, 10, 0)
 	if err := (feature.Config{Dir: o.ConfigDir}).Set(feature.Service, feature.Enabled, false); err != nil {
 		t.Fatal(err)
 	}
-	p, _ := start(t, o, m{"replies": m{"main": []m{says("Nothing yet."), says("There it is.")}}}, tui.StartRequest{})
-	p.send("hello")
-	p.ended()
+	p, _ := start(t, o, m{"replies": m{"main": []m{}}}, tui.StartRequest{})
+	if err := p.InstallComponent(p.ctx(), "browser"); err != nil {
+		t.Fatal(err)
+	}
+	if n := until[tui.Notice](p, nil); !strings.HasPrefix(n.Text, "Browser is installed. The agent can use it now.") {
+		t.Fatalf("%+v", n)
+	}
 	if err := p.SetComponent(p.ctx(), feature.Service, feature.Enabled, true); err != nil {
 		t.Fatal(err)
 	}
-	p.send("and now?")
-	p.ended()
-	requests := p.requests()
-	if strings.Contains(requests[0], "Schedule") || !strings.Contains(requests[1], "Schedule") {
-		t.Fatal("the tool was not announced when it came")
+	if p.tools.of("OpenPage") == nil || p.tools.of("Schedule") == nil {
+		t.Fatal("the tools are not those that are there")
 	}
 }
 

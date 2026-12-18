@@ -94,6 +94,13 @@ func TestLocalPrint(t *testing.T) {
 	if code, out, _ = dae(t, "", "sessions"); code != 0 || !strings.Contains(out, "make it") {
 		t.Fatal(code, out)
 	}
+	if code, out, _ = dae(t, "", "sessions", "--search", "make it"); code != 0 || strings.Count(out, "\n") != 3 || !strings.Contains(out, "\n    make it") {
+		t.Fatalf("%d %q", code, out)
+	}
+	if code, out, _ = dae(t, "", "sessions", "--all", "--search", "nobody said this"); code != 0 || !strings.Contains(out, "No conversation has all these words") {
+		t.Fatalf("%d %q", code, out)
+	}
+
 	code, out, errOut = dae(t, "", "-c", "-p", "again")
 	if code != 0 {
 		t.Fatal(code, out, errOut)

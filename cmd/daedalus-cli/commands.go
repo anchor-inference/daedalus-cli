@@ -223,6 +223,7 @@ func cmdSessions(args []string, stdout, stderr io.Writer) int {
 	limit := fs.Int("n", 20, "how many")
 	here := fs.Bool("here", false, "only this folder's")
 	all := fs.Bool("all", false, "those of every folder")
+	search := fs.String("search", "", "only those in which all these words were said or done")
 	if err := fs.Parse(permute(fs, args)); err != nil {
 		fmt.Fprintf(stderr, "%s sessions: %v\n", name(), err)
 		return app.ExitUsage
@@ -232,7 +233,11 @@ func cmdSessions(args []string, stdout, stderr io.Writer) int {
 	} else if !server {
 		ctx, cancel := signalContext()
 		defer cancel()
-		return localSessions(ctx, *limit, *all, stdout, stderr)
+		return localSessions(ctx, *limit, *all, *search, stdout, stderr)
+	}
+	if *search != "" {
+		fmt.Fprintf(stderr, "%s sessions: --search looks through the conversations on this machine, not through a server's\n", name())
+		return app.ExitUsage
 	}
 	e, err := setup(*g, true)
 	if err != nil {

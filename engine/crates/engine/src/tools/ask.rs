@@ -12,7 +12,7 @@ pub struct AskUser(ToolDefinition);
 
 impl AskUser {
     pub fn new() -> Self {
-        let description = "Ask the person, when the answer changes what you do and cannot be found in the files. Put everything you need to know into one call. Offer two to four options each, the one you recommend first; the person can always write an answer of their own.";
+        let description = "Ask the person and wait for the answer, when it changes what you do and cannot be found in the files. The work stands still until they answer, so leave a question you can go on without with SideQuestion instead. Put everything you need to know into one call. Offer two to four options each, the one you recommend first; the person can always write an answer of their own.";
         let schema = json!({
             "properties": {"questions": {"type": "array", "items": {
                 "type": "object",

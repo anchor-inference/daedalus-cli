@@ -18,6 +18,7 @@ use serde_json::{Map, Value, json};
 use crate::goal::Goal;
 use crate::import::Origin;
 use crate::protocol::{Event, Image, Todo};
+use crate::questions::Questions;
 use crate::tools::call_tool;
 use crate::usage::{Spent, Usage};
 
@@ -136,6 +137,13 @@ pub enum Record {
         origin: Origin,
         note: String,
     },
+    /// The questions left for the person, as they are from now on.
+    Questions {
+        questions: Questions,
+        /// The answers that were just given, as the screen shows them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        event: Option<Value>,
+    },
     /// The goal as it stands from here on, or that there is none.
     Goal {
         goal: Option<Goal>,
@@ -175,6 +183,7 @@ pub struct Checkpoint {
     screen: usize,
     log: usize,
     todos: Vec<Todo>,
+    questions: Questions,
 }
 
 #[derive(Debug, Default)]
@@ -187,6 +196,7 @@ pub struct Transcript {
     pub screen: Vec<Event>,
     pub prompts: Vec<Checkpoint>,
     pub todos: Vec<Todo>,
+    pub questions: Questions,
     pub title: String,
     pub model: String,
     pub effort: Option<String>,
@@ -275,6 +285,13 @@ impl Transcript {
                 self.screen.push(notice.clone());
                 return vec![notice];
             }
+            Record::Questions { questions, event } => {
+                self.questions.clone_from(questions);
+                let event = event.clone();
+                let event = event.map(|event| Event::new("questions.answered", event));
+                self.screen.extend(event.clone());
+                return event.into_iter().collect();
+            }
             Record::Goal { goal, note } => {
                 self.goal.clone_from(goal);
                 let note = note.clone().map(|note| Event::new("goal.note", note));
@@ -298,6 +315,7 @@ impl Transcript {
                 screen: self.screen.len(),
                 log: self.log.len(),
                 todos: self.todos.clone(),
+                questions: self.questions.clone(),
             });
         }
         self.count += 1;
@@ -409,6 +427,7 @@ impl Transcript {
         self.log.truncate(checkpoint.log);
         self.log.extend(head.iter().cloned());
         self.todos = checkpoint.todos;
+        self.questions.items = checkpoint.questions.items;
     }
 
     /// The part of the history a rewind to `prompt_id` would cut.

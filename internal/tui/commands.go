@@ -37,6 +37,7 @@ var builtins = []Command{
 	{Name: "goal", Description: "Set a goal and let the agent work until it is reached", Args: "[goal | pause | resume | clear]"},
 	{Name: "diff", Description: "Look through the changes, by file and by turn"},
 	{Name: "tasks", Description: "Look after the commands in the background", Aliases: []string{"ps", "jobs", "bashes"}},
+	{Name: "questions", Description: "Answer what the agent asked and went on without"},
 	{Name: "btw", Description: "Ask something aside, without adding it to the conversation", Args: "<question>"},
 	{Name: "init", Description: "Write an AGENTS.md that describes this project"},
 	{Name: "memory", Description: "See and change what the agent remembers, and the files of instructions"},
@@ -70,6 +71,8 @@ func (m *Model) offered(name string) bool {
 	switch name {
 	case "btw":
 		_, has = m.backend.(SideAsker)
+	case "questions":
+		_, has = m.backend.(SideQuestionKeeper)
 	case "tasks":
 		_, has = m.backend.(JobKeeper)
 	case "memory":
@@ -223,6 +226,8 @@ func (m *Model) runSlash(line string) tea.Cmd {
 		return m.goalCommand(line, args)
 	case "diff":
 		return m.openDiff()
+	case "questions":
+		return m.openQuestions(line)
 	case "tasks":
 		m.openTasks()
 	case "btw":

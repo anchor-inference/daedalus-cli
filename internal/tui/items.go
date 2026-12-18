@@ -411,6 +411,10 @@ func drawAgents(ctx renderContext, blocks []*block) []string {
 	if len(blocks) == 1 {
 		call := blocks[0].tool
 		display, arg := toolTitle(call.name, call.input, ctx.cwd)
+		if call.agent.Again {
+			// The call names the agent by an id that says nothing to a person.
+			display = firstOf(call.agent.Name, display)
+		}
 		out := []string{bullet(ctx, call) + " " + callTitle(ctx, display, arg)}
 		lines := agentLines(ctx, call, false)
 		for i, line := range lines {
@@ -463,8 +467,13 @@ func agentLines(ctx renderContext, call *toolCall, short bool) []string {
 	if d := end.Sub(call.started); d >= time.Second && !(running && call.agent.Background) {
 		parts = append(parts, formatElapsed(d))
 	}
+	if call.agent.Again {
+		parts = append([]string{"continued"}, parts...)
+	}
 	counts := strings.Join(parts, sep)
 	switch {
+	case stringArg(call.input, "agent_id") != "" && call.finished && !call.isError && call.agent.State == "":
+		return []string{t.Dim().Render("Told it while it works")}
 	case running && call.agent.Background:
 		return []string{t.Dim().Render("In the background" + sep + counts)}
 	case running:

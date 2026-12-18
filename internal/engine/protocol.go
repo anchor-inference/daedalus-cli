@@ -116,13 +116,14 @@ type OpenSession struct {
 }
 
 type OpenedSession struct {
-	Session SessionInfo  `json:"session"`
-	History []Event      `json:"history"`
-	Queue   []QueuedItem `json:"queue"`
-	Todos   []TodoItem   `json:"todos"`
-	Usage   Usage        `json:"usage"`
-	Context Context      `json:"context"`
-	Goal    *Goal        `json:"goal"`
+	Session   SessionInfo    `json:"session"`
+	History   []Event        `json:"history"`
+	Queue     []QueuedItem   `json:"queue"`
+	Todos     []TodoItem     `json:"todos"`
+	Questions []SideQuestion `json:"questions"`
+	Usage     Usage          `json:"usage"`
+	Context   Context        `json:"context"`
+	Goal      *Goal          `json:"goal"`
 	// GoalLimits are those of a goal that names none; `session.clear` leaves them out.
 	GoalLimits *GoalLimits `json:"goal_limits"`
 }
@@ -151,6 +152,8 @@ type SessionRow struct {
 	Origin *Origin `json:"origin"`
 	// Untouched is true for such a session as long as nobody went on with it.
 	Untouched bool `json:"untouched"`
+	// Pieces come with a search.
+	Pieces []FoundPiece `json:"pieces"`
 }
 
 type SentPrompt struct {
@@ -378,6 +381,33 @@ type ToolFinished struct {
 	DurationMs int64           `json:"duration_ms"`
 }
 
+// SideQuestion is one the agent left and went on without.
+type SideQuestion struct {
+	ID       string   `json:"id"`
+	Question string   `json:"question"`
+	Why      string   `json:"why"`
+	Options  []string `json:"options"`
+	At       int64    `json:"at"`
+}
+
+// SideAnswer answers one of them.
+type SideAnswer struct {
+	ID       string   `json:"id"`
+	Selected []string `json:"selected,omitempty"`
+	Text     string   `json:"text,omitempty"`
+	Decide   bool     `json:"decide,omitempty"`
+	Dismiss  bool     `json:"dismiss,omitempty"`
+}
+
+// FoundPiece is a message that fits a search, cut to the words that were looked for.
+type FoundPiece struct {
+	Message int    `json:"message"`
+	Who     string `json:"who"`
+	// Words is how many of those looked for stand in it.
+	Words int    `json:"words"`
+	Text  string `json:"text"`
+}
+
 type TodoItem struct {
 	Text       string `json:"text"`
 	ActiveText string `json:"active_text"`
@@ -406,6 +436,8 @@ type SubagentChanged struct {
 	Tokens      int    `json:"tokens"`
 	Activity    string `json:"activity"`
 	Background  bool   `json:"background"`
+	// Again is true for an agent that worked before and was sent a further message.
+	Again bool `json:"again"`
 }
 
 type Compaction struct {

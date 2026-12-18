@@ -28,11 +28,14 @@ use crate::protocol::{
     Attachment, Event, Image, OpenParams, Problem, Reason, SendMode, SendParams, SessionInfo, Todo,
     TodoStatus, ToolSpec, now_ms,
 };
+use crate::questions::{self, Questions};
 use crate::server::Engine;
 use crate::shape::Shape;
 use crate::side;
 use crate::tools::ask::AskUser;
-use crate::tools::call_tool::{self, CallTool};
+use crate::tools::call_tool::CallTool;
+use crate::tools::history::{HistoryRead, HistorySearch};
+use crate::tools::questions::{DropSideQuestion, SideQuestion};
 use crate::tools::task::{self, Task};
 use crate::tools::todo::{self, TodoWrite};
 use crate::tools::{ExtensionTool, Hand, Toolbox};
@@ -92,6 +95,7 @@ struct State {
     journal: Journal,
     /// The running turn's end, to be called by an interruption.
     running: Option<CancellationToken>,
+    run_id: String,
     /// The prompt the running turn begins with, until it is placed.
     first: Option<Queued>,
     queue: VecDeque<Queued>,
@@ -114,6 +118,8 @@ struct State {
     guard_told: String,
     date_told: String,
     announced: BTreeSet<String>,
+    /// The model knows which of its side questions wait.
+    questions_told: bool,
     /// The model knows what its answer must look like.
     shape_told: bool,
     limits: Limits,
@@ -158,6 +164,10 @@ pub struct Session {
     pub shape: Option<Shape>,
     /// The client's tools and the engine's own: the list without the extensions'.
     hands: Vec<Arc<dyn Hand>>,
+    /// The agents `Task` has made.
+    pub helpers: task::Helpers,
+    /// The engine's own tools outside the list.
+    own_aside: Vec<Arc<dyn Hand>>,
     /// The client's tools outside the list.
     aside: Mutex<Aside>,
     toolbox: Mutex<Toolbox>,
@@ -214,11 +224,12 @@ impl Session {
             hands.push(Arc::new(AskUser::new()));
         }
         hands.push(Arc::new(Task::new(&extensions.agents())));
-        let reaches = !aside.hands.is_empty()
-            || !extensions.mcp().list().is_empty()
-            || engine.has_scripted_tools();
-        if reaches {
-            hands.push(Arc::new(CallTool::new()));
+        hands.push(Arc::new(CallTool::new()));
+        let mut own_aside: Vec<Arc<dyn Hand>> =
+            vec![Arc::new(HistorySearch::new()), Arc::new(HistoryRead::new())];
+        if !params.headless {
+            own_aside.push(Arc::new(SideQuestion::new()));
+            own_aside.push(Arc::new(DropSideQuestion::new()));
         }
         let source = match (&from, cleared) {
             (_, true) => "clear",
@@ -291,13 +302,7 @@ impl Session {
             .or_else(|| described.default_effort.clone());
 
         let append = params.append_system_prompt.as_deref();
-        let system = SystemPrompt::main(
-            &header.environment,
-            &extensions,
-            append,
-            params.headless,
-            reaches,
-        );
+        let system = SystemPrompt::main(&header.environment, &extensions, append, params.headless);
         let said = transcript.history.iter();
         let said = said.filter(|message| message.role == MessageRole::User);
         let guard_told = prompt::guard_told(said.map(|message| message.text())).to_owned();
@@ -323,6 +328,8 @@ impl Session {
             system: Mutex::new(system),
             shape,
             hands,
+            helpers: task::Helpers::default(),
+            own_aside,
             aside: Mutex::new(aside),
             toolbox: Mutex::default(),
             settled: Once::new(),
@@ -331,6 +338,7 @@ impl Session {
                 transcript,
                 journal,
                 running: None,
+                run_id: String::new(),
                 first: None,
                 queue: VecDeque::new(),
                 notes: Vec::new(),
@@ -346,6 +354,7 @@ impl Session {
                 guard_told,
                 date_told: date,
                 announced: BTreeSet::new(),
+                questions_told: false,
                 shape_told: false,
                 limits: Limits::new(&params),
                 closing: None,
@@ -385,6 +394,18 @@ impl Session {
                 let text = prompt::imported(&imported.origin.name);
                 state.notes.push(Note {
                     text,
+                    event: None,
+                    wakes: false,
+                });
+            }
+            // The program ended between an answer and the agent's next request. It goes with the next
+            // message: somebody who opens a conversation has not asked for a turn yet.
+            let replied = state.transcript.questions.items.iter();
+            let replied = replied.filter(|it| it.reply.is_some()).cloned();
+            let replied: Vec<_> = replied.collect();
+            if !replied.is_empty() {
+                state.notes.push(Note {
+                    text: questions::answers_told(&replied),
                     event: None,
                     wakes: false,
                 });
@@ -525,6 +546,7 @@ impl Session {
             "history": state.transcript.screen,
             "queue": queue_of(&state),
             "todos": state.transcript.todos,
+            "questions": open_questions(&state.transcript.questions),
             "usage": state.transcript.usage,
             "context": context,
             "goal": self.goal_of(&state),
@@ -563,6 +585,65 @@ impl Session {
         self.keep(&mut state, Record::Todos { items });
     }
 
+    /// The title and every message of a kept conversation; `this` is the present one, which has more
+    /// in it than the model is still sent.
+    pub fn log_of(&self, id: &str) -> Result<(String, Messages), Problem> {
+        if id == "this" || id == self.id {
+            let state = self.state.lock().unwrap();
+            return Ok((state.transcript.title.clone(), state.transcript.log.clone()));
+        }
+        let found = Journal::look(&self.engine.data_dir, id)?;
+        Ok((found.title, found.log))
+    }
+
+    /// Leave the person a question that does not stop the turn, and give back its name.
+    pub fn ask_aside(
+        &self,
+        question: &str,
+        why: &str,
+        options: &[String],
+    ) -> Result<String, String> {
+        let mut state = self.state.lock().unwrap();
+        let mut questions = state.transcript.questions.clone();
+        let id = questions.ask(question, why, options, &state.run_id, now_ms())?;
+        self.keep_questions(&mut state, questions, None);
+        Ok(id)
+    }
+
+    /// The agent takes questions back.
+    pub fn drop_questions(&self, ids: &[String]) -> Result<String, String> {
+        let mut state = self.state.lock().unwrap();
+        let mut questions = state.transcript.questions.clone();
+        let said = questions.withdraw(ids)?;
+        self.keep_questions(&mut state, questions, None);
+        Ok(said)
+    }
+
+    /// The person answers: the agent reads it at its next request, or begins a turn for it.
+    pub fn answer_questions(&self, answers: &[questions::Answer]) -> Result<Value, Problem> {
+        let mut state = self.state.lock().unwrap();
+        let mut questions = state.transcript.questions.clone();
+        let answered = questions.answer(answers).map_err(Problem::invalid)?;
+        self.keep_questions(&mut state, questions, questions::answers_shown(&answered));
+        let open = open_questions(&state.transcript.questions);
+        let wakes = questions::wake(&answered);
+        self.told(&mut state, questions::answers_told(&answered), None, wakes);
+        Ok(json!({"questions": open}))
+    }
+
+    /// `shown` are the answers just given, for the screen.
+    fn keep_questions(&self, state: &mut State, questions: Questions, shown: Option<Value>) {
+        let record = Record::Questions {
+            questions,
+            event: shown,
+        };
+        for event in self.keep(state, record) {
+            self.emit(&event.kind, event.payload);
+        }
+        let open = open_questions(&state.transcript.questions);
+        self.emit("questions.changed", json!({"items": open}));
+    }
+
     /// Where long outputs are kept; nowhere for a session that leaves no trace.
     pub fn outputs(&self) -> Option<PathBuf> {
         (!self.ephemeral).then(|| self.state.lock().unwrap().journal.outputs())
@@ -570,7 +651,8 @@ impl Session {
 
     /// The tools there are beside the model's list.
     pub fn deferred(&self) -> Vec<Arc<dyn Hand>> {
-        let mut tools = self.aside.lock().unwrap().hands.clone();
+        let mut tools = self.own_aside.clone();
+        tools.extend(self.aside.lock().unwrap().hands.iter().cloned());
         tools.extend(self.brought_by_extensions(false));
         tools
     }
@@ -578,12 +660,6 @@ impl Session {
     /// Put other tools in the place of the client's outside the list: one was installed, or
     /// switched off. The next message announces those that are new.
     pub fn set_tools(&self, mut tools: Vec<ToolSpec>) -> Result<(), Problem> {
-        let listed = |hand: &Arc<dyn Hand>| hand.definition().name == call_tool::NAME;
-        if !self.hands.iter().any(listed) {
-            let text =
-                "this conversation began without tools outside its list, and has no way to them";
-            return Err(Problem::invalid(text));
-        }
         tools.retain(|spec| spec.deferred);
         *self.aside.lock().unwrap() = Aside::new(tools)?;
         Ok(())
@@ -626,7 +702,8 @@ impl Session {
 
     /// The tool of this name outside the list.
     pub fn reach(&self, name: &str) -> Option<Arc<dyn Hand>> {
-        let own = self.aside.lock().unwrap().hands.clone();
+        let mut own = self.own_aside.clone();
+        own.extend(self.aside.lock().unwrap().hands.iter().cloned());
         if let Some(tool) = own.into_iter().find(|tool| tool.definition().name == name) {
             return Some(tool);
         }
@@ -889,6 +966,8 @@ impl Session {
         self.history_changed(&mut state, "rewind");
         self.goal_rewound(&mut state);
         self.emit("todos.changed", json!({"items": state.transcript.todos}));
+        let open = open_questions(&state.transcript.questions);
+        self.emit("questions.changed", json!({"items": open}));
         Ok(json!({"session": self.info_of(&state), "history": state.transcript.screen}))
     }
 
@@ -901,6 +980,7 @@ impl Session {
 
     fn forget_told(&self, state: &mut State) {
         state.announced.clear();
+        state.questions_told = false;
         state.shape_told = false;
         state.pursuit.told = false;
         self.extensions.forget_touched();
@@ -1046,15 +1126,25 @@ impl Session {
     /// A headless session begins no turn by itself unless a goal runs: whoever runs it counts one for
     /// each message, and would take the answer of such a turn for that of the next.
     pub fn tell(&self, text: String, event: Option<(&'static str, Value)>) {
-        let mut state = self.state.lock().unwrap();
-        state.notes.push(Note {
-            text,
-            event,
-            wakes: true,
-        });
-        let begins = !self.headless || self.goal_runs(&state);
+        self.told(&mut self.state.lock().unwrap(), text, event, true);
+    }
+
+    /// Tell the model something with the next message, which this is no reason for.
+    pub fn remark(&self, text: String) {
+        self.told(&mut self.state.lock().unwrap(), text, None, false);
+    }
+
+    fn told(
+        &self,
+        state: &mut State,
+        text: String,
+        event: Option<(&'static str, Value)>,
+        wakes: bool,
+    ) {
+        state.notes.push(Note { text, event, wakes });
+        let begins = wakes && (!self.headless || self.goal_runs(state));
         if state.running.is_none() && begins && !self.closed.is_cancelled() {
-            self.start(&mut state, None);
+            self.start(state, None);
         }
     }
 
@@ -1143,6 +1233,7 @@ impl Session {
         let run_id = new_id();
         let cancel = self.closed.child_token();
         state.running = Some(cancel.clone());
+        state.run_id.clone_from(&run_id);
         state.first = first;
         state.turn = Usage::default();
         state.brought = Arc::default();
@@ -1229,6 +1320,20 @@ impl Session {
             }
         }
         self.emit("turn.ended", payload);
+        // The end of the program ends the turn as well, but the questions wait for the person then.
+        if end == End::Interrupted && !self.closed.is_cancelled() {
+            let mut questions = state.transcript.questions.clone();
+            let gone = questions.withdraw_run(run_id);
+            if !gone.is_empty() {
+                let ids: Vec<String> = gone.iter().map(|it| format!("[{}]", it.id)).collect();
+                let text = format!(
+                    "The person stopped the turn, so the side questions you asked in it were taken back: {}.",
+                    ids.join(", ")
+                );
+                self.keep_questions(&mut state, questions, None);
+                self.told(&mut state, text, None, false);
+            }
+        }
         self.goal_turn_ended(&mut state, &end);
         drop(state);
         // After a failure the same would happen to the next message: it waits for the person.
@@ -1296,6 +1401,25 @@ impl Session {
             if let Some((kind, payload)) = note.event {
                 self.emit(kind, payload);
             }
+        }
+        if state
+            .transcript
+            .questions
+            .items
+            .iter()
+            .any(|it| it.reply.is_some())
+        {
+            // Their answers are among the notes just told.
+            let mut questions = state.transcript.questions.clone();
+            questions.items.retain(|it| it.reply.is_none());
+            let record = Record::Questions {
+                questions,
+                event: None,
+            };
+            self.keep(state, record);
+        }
+        if !std::mem::replace(&mut state.questions_told, true) {
+            facts.extend(state.transcript.questions.told());
         }
         let open = state
             .transcript
@@ -1928,6 +2052,17 @@ fn with_fill(mut payload: Value, (used, window): (i64, i64)) -> Value {
     payload["context_used"] = json!(used);
     payload["context_window"] = json!(window);
     payload
+}
+
+/// The questions that wait, as the client reads them.
+fn open_questions(questions: &Questions) -> Vec<Value> {
+    let open = questions.open();
+    open.map(|it| {
+        json!({
+            "id": it.id, "question": it.question, "why": it.why, "options": it.options, "at": it.at,
+        })
+    })
+    .collect()
 }
 
 /// The request for a last answer, when a limit of the run or of the goal is reached.

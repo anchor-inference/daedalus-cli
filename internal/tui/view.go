@@ -825,6 +825,9 @@ func (m *Model) footerRow() string {
 	if label := m.jobsLabel(); label != "" {
 		parts = append(parts, t.Dim().Render(label), t.Dim().Render("↓ to manage"))
 	}
+	if waiting := m.asides.label(); waiting != "" {
+		parts = append(parts, t.Fg(t.Palette.Suggestion).Render(waiting)+t.Dim().Render(" in /questions"))
+	}
 	switch {
 	case m.shell:
 		parts = append(parts, t.Dim().Render("esc to leave"))
