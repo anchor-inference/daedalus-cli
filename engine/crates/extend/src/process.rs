@@ -173,6 +173,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
     fn alive(pid: &str) -> bool {
         // A killed child may still be a zombie of the process that adopts it.
         std::fs::read_to_string(format!("/proc/{pid}/stat"))

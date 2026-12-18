@@ -68,6 +68,8 @@ func Newer(a, b string) bool { return semver.Compare("v"+a, "v"+b) > 0 }
 // Newest is the version of the latest release. GitHub answers `latest` with a redirect to the
 // release's tag, which needs no API and so has no hourly limit to run into.
 func (s *Source) Newest(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodHead, s.url+"/latest", nil)
 	if err != nil {
 		return "", err
