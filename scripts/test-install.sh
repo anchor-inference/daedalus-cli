@@ -54,7 +54,9 @@ terminals() {
     # Into a file: what a system's own profile may leave running would keep a pipe open.
     # shellcheck disable=SC2086 # the options are words
     env -i HOME="$HOME" PATH="$start" TERM=dumb "$shell" ${how#* } -c "cd /; command -v dae; dae --version" >"$home/said" 2>"$home/problems" </dev/null || true
-    if [ "$(tail -n 2 "$home/said" | head -n 1)" != "$1/dae" ] || ! tail -n 1 "$home/said" | grep -q '^dae [0-9]'; then
+    found=$(tail -n 2 "$home/said" | head -n 1)
+    # By where it leads: Fedora's /usr/local/sbin is a link to bin.
+    if [ "$(cd "$(dirname "$found")" && pwd -P)/${found##*/}" != "$(cd "$1" && pwd -P)/dae" ] || ! tail -n 1 "$home/said" | grep -q '^dae [0-9]'; then
       cat "$home/said" "$home/problems"
       fail "a new $how does not find $1/dae"
     fi
