@@ -21,14 +21,14 @@ require (
 	// A pty: the one the side channels' commands run in, and the one the interface's tests run the
 	// program in.
 	github.com/creack/pty v1.1.24
+	// Which of two versions is the newer one.
+	golang.org/x/mod v0.44.0
 	// Windows: the pseudoconsole, job objects and access lists the side channels need, which the
 	// standard library leaves out.
 	golang.org/x/sys v0.48.0
 	// The pairing QR code printed in the terminal.
 	rsc.io/qr v0.2.0
 )
-
-require golang.org/x/mod v0.44.0
 
 require (
 	github.com/aymerick/douceur v0.2.0 // indirect
