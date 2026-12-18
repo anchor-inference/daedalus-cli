@@ -537,7 +537,7 @@ impl Extensions {
             ("DAEDALUS_PROJECT_DIR", &project),
         ];
         if let Some(origin) = &skill.origin {
-            let own = origin.variables.iter().take(2);
+            let own = origin.places().iter();
             variables.extend(own.map(|(name, value)| (&**name, &**value)));
         }
         let values = Values {

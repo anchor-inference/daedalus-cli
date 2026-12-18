@@ -70,13 +70,17 @@ Errors use JSON-RPC's `error` with a `code`, a `message` a person can read, and 
 | `command.run` | `{session_id, name, args, client_id}` → `{}`: expands a custom command or a skill into a prompt and sends it. Commands it holds run as `Bash` calls of the client before it answers. A skill that asks for a conversation of its own runs as a subagent at the start of the turn |
 | `hook.run` | `{session_id, event: "PermissionRequest" \| "Notification", tool_name?, tool_input?, message?, title?, notification_type?}` → `{decision?: "allow" \| "deny", message?, input?}`: the hooks of a moment only the client sees, a question put to the person. It asks before it draws the question |
 | `agents.list`, `hooks.list`, `memory.files` | `{session_id}` → what is loaded and from which file |
-| `skills.list` | `{session_id}` → `{skills: [{name, description, scope, path, enabled, typed}]}`: those that are switched off too. `typed` is false for one that only the model starts |
-| `skills.set_enabled` | `{session_id, name, enabled}` → `{}`: kept per folder. One that is off is not listed for the model, is not in `commands.list` and does not start. The list in the system prompt of a running session stays as it is |
+| `skills.list` | `{session_id}` → `{skills: [{name, description, scope, path, package, enabled, typed}]}`: those that are switched off too. `typed` is false for one that only the model starts, `package` names the one that brought it |
+| `skills.set_enabled` | `{session_id, name, enabled}` → `{}`: kept for all folders when the skill is the person's, comes with `dae` or with a package, and per folder when it is the project's. One that is off is not listed for the model, is not in `commands.list` and does not start. The list in the system prompt of a running session stays as it is |
+| `extensions.reload` | `{session_id}` → `{}`: reads skills, commands, agents and packages again, with the hooks and MCP servers of packages. The next request tells the model what is new; the beginning of the conversation stays as it is |
 | `mcp.list` | `{session_id}` → `{servers: [{name, scope, state, tools, error?, needs_auth}]}` |
 | `mcp.restart`, `mcp.set_enabled`, `mcp.login` | `{session_id, name}`, with `enabled` for the second, kept per folder. `mcp.login` → `{url}`: the client opens it; the engine waits for the browser to come back on a loopback address and reports by `mcp.changed` |
 | `btw.ask` | `{session_id, text}` → `{text}`: a side question answered from the conversation and not added to it |
 | `prompt.suggest` | `{session_id}` → `{text}`: the prompt the person probably types next, asked of the small model after a turn with the end of it alone. Empty when none is likely, in a `headless` session, when a model's price is not known, and when the request would cost more than a fiftieth of the turn. Its cost counts in the session's usage |
 | `shutdown` | → `{}`, then the process exits |
+
+The methods of skills, commands, agents, hooks and MCP servers answer without a conversation too: they then take
+`{cwd, trusted}` in the place of `session_id`.
 
 `$/cancel {id}` as a notification cancels a request in flight, in either direction; the cancelled
 request is answered with the reason `cancelled` by whoever was working on it, and the canceller

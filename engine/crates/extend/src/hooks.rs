@@ -789,12 +789,15 @@ impl Hooks {
                 shell,
             } => {
                 let (program, args) = self.command(command, args.as_deref(), shell.as_deref());
-                // First, so that what the person set outweighs the defaults of a package.
-                let mut env = handler
-                    .origin
-                    .as_ref()
-                    .map(|it| it.variables.clone())
-                    .unwrap_or_default();
+                let mut env = Vec::new();
+                if let Some(origin) = &handler.origin {
+                    env.extend_from_slice(origin.places());
+                    // What the person set outweighs the defaults of a package.
+                    for (name, value) in origin.defaults() {
+                        let value = self.env.get(name).unwrap_or(value);
+                        env.push((name.clone(), value.to_owned()));
+                    }
+                }
                 env.extend(self.variables.iter().cloned());
                 // Nobody is there to answer a question a command asks in a terminal.
                 env.push(("GIT_TERMINAL_PROMPT".to_owned(), "0".to_owned()));

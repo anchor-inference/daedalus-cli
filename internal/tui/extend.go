@@ -164,7 +164,7 @@ func (m *Model) openPackages() tea.Cmd {
 		return nil
 	}
 	sep := " " + m.theme.Glyphs.Separator + " "
-	p := &picker{title: "Packages", loading: true, empty: "None yet. A package is a repository with skills, agents, commands, hooks or MCP servers, such as a plugin for Claude Code. Press i to install one.",
+	p := &picker{title: "Packages", loading: true, empty: "None yet. i installs one: a repository with skills, commands or hooks, as for Claude Code.",
 		footer: "space on or off" + sep + "i install" + sep + "u update" + sep + "d remove" + sep + "esc to close"}
 	m.dialog = p
 	p.loaded = func(m *Model, p *picker, data any) {

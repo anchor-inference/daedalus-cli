@@ -64,7 +64,7 @@ func (b *Backend) EnableSkill(ctx context.Context, name string, enabled bool) er
 // PackageInfo is an installed package as the screen and the command line show it.
 func PackageInfo(p *packages.Package) tui.PackageInfo {
 	from := p.Source.String()
-	if p.Plugin != "" {
+	if p.Plugin != "" && p.Plugin != p.Name {
 		from += ", " + p.Plugin
 	}
 	return tui.PackageInfo{Name: p.Name, Description: p.Description, Version: p.Ref(), From: from, Contents: p.Contents(), Runs: p.Runs(),

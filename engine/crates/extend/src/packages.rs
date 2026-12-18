@@ -22,7 +22,8 @@ pub(crate) struct Package {
     enabled: bool,
     root: PathBuf,
     data: PathBuf,
-    /// Variables for what it runs: the defaults of the settings it asks for.
+    /// Variables for what it runs: the defaults of the settings it asks for. What the person has set
+    /// themselves, in `env` of their configuration or in their environment, counts for more.
     env: Map<String, Value>,
     pub skills: Vec<Part>,
     pub commands: Vec<Part>,
@@ -116,10 +117,10 @@ impl Package {
     pub(crate) fn servers(&self) -> Vec<(String, ServerConfig)> {
         let origin = self.origin();
         let server = |(name, entry): (&String, &Value)| {
-            let name = format!("plugin:{}:{name}", self.name);
+            let name = origin.server_name(name);
             let mut server = ServerConfig::read(&name, &origin.placed(entry), Scope::Package);
             if let Transport::Stdio { env, .. } = &mut server.transport {
-                for (name, value) in &origin.variables {
+                for (name, value) in origin.places() {
                     if !env.iter().any(|(it, _)| it == name) {
                         env.push((name.clone(), value.clone()));
                     }
@@ -132,6 +133,21 @@ impl Package {
 }
 
 impl Origin {
+    /// The name of one of its servers, as Claude Code gives it.
+    pub(crate) fn server_name(&self, name: &str) -> String {
+        format!("plugin:{}:{name}", self.package)
+    }
+
+    /// The package's folder and the one for what it keeps.
+    pub(crate) fn places(&self) -> &[(String, String)] {
+        &self.variables[..2]
+    }
+
+    /// The defaults of its settings.
+    pub(crate) fn defaults(&self) -> &[(String, String)] {
+        &self.variables[2..]
+    }
+
     /// The name something of the package goes by: two packages may each have a `review`.
     pub(crate) fn named(&self, name: &str) -> String {
         format!("{}:{name}", self.package)
@@ -140,7 +156,7 @@ impl Origin {
     /// `${CLAUDE_PLUGIN_ROOT}` and `${CLAUDE_PLUGIN_DATA}` put in.
     pub(crate) fn place(&self, text: &str) -> String {
         let mut text = text.to_owned();
-        for (name, value) in self.variables.iter().take(2) {
+        for (name, value) in self.places() {
             text = text.replace(&format!("${{{name}}}"), value);
         }
         text
@@ -196,7 +212,7 @@ mod tests {
             "hooks": {"Stop": [{"hooks": [{"type": "command",
                 "command": "printf '{\"systemMessage\": \"%s %s\"}' \"$CLAUDE_PLUGIN_OPTION_TONE\" \"${CLAUDE_PLUGIN_ROOT##*/}\""}]}]},
             "mcp_servers": {
-                "db": {"command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/server.js"]},
+                "db": {"command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/server.js", "${CLAUDE_PLUGIN_OPTION_TONE}"]},
                 "far": {"type": "http", "url": "https://example.com/mcp", "headers": {"x": "${ANTHROPIC_API_KEY}"}},
             },
         }]});
@@ -256,7 +272,8 @@ mod tests {
         let Transport::Stdio { args, env, .. } = &db.transport else {
             panic!("not a program");
         };
-        assert_eq!(args, &[format!("{}/server.js", root.display())]);
+        let script = format!("{}/server.js", root.display());
+        assert_eq!(args, &[script, "calm".to_owned()]);
         assert!(env.iter().any(|(name, _)| name == "CLAUDE_PLUGIN_DATA"));
     }
 
@@ -281,6 +298,32 @@ mod tests {
         assert!(extensions.skills().is_empty() && extensions.agent("tools:judge").is_none());
         assert!(!extensions.hooks().any(Event::Stop));
         assert!(extensions.mcp().list().is_empty());
+    }
+
+    #[tokio::test]
+    async fn what_the_person_set_outweighs_a_default() {
+        let folder = Folder::new();
+        install(&folder, true);
+        let tone = "CLAUDE_PLUGIN_OPTION_TONE";
+        for from_config in [true, false] {
+            let mut roots = folder.roots("repo");
+            if from_config {
+                let settings = json!({"env": {tone: "loud"}});
+                folder.write("config/config.json", &settings.to_string());
+            } else {
+                folder.write("config/config.json", "{}");
+                roots.env = [(tone, "loud")].into_iter().collect();
+            }
+            let extensions = Extensions::load(roots, true);
+            let told = stopped(&extensions).await;
+            assert_eq!(told, [Some("loud abc".to_owned())], "{from_config}");
+            let servers = &extensions.config().mcp_servers;
+            let Transport::Stdio { args, env, .. } = &servers[0].transport else {
+                panic!("not a program");
+            };
+            assert_eq!(args[1], "loud");
+            assert!(env.contains(&(tone.to_owned(), "loud".to_owned())));
+        }
     }
 
     #[test]

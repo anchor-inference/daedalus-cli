@@ -333,4 +333,4 @@ Fix: If challenges matter, discuss them seriously. If they don't, skip them. Don
 
 ---
 
-Sources: the trope entries are adapted from the ai-writing-tropes skill in [Xe/site](https://github.com/Xe/site) (zlib, Christine Dodrill; see LICENSE-tropes), sourced from [tropes.fyi](https://tropes.fyi), and from Wikipedia's [Signs of AI writing](https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing) (CC BY-SA 4.0). Both altered here: merged, condensed, and reorganized.
+Sources: the trope entries are adapted from the ai-writing-tropes skill in [Xe/site](https://github.com/Xe/site) (zlib, Christine Dodrill; see LICENSE-tropes), sourced from [tropes.fyi](https://tropes.fyi), and from Wikipedia's [Signs of AI writing](https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing) (CC BY-SA 4.0). Both altered here: merged, condensed, and reorganized. This file is under CC BY-SA 4.0, as Wikipedia asks of what is made from it.

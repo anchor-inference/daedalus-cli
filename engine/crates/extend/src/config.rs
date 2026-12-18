@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::hooks::HookTable;
-use crate::mcp::ServerConfig;
+use crate::mcp::{ServerConfig, Transport};
 use crate::packages::Package;
 use crate::roots::{Notice, Roots, Scope, folders};
 use crate::web::WebConfig;
@@ -219,15 +219,30 @@ pub(crate) fn load(roots: &Roots, trusted: bool, packages: &[Package]) -> Loaded
     let project_dir = project_dir.unwrap_or_else(|| folders[0].clone());
     let project = project_dir.to_string_lossy();
     // Last, because `env` of any layer may name what an earlier layer's server asks for.
+    let env = &config.env;
+    let set = |name: &str| env.get(name).map(String::as_str).or(roots.env.get(name));
     for server in &mut config.mcp_servers {
-        server.expand(|name| {
-            config
-                .env
-                .get(name)
-                .map(String::as_str)
-                .or(roots.env.get(name))
-                .or((name == "CLAUDE_PROJECT_DIR").then_some(&*project))
+        let mut origins = packages.iter().map(Package::origin);
+        let origin = origins.find(|it| {
+            server.scope == Scope::Package && server.name.starts_with(&it.server_name(""))
         });
+        let defaults = origin.as_ref().map_or(&[][..], |it| it.defaults());
+        let default = |name: &str| {
+            let found = defaults.iter().find(|it| it.0 == name);
+            found.map(|it| it.1.as_str())
+        };
+        server.expand(|name| {
+            set(name)
+                .or((name == "CLAUDE_PROJECT_DIR").then_some(&*project))
+                .or_else(|| default(name))
+        });
+        if let Transport::Stdio { env, .. } = &mut server.transport {
+            for (name, value) in defaults {
+                if !env.iter().any(|it| it.0 == *name) {
+                    env.push((name.clone(), set(name).unwrap_or(value).to_owned()));
+                }
+            }
+        }
     }
     drop(project);
     Loaded {
