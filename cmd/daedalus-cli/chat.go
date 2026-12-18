@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -178,8 +179,15 @@ func cmdMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	if c.print && !messages && !isTerminal(stdin) {
 		// Piped input is the prompt, or context for it, as `cat log | dae -p "why?"`.
-		piped, _ := io.ReadAll(io.LimitReader(stdin, 4<<20))
-		if text := strings.TrimSpace(string(piped)); text != "" {
+		wait := time.Duration(0)
+		if strings.TrimSpace(prompt) != "" {
+			wait = stdinWait
+		}
+		piped, heard := readPiped(stdin, wait)
+		if !heard {
+			fmt.Fprintf(stderr, "%s: nothing came on stdin in %s, going on without it (close it with < /dev/null)\n", name(), wait)
+		}
+		if text := strings.TrimSpace(piped); text != "" {
 			if prompt == "" {
 				prompt = text
 			} else {
@@ -288,4 +296,29 @@ func usesServer(g globals) (bool, error) {
 		return true, nil
 	}
 	return cfg.Start == "server", nil
+}
+
+// stdinWait is how long -p waits for the first byte of piped input when it already has a prompt.
+const stdinWait = 3 * time.Second
+
+// readPiped reads what is piped in, to its end. With a wait, input that has not begun by then is given
+// up and heard is false: a program that starts this one often leaves it a pipe or a socket nobody will
+// write to or close, and waiting for its end would hang the run for good. Input that has begun is
+// always read whole. The abandoned read ends with the process.
+func readPiped(stdin io.Reader, wait time.Duration) (text string, heard bool) {
+	in := bufio.NewReader(io.LimitReader(stdin, 4<<20))
+	if wait > 0 {
+		begun := make(chan struct{})
+		go func() {
+			_, _ = in.Peek(1)
+			close(begun)
+		}()
+		select {
+		case <-begun:
+		case <-time.After(wait):
+			return "", false
+		}
+	}
+	all, _ := io.ReadAll(in)
+	return string(all), true
 }
