@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -108,7 +109,7 @@ const stale = time.Minute
 
 func (s *signIn) lock(ctx context.Context) (func(), error) {
 	path := filepath.Join(s.dir, "chatgpt.lock")
-	for {
+	for denied := 0; ; {
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err == nil {
 			_ = f.Close()
@@ -118,10 +119,13 @@ func (s *signIn) lock(ctx context.Context) (func(), error) {
 		switch {
 		case statErr == nil && time.Since(st.ModTime()) > stale:
 			_ = os.Remove(path)
-		case !errors.Is(err, os.ErrExist) && statErr != nil && !errors.Is(statErr, os.ErrNotExist):
-			return nil, err
-		case !errors.Is(err, os.ErrExist) && errors.Is(statErr, os.ErrNotExist):
-			// Nothing is there and nothing can be made there: waiting would not change it.
+		case errors.Is(err, os.ErrExist):
+		case runtime.GOOS == "windows" && errors.Is(err, os.ErrPermission) && denied < 25:
+			// Windows refuses a name whose file is just being removed, as it refuses a folder one may not
+			// write to. The first is over in a moment, so five seconds tell them apart.
+			denied++
+		default:
+			// Nothing can be made there, and waiting would not change it.
 			return nil, err
 		}
 		select {
