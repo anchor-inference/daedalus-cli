@@ -39,6 +39,19 @@ func TestReadOnlyCommands(t *testing.T) {
 		"git -c color.ui=never --no-pager diff --stat",
 		"wc -l < a.txt",
 		"date +%s",
+		"date -d 20260101 +%s",
+		"sed -n '$p' a.go",
+		`echo "$((3 * 4))" $'a\tb' "it\'s ${f%.go} ${#f} ${f:-x} ${f:0:3} ${a[@]}"`,
+		`while read -r -p "> " line; do echo "$line"; done < a.txt`,
+		`[ "$a" = "$b" ] && [ -n "$c" ] || [[ $d == x* ]]`,
+		"set -euo pipefail; ls",
+		"nice -n 5 timeout -k 1 5s env -u FOO LANG=C ls",
+		"bash -o pipefail -c 'ls | head'",
+		"x=$(cat <<'EOF'\nit's ) done\nEOF\n); echo \"$x\"",
+		"rg '$foo' src # it's a comment",
+		"go list -deps ./...",
+		"git log -p --since=yesterday | rg -- '-O'",
+		"unset x; export FOO=1; printf '%s' x",
 	}
 	for _, c := range readOnly {
 		if !ReadOnlyCommand(c) {

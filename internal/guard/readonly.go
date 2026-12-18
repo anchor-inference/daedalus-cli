@@ -3,6 +3,7 @@ package guard
 import (
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -41,8 +42,7 @@ var shellWords = map[string]bool{
 // harmless are builtins and programs that change nothing whatever their arguments.
 var harmless = map[string]bool{
 	":": true, "true": true, "false": true, "exit": true, "return": true, "break": true, "continue": true,
-	"shift": true, "cd": true, "pwd": true, "echo": true, "printf": true, "test": true, "[": true, "[[": true, "]]": true,
-	"set": true, "read": true, "wait": true, "unset": true,
+	"shift": true, "cd": true, "pwd": true, "echo": true, "]]": true,
 	"ls": true, "cat": true, "head": true, "tail": true, "wc": true, "grep": true, "egrep": true, "fgrep": true,
 	"which": true, "type": true, "whoami": true, "id": true,
 	"uname": true, "printenv": true, "stat": true, "du": true, "df": true,
@@ -62,20 +62,20 @@ var gitReads = map[string]bool{
 	"help": true, "rev-list": true, "show-ref": true, "check-ignore": true,
 }
 
-func programReadOnly(words []string, depth int) bool {
-	prog := path.Base(words[0])
-	if prog != words[0] && !systemProgram(words[0]) {
+func programReadOnly(words []token, depth int) bool {
+	name := words[0].text
+	prog := path.Base(name)
+	if prog != name && !systemProgram(name) {
 		// ./ls is whatever somebody called ls.
 		return false
 	}
-	args := words[1:]
-	if optionSensitive[prog] {
+	args := make([]string, len(words)-1)
+	for i, w := range words[1:] {
+		args[i] = w.text
 		// These programs have an option that writes or runs something. One spelt by an expansion
 		// (`$x`, `-{o,u}`) is not there to be read.
-		for _, a := range args {
-			if strings.HasPrefix(a, "$") || strings.HasPrefix(a, "{") || strings.HasPrefix(a, "-") && strings.ContainsAny(a, "${*?[") {
-				return false
-			}
+		if optionSensitive[prog] && (w.lead || w.loose || strings.HasPrefix(w.text, "{") || strings.HasPrefix(w.text, "-") && (w.live || strings.ContainsAny(w.text, "{*?["))) {
+			return false
 		}
 	}
 	has := func(prefixes ...string) bool {
@@ -99,8 +99,11 @@ func programReadOnly(words []string, depth int) bool {
 	}
 	operands := func() int {
 		n := 0
-		for _, a := range args {
-			if !strings.HasPrefix(a, "-") {
+		for i, a := range args {
+			if a == "--" {
+				return n + len(args) - i - 1
+			}
+			if !strings.HasPrefix(a, "-") || a == "-" {
 				n++
 			}
 		}
@@ -109,15 +112,9 @@ func programReadOnly(words []string, depth int) bool {
 	switch prog {
 	case "env", "timeout", "nice", "time":
 		// They run the rest as a command of its own.
-		if prog == "env" && (short("S") || has("--s")) {
-			return false // `env -S 'rm x'` hides a whole command in one option
-		}
-		rest := args
-		for len(rest) > 0 && (strings.HasPrefix(rest[0], "-") || isAssignment(rest[0]) || (prog == "timeout" && isDuration(rest[0]))) {
-			if isAssignment(rest[0]) && steers(rest[0]) {
-				return false
-			}
-			rest = rest[1:]
+		rest, ok := wrapped(prog, words[1:])
+		if !ok {
+			return false
 		}
 		if len(rest) == 0 {
 			return prog == "env"
@@ -127,42 +124,39 @@ func programReadOnly(words []string, depth int) bool {
 		if len(args) > 0 && (args[0] == "-v" || args[0] == "-V") {
 			return true
 		}
-		return len(args) > 0 && !strings.HasPrefix(args[0], "-") && programReadOnly(args, depth)
-	case "export", "local":
-		for _, a := range args {
-			if isAssignment(a) && steers(a) {
-				return false
-			}
-		}
-		return true
+		return len(args) > 0 && !strings.HasPrefix(args[0], "-") && programReadOnly(words[1:], depth)
+	case "export", "local", "unset", "read", "set", "wait", "printf", "test", "[", "[[":
+		return builtinReadOnly(prog, words[1:])
 	case "rg":
 		return !has("--pre", "--hostname-bin")
 	case "tree":
-		return !short("o")
+		return !short("o") && !short("R") // -R writes a 00Tree.html into every folder
 	case "date":
+		for i, a := range args {
+			// A bare row of digits is the time to set the clock to.
+			if strings.Trim(a, "0123456789.") == "" && (i == 0 || !strings.HasPrefix(args[i-1], "-")) {
+				return false
+			}
+		}
 		return !short("s") && !has("--s")
 	case "hostname":
 		return operands() == 0 && !has("-F", "--file", "-b")
 	case "file":
-		return !short("C") && !has("--compile")
+		return !short("C") && !has("--co")
 	case "xxd":
 		return !short("r") && operands() <= 1
 	case "base64":
-		return !has("-o", "--output") // macOS writes to a file with -o
+		return !short("o") && !has("--o") // macOS writes to a file with -o
 	case "bash", "sh", "zsh", "dash":
-		for i, a := range args {
-			if a == "-c" && i+1 < len(args) {
-				return readOnly(args[i+1], depth+1)
-			}
-		}
-		return false
+		script, ok := scriptOf(words)
+		return ok && readOnly(script, depth+1)
 	case "exec":
 		// `exec 2>&1` only moves descriptors; with a program it would become that program.
 		return len(args) == 0
 	case "git":
 		return gitReadOnly(args)
 	case "sed":
-		return sedReadOnly(args)
+		return !slices.ContainsFunc(words[1:], func(w token) bool { return w.live }) && sedReadOnly(args)
 	case "sort":
 		// getopt takes any unambiguous beginning of a long option: --o is --output.
 		return !short("o") && !has("--o", "--co")
@@ -181,21 +175,153 @@ func programReadOnly(words []string, depth int) bool {
 		if len(args) == 0 {
 			return false
 		}
-		switch args[0] {
-		case "version", "list", "doc":
-			return true
-		case "env":
-			for _, a := range args[1:] {
-				if a == "-w" || a == "-u" {
+		// Its options take one dash or two, and `list` can be told to build.
+		for _, a := range args[1:] {
+			if !strings.HasPrefix(a, "-") {
+				continue
+			}
+			option, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "=")
+			switch option {
+			case "http", "toolexec", "export", "compiled", "mod", "modfile", "overlay":
+				return false
+			case "w", "u":
+				if args[0] == "env" {
 					return false
 				}
 			}
+		}
+		switch args[0] {
+		case "version", "list", "doc", "env":
 			return true
 		}
 		return false
 	}
 	return harmless[prog]
 }
+
+// wrapped is the command a program runs that runs another; ok is false when an option of it is not
+// known here, since one that takes a value would hide where the command begins.
+func wrapped(prog string, words []token) (rest []token, ok bool) {
+	flags := map[string]string{
+		"env":     " - -i -0 --ignore-environment --null ",
+		"timeout": " -v -p -f --verbose --foreground --preserve-status ",
+		"nice":    "",
+		"time":    " -p -v -l --portability --verbose ",
+	}[prog]
+	values := map[string]string{"env": " -u --unset ", "timeout": " -k -s --kill-after --signal ", "nice": " -n --adjustment ", "time": " -f --format "}[prog]
+	for len(words) > 0 {
+		w := words[0].text
+		name, _, glued := strings.Cut(w, "=")
+		switch {
+		case prog == "env" && isAssignment(w):
+			if steers(w) {
+				return nil, false
+			}
+		case !strings.HasPrefix(w, "-"):
+			if prog == "timeout" {
+				return words[1:], isDuration(w) && len(words) > 1
+			}
+			return words, true
+		case strings.Contains(flags, " "+w+" "), glued && strings.HasPrefix(w, "--") && strings.Contains(values, " "+name+" "):
+		case prog == "nice" && strings.Trim(w, "-0123456789") == "" && w != "-" && w != "--":
+		case strings.Contains(values, " "+w+" "):
+			if len(words) < 2 {
+				return nil, false
+			}
+			words = words[1:]
+		default:
+			return nil, false
+		}
+		words = words[1:]
+	}
+	return nil, true
+}
+
+// builtinReadOnly judges the builtins that set variables or calculate. A variable can say which
+// program runs next, and a subscript is calculated wherever bash takes a variable's name: the
+// command in `read 'a[$(rm x)]'` runs.
+func builtinReadOnly(prog string, words []token) bool {
+	switch prog {
+	case "export", "local":
+		for _, w := range words {
+			name, _, assigned := strings.Cut(w.text, "=")
+			if strings.HasPrefix(w.text, "-") {
+				if w.live {
+					return false
+				}
+				continue
+			}
+			w.text = strings.TrimSuffix(name, "+")
+			w.live = w.lead || w.live && !assigned
+			if !settable(w) {
+				return false
+			}
+		}
+		return true
+	case "read":
+		for i := 0; i < len(words); i++ {
+			w := words[i]
+			if !strings.HasPrefix(w.text, "-") {
+				if !settable(w) {
+					return false
+				}
+				continue
+			}
+			if w.live {
+				return false
+			}
+			if at := strings.IndexAny(w.text, "dinNptu"); at == len(w.text)-1 {
+				i++ // its value
+				if i < len(words) && words[i].loose {
+					return false
+				}
+			}
+		}
+		return true
+	case "unset":
+		return !slices.ContainsFunc(words, func(w token) bool { return !settable(w) && w.text != "-v" && w.text != "-f" })
+	case "set":
+		// `set -k` makes a variable of every word with an equals sign, wherever it stands.
+		return len(words) == 0 || !words[0].lead && !words[0].loose && (!strings.HasPrefix(words[0].text, "-") && !strings.HasPrefix(words[0].text, "+") ||
+			len(words) == 1 && strings.Trim(words[0].text[1:], "aefuxCET") == "" || words[0].text == "--" ||
+			len(words) == 2 && strings.Trim(words[0].text[1:], "aefuxCETo") == "" && words[1].text == "pipefail")
+	case "wait":
+		return !slices.ContainsFunc(words, func(w token) bool { return w.lead || w.loose || strings.HasPrefix(w.text, "-") && w.text != "-n" })
+	case "printf":
+		// -v puts the text into a variable.
+		return len(words) == 0 || !words[0].lead && !words[0].loose && (!strings.HasPrefix(words[0].text, "-") || words[0].text == "--")
+	case "[[":
+		for i, w := range words {
+			switch w.text {
+			case "-v":
+				return false
+			case "-eq", "-ne", "-lt", "-le", "-gt", "-ge":
+				// Both sides are calculated.
+				if i == 0 || i+1 == len(words) || !number(words[i-1]) || !number(words[i+1]) {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	// test and [: an expansion can be the operator, or bring one along.
+	for i, w := range words {
+		if w.text == "-v" || w.loose || w.live && i+1 < len(words) && !testOperator[words[i+1].text] {
+			return false
+		}
+	}
+	return true
+}
+
+var testOperator = map[string]bool{"]": true, "=": true, "==": true, "!=": true, "-eq": true, "-ne": true, "-lt": true, "-le": true, "-gt": true,
+	"-ge": true, "-a": true, "-o": true, "-nt": true, "-ot": true, "-ef": true, ")": true}
+
+func number(w token) bool {
+	return !w.live && strings.Trim(strings.TrimPrefix(w.text, "-"), "0123456789") == "" || w.text == "$?" || w.text == "$#"
+}
+
+// settable is the name of a variable that steers nothing.
+func settable(w token) bool { return !w.live && isAssignment(w.text+"=") && !steers(w.text) }
 
 // optionSensitive are the programs below whose options decide whether they only read.
 var optionSensitive = map[string]bool{
@@ -214,11 +340,11 @@ func systemProgram(p string) bool {
 func steers(assignment string) bool {
 	name, _, _ := strings.Cut(assignment, "=")
 	switch name {
-	case "PATH", "IFS", "ENV", "HOME", "PAGER", "EDITOR", "VISUAL", "SHELLOPTS", "PROMPT_COMMAND",
-		"RIPGREP_CONFIG_PATH", "GREP_OPTIONS", "FPATH", "CDPATH", "GOFLAGS", "GOENV", "TMPDIR":
+	case "PATH", "IFS", "ENV", "HOME", "PAGER", "EDITOR", "VISUAL", "SHELLOPTS", "PROMPT_COMMAND", "PS4", "ZDOTDIR", "MANPAGER", "BROWSER",
+		"RIPGREP_CONFIG_PATH", "GREP_OPTIONS", "FPATH", "CDPATH", "GOFLAGS", "GOENV", "GOROOT", "GOTOOLCHAIN", "GCONV_PATH", "TMPDIR":
 		return true
 	}
-	for _, p := range []string{"LD_", "DYLD_", "GIT_", "BASH_", "LESS", "XDG_"} {
+	for _, p := range []string{"LD_", "DYLD_", "GIT_", "BASH_", "LESS", "XDG_", "PERL"} {
 		if strings.HasPrefix(name, p) {
 			return true
 		}
@@ -302,8 +428,11 @@ func gitReadOnly(args []string) bool {
 				return false
 			}
 		}
-		if sub == "grep" && strings.HasPrefix(a, "-O") {
+		if sub == "grep" && strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.Contains(a, "O") {
 			return false
+		}
+		if sub == "help" && strings.HasPrefix(a, "-") {
+			return false // a browser, for one
 		}
 	}
 	if gitReads[sub] {
@@ -370,12 +499,12 @@ func isOperator(w string) bool {
 // splitWords splits a command into words with operators as words of their own; false when the
 // command uses a construct the tokenizer does not follow.
 func splitWords(command string) ([]string, bool) {
-	toks, _, ok := tokenize(command)
+	line, ok := tokenize(command)
 	if !ok {
 		return nil, false
 	}
-	out := make([]string, len(toks))
-	for i, t := range toks {
+	out := make([]string, len(line.toks))
+	for i, t := range line.toks {
 		out[i] = t.text
 	}
 	return out, true
