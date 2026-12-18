@@ -2,6 +2,8 @@ package local
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,10 +21,12 @@ type toolset struct {
 	mu    sync.Mutex
 	boxes map[string]feature.Toolbox // by the id of the feature
 	by    map[string]feature.Toolbox // by the name of the tool
+	// said is what each component told the model at the beginning, by its id.
+	said map[string]string
 }
 
 func newToolset(features []feature.Feature, s feature.Session) *toolset {
-	return &toolset{features: features, session: s, boxes: map[string]feature.Toolbox{}, by: map[string]feature.Toolbox{}}
+	return &toolset{features: features, session: s, boxes: map[string]feature.Toolbox{}, by: map[string]feature.Toolbox{}, said: map[string]string{}}
 }
 
 // refresh looks at every component again and returns the tools there are now. A toolbox that is still
@@ -49,6 +53,7 @@ func (t *toolset) refresh() []engine.ToolSpec {
 			if box != nil {
 				box.Close()
 				delete(t.boxes, id)
+				delete(t.said, id)
 			}
 			continue
 		}
@@ -75,6 +80,44 @@ func (t *toolset) of(name string) feature.Toolbox {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.by[name]
+}
+
+// brief is what the components have to say at the beginning of a conversation. Anew, each is asked;
+// otherwise one that has tools keeps to what it said, so that the prompt stays as the provider has it.
+func (t *toolset) brief(anew bool) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var parts []string
+	for _, f := range t.features {
+		id := f.Info().ID
+		box, ok := t.boxes[id].(feature.Briefed)
+		if !ok {
+			continue
+		}
+		if anew || t.said[id] == "" || len(t.boxes[id].Specs()) == 0 {
+			t.said[id] = strings.TrimSpace(box.Brief())
+		}
+		if t.said[id] != "" {
+			parts = append(parts, t.said[id])
+		}
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// drop ends the toolbox of one component; the next refresh makes it again if it is still there.
+func (t *toolset) drop(id string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	box := t.boxes[id]
+	if box == nil {
+		return
+	}
+	for _, s := range box.Specs() {
+		delete(t.by, s.Name)
+	}
+	delete(t.boxes, id)
+	delete(t.said, id)
+	box.Close()
 }
 
 func (t *toolset) close() {
@@ -117,20 +160,49 @@ func (b *Backend) tell(text string) {
 	}()
 }
 
-// FeaturesChanged gives the open conversation the tools the components have now. The screen calls it
-// after a component was installed, removed or switched.
+// FeaturesChanged gives the open conversation the tools the components have now, and what they have to
+// say. The screen calls it after a component was installed, removed or switched.
 func (b *Backend) FeaturesChanged(ctx context.Context) error {
-	var aside []engine.ToolSpec
-	for _, s := range b.tools.refresh() {
-		if s.Deferred {
-			aside = append(aside, s)
-		}
-	}
+	aside := deferred(b.tools.refresh())
 	b.mu.Lock()
 	p, id, live := b.proc, b.session.ID, b.live
 	b.mu.Unlock()
 	if p == nil || !live {
 		return nil // the session that is opened next asks for them itself
 	}
-	return p.Call(ctx, "session.set_tools", map[string]any{"session_id": id, "tools": aside}, nil)
+	if err := p.Call(ctx, "session.set_tools", map[string]any{"session_id": id, "tools": aside}, nil); err != nil {
+		return err
+	}
+	return p.Call(ctx, "session.set_notes", map[string]any{"session_id": id, "text": b.tools.brief(false)}, nil)
+}
+
+func deferred(specs []engine.ToolSpec) []engine.ToolSpec {
+	aside := []engine.ToolSpec{}
+	for _, s := range specs {
+		if s.Deferred {
+			aside = append(aside, s)
+		}
+	}
+	return aside
+}
+
+// equip gives a conversation that was just opened what the components say at its beginning. Only now
+// its id is known, by which a component may have been left out of it: then its tools go too.
+func (b *Backend) equip(p *engine.Process, id string, offered []engine.ToolSpec) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	now := deferred(b.tools.refresh())
+	same := func(a, b engine.ToolSpec) bool { return a.Name == b.Name }
+	if !slices.EqualFunc(now, deferred(offered), same) {
+		if err := p.Call(ctx, "session.set_tools", map[string]any{"session_id": id, "tools": now}, nil); err != nil {
+			b.opt.Log.Warn("the tools of the components could not be set", "err", err)
+		}
+	}
+	b.brief(ctx, p, id)
+}
+
+func (b *Backend) brief(ctx context.Context, p *engine.Process, id string) {
+	if err := p.Call(ctx, "session.set_notes", map[string]any{"session_id": id, "text": b.tools.brief(true)}, nil); err != nil {
+		b.opt.Log.Warn("the notes of the components could not be set", "err", err)
+	}
 }

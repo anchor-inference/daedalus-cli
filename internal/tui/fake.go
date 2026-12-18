@@ -58,6 +58,7 @@ type Fake struct {
 	mcp       []MCPServer
 	skillsOff map[string]bool
 	rules     Permissions
+	known     *fakeMemory
 	plans     map[string]chan PlanDecision
 	// background is closed to move the command that runs to the background.
 	background chan struct{}

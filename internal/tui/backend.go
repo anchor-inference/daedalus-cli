@@ -231,6 +231,8 @@ type PermissionRequest struct {
 	Reason string
 	// Similar describes what "don't ask again" would cover, e.g. "npm test *"; empty hides the choice.
 	Similar string
+	// Secrets are the names of the person's secrets a command uses.
+	Secrets []string
 	// Elevated marks a request about the machine itself, drawn with the warning accent.
 	Elevated bool
 	// Change, when set, is the file edit the request would make, drawn as a diff.

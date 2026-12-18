@@ -38,9 +38,48 @@ impl Session {
             effort: choice.effort,
             agent,
         };
-        let outcome = hooks.run(&moment, &what).await;
+        let outcome = self.cleaned(hooks.run(&moment, &what).await).await;
         for report in &outcome.reports {
             self.emit("hook", json!(report));
+        }
+        outcome
+    }
+
+    /// What hooks said, without the person's secrets. The arguments a hook puts in place of the
+    /// model's are left alone: they are run, not read.
+    async fn cleaned(&self, mut outcome: Outcome) -> Outcome {
+        let messages = outcome.reports.iter_mut();
+        let messages: Vec<Option<String>> = messages.map(|report| report.message.take()).collect();
+        let said = (
+            outcome.blocked.take(),
+            outcome.updated_output.take(),
+            std::mem::take(&mut outcome.context),
+            outcome.halt.take(),
+            outcome.session_title.take(),
+            messages,
+        );
+        let silent = said.0.is_none() && said.1.is_none() && said.2.is_empty();
+        if silent && said.3.is_none() && said.4.is_none() && said.5.iter().all(Option::is_none) {
+            return outcome;
+        }
+        // Whatever becomes of its words, a hook that said no is obeyed.
+        let unsaid = || Some("a hook, whose reason cannot be shown".to_owned());
+        let (blocked, halted) = (said.0.is_some(), said.3.is_some());
+        match self.clean(said).await {
+            Ok((blocked, output, context, halt, title, messages)) => {
+                outcome.blocked = blocked;
+                outcome.updated_output = output;
+                outcome.context = context;
+                outcome.halt = halt;
+                outcome.session_title = title;
+                for (report, message) in outcome.reports.iter_mut().zip(messages) {
+                    report.message = message;
+                }
+            }
+            Err(_) => {
+                outcome.blocked = blocked.then(unsaid).flatten();
+                outcome.halt = halted.then(unsaid).flatten();
+            }
         }
         outcome
     }

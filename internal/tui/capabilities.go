@@ -22,6 +22,8 @@ type Everything interface {
 	AgentLister
 	HookLister
 	MemoryLister
+	MemoryKeeper
+	SecretKeeper
 	RuleKeeper
 	PlanReviewer
 	SessionKeeper

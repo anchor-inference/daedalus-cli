@@ -150,7 +150,7 @@ pub struct Session {
     pub doubt: Option<String>,
     headless: bool,
     ephemeral: bool,
-    system: SystemPrompt,
+    system: Mutex<SystemPrompt>,
     /// What an answer must look like when a program reads it.
     pub shape: Option<Shape>,
     /// The client's tools and the engine's own: the list without the extensions'.
@@ -317,7 +317,7 @@ impl Session {
             headless: params.headless,
             ephemeral: params.ephemeral,
             asked: params.clone(),
-            system,
+            system: Mutex::new(system),
             shape,
             hands,
             aside: Mutex::new(aside),
@@ -578,6 +578,30 @@ impl Session {
         Ok(())
     }
 
+    /// Put other notes at the end of the system prompt. It is asked for when a session opens, where it
+    /// costs nothing. Later it makes the provider read the conversation anew, so the client does it
+    /// only after a summary, or when the person wants something gone from the prompt.
+    pub fn set_notes(&self, text: String) {
+        self.system.lock().unwrap().notes = text;
+    }
+
+    /// What the client takes out of `value`: the secrets the person gave it. They are never told to
+    /// the engine, whose log, session files and hooks they could get into. It sends what came back
+    /// from a server or a hook and goes on with the answer. Without one the value is lost, since it
+    /// may hold just what must not be seen.
+    pub async fn clean<T>(&self, value: T) -> Result<T, Problem>
+    where
+        T: serde::Serialize + serde::de::DeserializeOwned,
+    {
+        if !self.asked.clean {
+            return Ok(value);
+        }
+        let asked = json!({"value": value});
+        let mut answer = self.engine.peer.request("text.clean", asked).await?;
+        serde_json::from_value(answer["value"].take())
+            .map_err(|error| Problem::new(Reason::Internal, error.to_string()))
+    }
+
     /// The tool of this name outside the list.
     pub fn reach(&self, name: &str) -> Option<Arc<dyn Hand>> {
         let own = self.aside.lock().unwrap().hands.clone();
@@ -643,7 +667,8 @@ impl Session {
         let expanded = expanded.map_err(Problem::invalid)?;
         let sent = SendParams {
             session_id: self.id.clone(),
-            text: expanded.text,
+            // A prompt may come from a server.
+            text: self.clean(expanded.text).await?,
             images: Vec::new(),
             client_id,
             mode: SendMode::Auto,
@@ -1110,7 +1135,7 @@ impl Session {
         Arc::new(Agent {
             session: Arc::clone(self),
             stage: Arc::clone(self) as Arc<dyn Stage>,
-            system: self.system.text(),
+            system: self.system.lock().unwrap().text(),
             toolbox: self.toolbox(),
             memory: Arc::clone(&self.memory),
             check: Mutex::new(Check::new(
@@ -1379,7 +1404,12 @@ impl Session {
         let offered = offered.unwrap_or_default();
         let memory = self.memory.lock().unwrap();
         (
-            weight::used(&memory, &self.system.text(), &offered, &history),
+            weight::used(
+                &memory,
+                &self.system.lock().unwrap().text(),
+                &offered,
+                &history,
+            ),
             window,
         )
     }
@@ -1403,11 +1433,14 @@ impl Session {
             .iter()
             .map(crate::tools::task::listed)
             .collect();
-        let (core, agents) = (weight::text(&self.system.core), weight::text(&agents));
+        let system = self.system.lock().unwrap().clone();
+        let (core, agents) = (weight::text(&system.core), weight::text(&agents));
         let tools = (weight::tools(&offered) - agents).max(0);
-        let instructions = weight::text(&self.system.instructions);
-        let skills = weight::text(&self.system.skills);
-        let messages = (used - core - tools - servers - agents - instructions - skills).max(0);
+        let instructions = weight::text(&system.instructions);
+        let skills = weight::text(&system.skills);
+        let notes = weight::text(&system.notes);
+        let messages =
+            (used - core - tools - servers - agents - instructions - skills - notes).max(0);
         let reserved = window - compact_at;
         let part = |name: &str, label: &str, tokens: i64| json!({"name": name, "label": label, "tokens": tokens});
         let mut parts = vec![
@@ -1422,6 +1455,11 @@ impl Session {
         parts.extend([
             part("instructions", "Instructions", instructions),
             part("skills", "Skills", skills),
+        ]);
+        if notes > 0 {
+            parts.push(part("notes", "Memory and notes", notes));
+        }
+        parts.extend([
             part("agents", "Agents", agents),
             part("messages", "Messages", messages),
             part("reserved", "Kept free", reserved),

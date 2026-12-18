@@ -159,6 +159,9 @@ pub struct OpenParams {
     pub effort: Option<String>,
     pub tools: Vec<ToolSpec>,
     pub append_system_prompt: Option<String>,
+    /// The client knows values that no model may read, so what the engine's own tools and hooks
+    /// return is put before it first (see `Session::clean`).
+    pub clean: bool,
     pub headless: bool,
     pub ephemeral: bool,
     pub max_turns: Option<i64>,

@@ -19,6 +19,7 @@ import (
 
 	"github.com/anchor-inference/daedalus-cli/internal/glob"
 	"github.com/anchor-inference/daedalus-cli/internal/permission"
+	"github.com/anchor-inference/daedalus-cli/internal/secrets"
 )
 
 // filter is the set of file patterns of one search. A pattern without a slash names files in any
@@ -164,6 +165,8 @@ func (h *Hands) prepareGlob(a args) (*Prepared, error) {
 }
 
 type search struct {
+	// secrets are taken out of the files before they are searched.
+	secrets       *secrets.Keeper
 	re            *regexp.Regexp
 	mode          string
 	before, after int
@@ -190,7 +193,7 @@ func (h *Hands) prepareGrep(a args) (*Prepared, error) {
 	if a.yes("-i") {
 		flags += "i"
 	}
-	s := search{mode: a.str("output_mode"), multiline: a.yes("multiline"), numbers: true}
+	s := search{mode: a.str("output_mode"), multiline: a.yes("multiline"), numbers: true, secrets: h.opt.Secrets}
 	if s.multiline {
 		flags += "s"
 	}
@@ -405,6 +408,10 @@ func (s search) file(path string) hits {
 	data, err := io.ReadAll(io.LimitReader(f, maxGrepFile))
 	if err != nil || isBinary(data) {
 		return r
+	}
+	if s.secrets.Any() {
+		// Before the search: a pattern could ask for a secret letter by letter.
+		data = []byte(s.secrets.Clean(string(data)))
 	}
 	if s.mode == "files_with_matches" && s.multiline {
 		if s.re.Match(data) {

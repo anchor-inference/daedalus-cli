@@ -69,6 +69,9 @@ func permissionView(r tui.PermissionRequest) pending {
 	if r.Description != "" && r.Description != r.Text {
 		text = r.Description + "\n" + r.Text
 	}
+	if uses := r.Uses(); uses != "" {
+		text += "\n\n" + uses
+	}
 	// The app draws plain text, where a character that turns the direction around hides a part as well as
 	// it does here.
 	view := pendingView{ID: r.ID, Kind: "approval", Tool: r.Tool, Text: clip(tui.Visible(text), 4000), Similar: tui.Visible(r.Similar), Elevated: r.Elevated}
