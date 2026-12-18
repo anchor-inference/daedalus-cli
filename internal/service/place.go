@@ -10,6 +10,7 @@ package service
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -60,7 +61,10 @@ func (p Place) Load(name string, v any) error {
 	if err != nil {
 		return err
 	}
-	return json.Unmarshal(raw, v)
+	if err := json.Unmarshal(raw, v); err != nil {
+		return fmt.Errorf("%s: %w", p.File(name), err)
+	}
+	return nil
 }
 
 // Save writes one whole, so that a service killed in the middle leaves the one before.

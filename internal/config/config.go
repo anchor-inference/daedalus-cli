@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"sort"
@@ -49,6 +51,8 @@ type File struct {
 	Start string `json:"start,omitempty"`
 
 	path string
+	// loaded are the profiles as they were read.
+	loaded map[string]Profile
 }
 
 // DataDir is where sessions, snapshots and the full outputs of commands are kept: what a person does
@@ -115,6 +119,7 @@ func Load() (*File, error) {
 	if f.Profiles == nil {
 		f.Profiles = map[string]Profile{}
 	}
+	f.loaded = maps.Clone(f.Profiles)
 	return f, nil
 }
 
@@ -124,9 +129,13 @@ func (f *File) Path() string { return f.path }
 // Save writes the file atomically, readable by its owner only: it names servers and devices, which
 // is nothing secret, but nothing another user of the machine needs either.
 //
-// The file is shared with the engine, which keeps models, providers and servers in it: only the keys
-// of this struct are replaced, in the file as it is now.
+// The file is shared with the settings, which keep models, providers and servers in it, and with other
+// terminals: only what was changed here is replaced, in the file as it is now.
 func (f *File) Save() error {
+	return Alone(f.path, f.save)
+}
+
+func (f *File) save() error {
 	o, err := ReadObject(f.path)
 	if err != nil {
 		return err
@@ -141,9 +150,22 @@ func (f *File) Save() error {
 	} else if err := o.Set("start", f.Start); err != nil {
 		return err
 	}
-	if err := o.Set("profiles", f.Profiles); err != nil {
+	now := map[string]Profile{}
+	o.Get("profiles", &now)
+	for name := range f.loaded {
+		if _, kept := f.Profiles[name]; !kept {
+			delete(now, name)
+		}
+	}
+	for name, p := range f.Profiles {
+		if old, had := f.loaded[name]; !had || !reflect.DeepEqual(old, p) {
+			now[name] = p
+		}
+	}
+	if err := o.Set("profiles", now); err != nil {
 		return err
 	}
+	f.Profiles, f.loaded = now, maps.Clone(now)
 	return o.Write(f.path, 0o600)
 }
 

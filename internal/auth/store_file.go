@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+
+	"github.com/anchor-inference/daedalus-cli/internal/config"
 )
 
 // fileStore keeps tokens in a file its owner alone may read. That protects against another user of
@@ -43,24 +45,34 @@ func (s *fileStore) Get(account string) (string, error) {
 }
 
 func (s *fileStore) Set(account, value string) error {
-	items, err := s.load()
-	if err != nil {
-		return err
-	}
-	items[account] = value
-	return s.store(items)
+	return s.change(func(items map[string]string) error {
+		items[account] = value
+		return nil
+	})
 }
 
 func (s *fileStore) Delete(account string) error {
-	items, err := s.load()
-	if err != nil {
-		return err
-	}
-	if _, ok := items[account]; !ok {
-		return ErrNotFound
-	}
-	delete(items, account)
-	return s.store(items)
+	return s.change(func(items map[string]string) error {
+		if _, ok := items[account]; !ok {
+			return ErrNotFound
+		}
+		delete(items, account)
+		return nil
+	})
+}
+
+// change lets no other terminal in between reading and writing: what it stored would be lost.
+func (s *fileStore) change(change func(map[string]string) error) error {
+	return config.Alone(s.path, func() error {
+		items, err := s.load()
+		if err != nil {
+			return err
+		}
+		if err := change(items); err != nil {
+			return err
+		}
+		return s.store(items)
+	})
 }
 
 func (s *fileStore) load() (map[string]string, error) {

@@ -221,7 +221,7 @@ func (i *Installs) hold(id string) (release func(), err error) {
 	}
 	for range 25 {
 		var got bool
-		if got, err = tryLock(f, true); got || err != nil {
+		if got, err = config.TryLock(f, true); got || err != nil {
 			break
 		}
 		err = ErrRunning
@@ -241,7 +241,7 @@ func locked(path string) bool {
 		return false
 	}
 	defer f.Close()
-	got, err := tryLock(f, false)
+	got, err := config.TryLock(f, false)
 	return err == nil && !got
 }
 

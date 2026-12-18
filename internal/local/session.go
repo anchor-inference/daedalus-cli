@@ -967,8 +967,7 @@ func (b *Backend) rememberProvider(id string) error {
 	if slices.Contains(b.opt.State.Providers, id) {
 		return nil
 	}
-	b.opt.State.Providers = append(b.opt.State.Providers, id)
-	return b.opt.State.Save()
+	return b.opt.State.HasProvider(id, true)
 }
 
 func (b *Backend) RemoveProvider(ctx context.Context, id string) error {
@@ -994,8 +993,7 @@ func ForgetProvider(store auth.Store, state *settings.State, id string) error {
 	if err := store.Delete(account(id)); err != nil && !errors.Is(err, auth.ErrNotFound) {
 		return err
 	}
-	state.Providers = slices.DeleteFunc(state.Providers, func(p string) bool { return p == id })
-	return state.Save()
+	return state.HasProvider(id, false)
 }
 
 // GuardName is the permission mode in a word.

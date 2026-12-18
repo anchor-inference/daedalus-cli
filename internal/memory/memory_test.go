@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -136,7 +137,7 @@ func TestFilesOfAPersonAreReadAsTheyAre(t *testing.T) {
 	}
 	has(t, r.call(Recall, m{"names": []any{"my-editor"}}), false, "nothing else")
 	has(t, r.call(Remember, m{"name": "my-editor", "description": "Uses helix", "kind": "person", "text": "Uses helix."}), false)
-	if entries, _ := os.ReadDir(dir); len(entries) != 2 {
+	if entries, _ := filepath.Glob(filepath.Join(dir, "*.md")); len(entries) != 2 {
 		t.Errorf("a second file was made beside the person's: %v", entries)
 	}
 }
@@ -219,5 +220,32 @@ func TestOffAndEphemeral(t *testing.T) {
 		if first, _, _ := strings.Cut(s.Description, "\n"); len(first) > 120 || !s.Deferred {
 			t.Errorf("%s: %d", s.Name, len(first))
 		}
+	}
+}
+
+// Two conversations that forget the same fact leave one that can be brought back, and neither takes
+// away what the other has corrected.
+func TestAFactIsForgottenOnce(t *testing.T) {
+	r := open(t, t.TempDir())
+	add := m{"name": "tea", "description": "Likes tea", "kind": "person", "text": "Likes tea."}
+	has(t, r.call(Remember, add), false)
+	f, _ := r.store.Find("tea")
+	if err := r.store.Delete(f); err != nil {
+		t.Fatal(err)
+	}
+	if r.store.Delete(f) == nil {
+		t.Error("it was deleted twice")
+	}
+	if back, err := r.store.Undo(); err != nil || back.Text != "Likes tea." {
+		t.Fatalf("%+v %v", back, err)
+	}
+	now := f
+	now.Text = "Likes coffee."
+	if _, err := r.store.Put(now, f.version); err != nil {
+		t.Fatal(err)
+	}
+	var changed Changed
+	if err := r.store.Delete(f); !errors.As(err, &changed) || changed.Now.Text != "Likes coffee." {
+		t.Errorf("a fact somebody has corrected was deleted: %v", err)
 	}
 }

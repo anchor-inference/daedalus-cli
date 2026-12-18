@@ -188,8 +188,7 @@ func signedIn(t *testing.T, o Options, left time.Duration) {
 	if err := o.Store.Set(account(chatGPT), tokens.Encode()); err != nil {
 		t.Fatal(err)
 	}
-	o.State.Providers = []string{chatGPT}
-	if err := o.State.Save(); err != nil {
+	if err := o.State.HasProvider(chatGPT, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := o.State.KeepChatGPT(chatgpt.Account{Host: "urn:uuid:h", Client: "oaiapp_1", Subject: "person"}); err != nil {
@@ -221,13 +220,8 @@ func TestProgramsThatShareTheSignInRefreshItOnce(t *testing.T) {
 	if !slices.Equal(srv.used, []string{"refresh-0"}) {
 		t.Fatal(srv.used)
 	}
-	// One that was killed in the middle leaves its lock behind.
-	lock := filepath.Join(o.ConfigDir, "chatgpt.lock")
-	if err := os.WriteFile(lock, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	old := time.Now().Add(-2 * time.Minute)
-	if err := os.Chtimes(lock, old, old); err != nil {
+	// The file of the lock is there still, and is no lock without a holder.
+	if _, err := os.Stat(filepath.Join(o.ConfigDir, "chatgpt.lock")); err != nil {
 		t.Fatal(err)
 	}
 	signedIn(t, o, time.Minute)

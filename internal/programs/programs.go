@@ -264,6 +264,7 @@ func (k *Keeper) watch(p *program) {
 	run, process := p.run, p.Process
 	go func() {
 		exit, _ := process.Wait(context.Background())
+		process.Clear(farewell)
 		k.ended(p, run, exit)
 	}()
 	if !k.looking {

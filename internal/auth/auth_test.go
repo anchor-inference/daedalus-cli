@@ -3,10 +3,12 @@ package auth_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -118,5 +120,37 @@ func TestQRDrawsAScannableSquare(t *testing.T) {
 	// Two modules per row of text: the square is about twice as wide as it is tall.
 	if width < 2*len(lines)-4 || width > 2*len(lines)+4 {
 		t.Errorf("%d rows of %d columns", len(lines), width)
+	}
+}
+
+func TestTwoTerminalsStoreAtOnce(t *testing.T) {
+	t.Setenv(auth.EnvStore, "file")
+	dir := t.TempDir()
+	var wg sync.WaitGroup
+	for i := range 4 {
+		wg.Go(func() {
+			s, err := auth.OpenStore(dir)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			for j := range 10 {
+				if err := s.Set(fmt.Sprintf("%d-%d", i, j), "x"); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	s, err := auth.OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 4 {
+		for j := range 10 {
+			if _, err := s.Get(fmt.Sprintf("%d-%d", i, j)); err != nil {
+				t.Errorf("%d-%d: %v", i, j, err)
+			}
+		}
 	}
 }

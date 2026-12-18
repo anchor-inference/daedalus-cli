@@ -217,7 +217,7 @@ func TestAPackageFromBeginningToEnd(t *testing.T) {
 		t.Error("what it kept is still there")
 	}
 	entries, _ := os.ReadDir(s.Dir())
-	if len(entries) != 1 {
+	if len(entries) != 2 { // the list and its lock
 		t.Errorf("there is something left: %v", entries)
 	}
 	if s.Remove(t.Context(), "tools") == nil || s.Enable(t.Context(), "tools", true) == nil {
