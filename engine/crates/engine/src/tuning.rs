@@ -65,6 +65,13 @@ pub const SUGGESTION_OUTPUT_TOKENS: [i64; 2] = [300, 25];
 /// Anything longer is no prompt somebody would have typed.
 pub const SUGGESTION_CHARS: usize = 120;
 
+/// Side questions one conversation may have waiting, and how long each part of one may be.
+pub const OPEN_QUESTIONS: usize = 6;
+pub const QUESTION_CHARS: usize = 600;
+pub const QUESTION_WHY_CHARS: usize = 1_500;
+pub const QUESTION_OPTIONS: usize = 6;
+pub const QUESTION_OPTION_CHARS: usize = 120;
+
 /// Remind the model at these counts of the same call in a row.
 pub const REPEAT_REMINDERS: [usize; 3] = [3, 5, 8];
 

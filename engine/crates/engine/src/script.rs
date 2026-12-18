@@ -216,10 +216,6 @@ impl Scripted {
         let there = self.tools.iter().filter(move |tool| passed >= tool.after);
         there.map(|tool| Arc::new(tool.clone()) as Arc<dyn Tool>)
     }
-
-    pub fn has_tools(&self) -> bool {
-        !self.tools.is_empty()
-    }
 }
 
 /// Two models of different families and prices.

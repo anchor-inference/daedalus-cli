@@ -12,6 +12,7 @@ mod models;
 mod moments;
 mod prompt;
 mod protocol;
+mod questions;
 mod rpc;
 mod script;
 mod server;

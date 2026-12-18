@@ -15,6 +15,7 @@ use tokio_util::sync::CancellationToken;
 use crate::journal::{self, Journal};
 use crate::models::{self, Catalogue};
 use crate::protocol::{OpenParams, PROTOCOL, Problem, Reason, SendParams, ToolSpec, params};
+use crate::questions::Answer as Answered;
 use crate::rpc::{Answer, Peer, Service};
 use crate::script::Scripted;
 use crate::session::Session;
@@ -59,12 +60,6 @@ impl Engine {
 
     pub fn scripted_tools(&self) -> impl Iterator<Item = Arc<dyn Tool>> {
         self.script.iter().flat_map(|script| script.tools())
-    }
-
-    pub fn has_scripted_tools(&self) -> bool {
-        self.script
-            .as_ref()
-            .is_some_and(|script| script.has_tools())
     }
 }
 
@@ -205,6 +200,10 @@ impl Server {
         })
     }
 
+    fn session_of(&self, asked: &Value) -> Result<Arc<Session>, Problem> {
+        self.session(asked["session_id"].as_str().unwrap_or_default())
+    }
+
     async fn open(&self, asked: OpenParams, cleared: bool) -> Answer {
         if asked.cwd.is_empty() {
             return Err(Problem::invalid("a session needs a `cwd`"));
@@ -283,6 +282,10 @@ impl Server {
             "turn.send" => params::<SendParams>(value.clone()).and_then(|sent| {
                 let session = self.session(&sent.session_id)?;
                 Ok(json!({"queued": session.send(sent, None)?}))
+            }),
+            "questions.answer" => self.session_of(value).and_then(|session| {
+                let answers: Vec<Answered> = params(value["answers"].clone())?;
+                session.answer_questions(&answers)
             }),
             "turn.interrupt"
             | "queue.withdraw"
