@@ -1,11 +1,15 @@
 package settings
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/anchor-inference/daedalus-cli/internal/config"
 	"github.com/anchor-inference/daedalus-cli/internal/permission"
 )
 
@@ -120,5 +124,51 @@ func TestTrust(t *testing.T) {
 	_ = s.Trust(home)
 	if s.Trusts(filepath.Join(home, "some-download")) {
 		t.Error("the home folder was remembered")
+	}
+}
+
+// Several terminals and agents in the background write the same files.
+func TestNoChangeIsLost(t *testing.T) {
+	p, _ := places(t)
+	const programs, each = 6, 8
+	var wg sync.WaitGroup
+	for i := range programs {
+		wg.Go(func() {
+			s := LoadState(p.ConfigDir)
+			for j := range each {
+				if err := p.AddRule(permission.ScopeUser, permission.KindAllow, fmt.Sprintf("Bash(x%d-%d)", i, j)); err != nil {
+					t.Error(err)
+				}
+				if err := s.HasProvider(fmt.Sprintf("p%d-%d", i, j), true); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	o, err := config.ReadObject(filepath.Join(p.ConfigDir, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := o.MarshalJSON(); strings.Count(string(raw), "Bash(x") != programs*each {
+		t.Errorf("rules were lost: %s", raw)
+	}
+	if n := len(LoadState(p.ConfigDir).Providers); n != programs*each {
+		t.Errorf("%d providers", n)
+	}
+}
+
+// A terminal that is open for long knows an old state, and must not bring it back.
+func TestAnOldStateDoesNotComeBack(t *testing.T) {
+	dir := t.TempDir()
+	a, b := LoadState(dir), LoadState(dir)
+	if err := b.HasProvider("new", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Trust(filepath.Join(t.TempDir(), "p")); err != nil {
+		t.Fatal(err)
+	}
+	if now := LoadState(dir); !slices.Equal(now.Providers, []string{"new"}) || len(now.Trusted) != 1 {
+		t.Errorf("%+v", now)
 	}
 }

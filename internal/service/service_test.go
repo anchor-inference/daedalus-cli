@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -358,5 +359,64 @@ func TestTheLogIsCut(t *testing.T) {
 		if st, err := os.Stat(p); err != nil || st.Size() > maxLog {
 			t.Errorf("%s: %v, %v", p, st, err)
 		}
+	}
+}
+
+// A terminal under Ctrl+Z reads nothing. The service goes on without it.
+func TestASuspendedTerminalHoldsNobodyUp(t *testing.T) {
+	c := installed(t, "1.0.0")
+	say(t, c, "hello")
+	r, err := c.Place.running()
+	if err != nil {
+		t.Fatal(err)
+	}
+	asleep, err := net.Dial("unix", r.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer asleep.Close()
+	fmt.Fprintf(asleep, `{"jsonrpc":"2.0","id":1,"method":"hello","params":{"protocol":%d,"version":"1.0.0","terminal":true}}`+"\n", Protocol)
+	waitFor(t, func() bool { return terminals(c) == 1 })
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	long := strings.Repeat("x", 100<<10)
+	for range 30 {
+		if err := c.Call(ctx, "echo.tell", News{Title: "t", Text: long}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitFor(t, func() bool { return terminals(c) == 0 })
+}
+
+// broken is a part whose list cannot be read.
+type broken struct{ echo }
+
+func (*broken) Name() string          { return "broken" }
+func (*broken) Start(d *Daemon) error { var v []int; return d.Place().Load("broken.json", &v) }
+func (b *broken) Stop()               { panic("it would write its file") }
+func (b *broken) Summary() string     { panic("it knows nothing") }
+
+func TestAPartThatCannotReadItsListLeavesItAlone(t *testing.T) {
+	dir := t.TempDir()
+	c := NewClient(dir, dir, "1.0.0")
+	if err := os.MkdirAll(c.Place.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(c.Place.File("broken.json"), []byte(`[1, 2,]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	ended := make(chan error, 1)
+	go func() {
+		ended <- Run(ctx, Options{Place: c.Place, Version: "1.0.0", Exe: c.Exe, Parts: []Part{&broken{}, &echo{}}})
+	}()
+	waitFor(t, func() bool { return c.Ask(t.Context(), "status", nil, nil) == nil })
+	if err := c.Call(t.Context(), "broken.say", "x", nil); err == nil || !strings.Contains(err.Error(), "broken.json") {
+		t.Errorf("it answers: %v", err)
+	}
+	say(t, c, "the other part works")
+	cancel()
+	if err := <-ended; err != nil {
+		t.Error(err)
 	}
 }

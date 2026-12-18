@@ -282,6 +282,13 @@ func (s *Store) Delete(f Fact) error {
 		return err
 	}
 	defer unlock()
+	switch now, err := read(f.Scope, f.Path); {
+	case errors.Is(err, os.ErrNotExist):
+		// Another conversation was faster, and its copy is the one that Undo brings back.
+		return errors.New("the fact " + f.Name + " is deleted already")
+	case err == nil && now.version != f.version:
+		return Changed{now}
+	}
 	aside := filepath.Join(s.dirs[f.Scope], deletedFolder)
 	if err := os.MkdirAll(aside, 0o700); err != nil {
 		return err

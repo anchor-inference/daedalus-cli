@@ -3,7 +3,6 @@ package local
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 
 	"github.com/anchor-inference/daedalus-cli/internal/feature"
@@ -78,8 +77,16 @@ func (b *Backend) FactEdited(_ context.Context, f tui.Fact) error {
 
 // ForgetFact deletes one, so that RestoreFact can bring it back.
 func (b *Backend) ForgetFact(_ context.Context, f tui.Fact) error {
-	err := b.facts().Delete(memory.Fact{Scope: scopeOf(f), Name: f.Name, Path: f.Path})
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	store := b.facts()
+	now, ok := store.Find(f.Name, scopeOf(f))
+	switch {
+	case !ok:
+		return errors.New("the fact " + f.Name + " is deleted already")
+	case now.Text != f.Text || now.Description != f.Description:
+		// The person decides about what they have seen.
+		return memory.Changed{Now: now}
+	}
+	if err := store.Delete(now); err != nil {
 		return err
 	}
 	b.memoryNote("The fact " + f.Name + " was deleted: it is wrong, or no longer wanted.")

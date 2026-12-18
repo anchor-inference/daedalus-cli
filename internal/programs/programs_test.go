@@ -9,7 +9,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -276,4 +279,28 @@ func TestALogIsCut(t *testing.T) {
 	if err != nil || len(b) > maxLog/2 || len(b) < maxLog/3 || !strings.HasPrefix(string(b), "0123456789\n") {
 		t.Errorf("%d bytes, %v", len(b), err)
 	}
+}
+
+// The shell of a program is killed and the server below it lives on: it has to make room for the next.
+func TestWhatACrashedProgramLeavesIsEnded(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a program's shell is asked for by its number in a Unix way")
+	}
+	dir := t.TempDir()
+	a := begin(t, dir)
+	a.says(`{"action":"start","name":"dev","command":"echo $$ > shell; sleep 300 & echo $! > child; wait"}`, false, "dev: running")
+	number := func(name string) int {
+		n := 0
+		a.until(name, func() bool {
+			raw, _ := os.ReadFile(filepath.Join(dir, name))
+			n, _ = strconv.Atoi(strings.TrimSpace(string(raw)))
+			return n > 0
+		})
+		return n
+	}
+	shell, child := number("shell"), number("child")
+	if p, err := os.FindProcess(shell); err != nil || p.Kill() != nil {
+		t.Fatal("no shell", err)
+	}
+	a.until("its child has ended", func() bool { return exec.Command("kill", "-0", strconv.Itoa(child)).Run() != nil })
 }

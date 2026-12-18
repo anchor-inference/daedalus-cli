@@ -2,7 +2,6 @@ package installs
 
 import (
 	"errors"
-	"os"
 	"os/exec"
 	"syscall"
 
@@ -24,20 +23,4 @@ func startDetached(command func() *exec.Cmd) (*exec.Cmd, error) {
 		err = cmd.Start()
 	}
 	return cmd, err
-}
-
-// tryLock takes the lock of a file without waiting, for this process alone or beside others that look.
-func tryLock(f *os.File, alone bool) (bool, error) {
-	how := uint32(windows.LOCKFILE_FAIL_IMMEDIATELY)
-	if alone {
-		how |= windows.LOCKFILE_EXCLUSIVE_LOCK
-	}
-	err := windows.LockFileEx(windows.Handle(f.Fd()), how, 0, 1, 0, &windows.Overlapped{})
-	switch {
-	case err == nil:
-		return true, nil
-	case errors.Is(err, windows.ERROR_LOCK_VIOLATION), errors.Is(err, windows.ERROR_IO_PENDING):
-		return false, nil
-	}
-	return false, err
 }

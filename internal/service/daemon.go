@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/anchor-inference/daedalus-cli/internal/config"
 	"github.com/anchor-inference/daedalus-cli/internal/engine"
 	"github.com/anchor-inference/daedalus-cli/internal/update"
 )
@@ -56,9 +57,11 @@ type Daemon struct {
 	stop      chan struct{}
 	replace   chan string
 
-	mu       sync.Mutex
-	peers    []*Peer
-	leaving  bool
+	mu      sync.Mutex
+	peers   []*Peer
+	leaving bool
+	// failed are the parts that did not start, set before anybody can ask.
+	failed   map[string]error
 	stopOnce sync.Once
 	news     []News
 }
@@ -94,7 +97,7 @@ func Run(ctx context.Context, opt Options) error {
 	defer lock.Close()
 	// The one that is being replaced holds it for a moment more.
 	for end := time.Now().Add(handover); ; time.Sleep(50 * time.Millisecond) {
-		mine, err := take(lock)
+		mine, err := config.TryLock(lock, true)
 		if err != nil {
 			return fmt.Errorf("%s: %w", lock.Name(), err)
 		}
@@ -111,7 +114,7 @@ func Run(ctx context.Context, opt Options) error {
 		return err
 	}
 	defer out.Close()
-	d := &Daemon{opt: opt, Log: slog.New(slog.NewTextHandler(out, nil)), started: time.Now(), stop: make(chan struct{}), replace: make(chan string, 1)}
+	d := &Daemon{opt: opt, Log: slog.New(slog.NewTextHandler(out, nil)), started: time.Now(), failed: map[string]error{}, stop: make(chan struct{}), replace: make(chan string, 1)}
 	d.program, _ = os.Stat(opt.Exe)
 	if err := opt.Place.Load("news.json", &d.news); err != nil {
 		d.Log.Warn("the news kept for the person are lost", "err", err)
@@ -125,8 +128,10 @@ func Run(ctx context.Context, opt Options) error {
 	d.Log.Info("the service has started", "version", opt.Version, "pid", os.Getpid(), "socket", listener.Addr())
 	for _, p := range opt.Parts {
 		if err := p.Start(d); err != nil {
-			// The others still do their work, and this one says what is wrong when it is asked.
+			// The others still do their work, and this one says what is wrong when it is asked. It has to
+			// stay away from its file, which it would write without what it could not read.
 			d.Log.Error("a part did not start", "part", p.Name(), "err", err)
+			d.failed[p.Name()] = err
 		}
 	}
 	go d.accept(listener)
@@ -178,7 +183,9 @@ func (d *Daemon) leave(why string) {
 		_ = p.conn.Notify("stopping", nil)
 	}
 	for _, p := range d.opt.Parts {
-		p.Stop()
+		if d.failed[p.Name()] == nil {
+			p.Stop()
+		}
 	}
 	// The answer to whoever asked for the stop is still on its way.
 	time.Sleep(50 * time.Millisecond)
@@ -295,7 +302,7 @@ func (d *Daemon) accept(listener net.Listener) {
 		p := &Peer{d: d, net: c}
 		ready := make(chan struct{})
 		p.ready = ready
-		p.conn = engine.NewConn(c, c, p)
+		p.conn = engine.NewConn(c, hasty{c}, p)
 		close(ready)
 		go func() {
 			<-p.conn.Done()
@@ -305,6 +312,20 @@ func (d *Daemon) accept(listener net.Listener) {
 			d.mu.Unlock()
 		}()
 	}
+}
+
+// hasty is a connection to a dae that has to read. One whose terminal is suspended does not, and
+// everything the service does would wait for it once the socket is full. It is cut off instead, and
+// connects again when it wakes.
+type hasty struct{ net.Conn }
+
+func (c hasty) Write(b []byte) (int, error) {
+	_ = c.SetWriteDeadline(time.Now().Add(2 * time.Second))
+	n, err := c.Conn.Write(b)
+	if err != nil {
+		_ = c.Close()
+	}
+	return n, err
 }
 
 func (d *Daemon) halt() { d.stopOnce.Do(func() { close(d.stop) }) }
@@ -393,6 +414,9 @@ func (p *Peer) Request(ctx context.Context, method string, params json.RawMessag
 	name, rest, _ := strings.Cut(method, ".")
 	for _, part := range d.opt.Parts {
 		if part.Name() == name {
+			if err := d.failed[name]; err != nil {
+				return nil, fmt.Errorf("the background service could not start its %s: %w. Repair that or move it away, then: dae service restart", name, err)
+			}
 			return part.Call(context.WithValue(ctx, callerKey{}, p), rest, params)
 		}
 	}
@@ -439,7 +463,9 @@ func (d *Daemon) hello(p *Peer, params json.RawMessage) (any, error) {
 func (d *Daemon) status() Status {
 	s := Status{Running: Running{Pid: os.Getpid(), Version: d.opt.Version, Protocol: Protocol, Exe: d.opt.Exe, Started: d.started}, Parts: []string{}}
 	for _, p := range d.opt.Parts {
-		if text := p.Summary(); text != "" {
+		if err := d.failed[p.Name()]; err != nil {
+			s.Parts = append(s.Parts, p.Name()+" did not start: "+err.Error())
+		} else if text := p.Summary(); text != "" {
 			s.Parts = append(s.Parts, text)
 		}
 	}
@@ -506,9 +532,10 @@ func (d *Daemon) Tell(n News) {
 func (d *Daemon) TellNow(n News) bool {
 	d.Log.Info("news", "about", n.Title, "text", n.Text)
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	peers := slices.Clone(d.peers)
+	d.mu.Unlock()
 	told := false
-	for _, p := range d.peers {
+	for _, p := range peers {
 		if !p.hosted && p.conn.Notify("news", []News{n}) == nil {
 			told = true
 		}

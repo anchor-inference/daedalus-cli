@@ -133,6 +133,20 @@ func (p Process) End(grace time.Duration) {
 	if !p.Alive() {
 		return
 	}
+	p.end(grace)
+}
+
+// Clear ends what is left of a program that has just ended by itself: the server below a shell that was
+// killed would keep its port, and nobody would know it any more.
+func (p Process) Clear(grace time.Duration) {
+	// While one of the group is there its number is not given away, so another program of this number
+	// means that nothing is left.
+	if p.Pid > 0 && mark(p.Pid) == "" && groupAlive(p.Pid) {
+		p.end(grace)
+	}
+}
+
+func (p Process) end(grace time.Duration) {
 	hangUp(p.Pid)
 	// What it started too: a package manager goes at once, and the server below it is still saving.
 	for end := time.Now().Add(grace); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {

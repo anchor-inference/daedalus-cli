@@ -11,7 +11,7 @@ import (
 	"github.com/anchor-inference/daedalus-cli/internal/browser/chromium"
 	"github.com/anchor-inference/daedalus-cli/internal/browser/netwall"
 	"github.com/anchor-inference/daedalus-cli/internal/browser/page"
-	"github.com/anchor-inference/daedalus-cli/internal/feature/installs"
+	"github.com/anchor-inference/daedalus-cli/internal/config"
 	"github.com/anchor-inference/daedalus-cli/internal/tether"
 )
 
@@ -37,7 +37,7 @@ func takeProfile(dir string) (*profile, error) {
 	if err != nil {
 		return nil, err
 	}
-	if mine, err := installs.TryLock(lock); err != nil || !mine {
+	if mine, err := config.TryLock(lock, true); err != nil || !mine {
 		lock.Close()
 		return nil, errors.Join(errTaken, err)
 	}

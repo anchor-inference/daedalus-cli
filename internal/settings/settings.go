@@ -238,18 +238,22 @@ func (p Places) Edit(scope string, change func(*config.Object) error) error {
 	if err != nil {
 		return err
 	}
-	o, err := config.ReadObject(path)
-	if err != nil {
-		return err
-	}
-	if err := change(o); err != nil {
-		return err
-	}
 	mode := os.FileMode(0o644)
 	if scope == permission.ScopeUser {
 		mode = 0o600
 	}
-	if err := o.Write(path, mode); err != nil {
+	// One lock for all of them, so that none appears in a project.
+	err = config.Alone(p.userFile(), func() error {
+		o, err := config.ReadObject(path)
+		if err != nil {
+			return err
+		}
+		if err := change(o); err != nil {
+			return err
+		}
+		return o.Write(path, mode)
+	})
+	if err != nil {
 		return err
 	}
 	if scope == permission.ScopeLocal {
@@ -328,40 +332,50 @@ type State struct {
 func LoadState(configDir string) *State {
 	s := &State{path: filepath.Join(configDir, "state.json")}
 	if o, err := config.ReadObject(s.path); err == nil {
-		o.Get("trusted", &s.Trusted)
-		o.Get("providers", &s.Providers)
-		o.Get("chatgpt", &s.ChatGPT)
+		s.read(o)
 	}
 	return s
 }
 
-// KeepChatGPT writes the registration alone: another program may have changed the rest of the file
-// since this one read it.
+// KeepChatGPT remembers the registration.
 func (s *State) KeepChatGPT(a chatgpt.Account) error {
-	s.ChatGPT = a
-	o, err := config.ReadObject(s.path)
-	if err != nil {
-		o, _ = config.ParseObject(nil)
-	}
-	if err := o.Set("chatgpt", a); err != nil {
-		return err
-	}
-	return o.Write(s.path, 0o600)
+	return s.change(func() { s.ChatGPT = a })
 }
 
-// Save writes it.
-func (s *State) Save() error {
-	o, err := config.ReadObject(s.path)
-	if err != nil {
-		o, _ = config.ParseObject(nil)
-	}
-	if err := o.Set("trusted", s.Trusted); err != nil {
-		return err
-	}
-	if err := o.Set("providers", s.Providers); err != nil {
-		return err
-	}
-	return o.Write(s.path, 0o600)
+// HasProvider remembers that a provider's key was stored, or that it was taken away.
+func (s *State) HasProvider(id string, has bool) error {
+	return s.change(func() {
+		s.Providers = slices.DeleteFunc(s.Providers, func(p string) bool { return p == id })
+		if has {
+			s.Providers = append(s.Providers, id)
+		}
+	})
+}
+
+// change makes one change to the file as it is now: another terminal may have changed the rest since
+// this one read it.
+func (s *State) change(change func()) error {
+	return config.Alone(s.path, func() error {
+		o, err := config.ReadObject(s.path)
+		if err != nil {
+			o, _ = config.ParseObject(nil)
+		}
+		s.read(o)
+		change()
+		for key, v := range map[string]any{"trusted": s.Trusted, "providers": s.Providers, "chatgpt": s.ChatGPT} {
+			if err := o.Set(key, v); err != nil {
+				return err
+			}
+		}
+		return o.Write(s.path, 0o600)
+	})
+}
+
+func (s *State) read(o *config.Object) {
+	s.Trusted, s.Providers, s.ChatGPT = nil, nil, chatgpt.Account{}
+	o.Get("trusted", &s.Trusted)
+	o.Get("providers", &s.Providers)
+	o.Get("chatgpt", &s.ChatGPT)
 }
 
 // Trusts reports whether the person vouched for the folder or one it lies in.
@@ -386,6 +400,5 @@ func (s *State) Trust(dir string) error {
 	if dir == filepath.Dir(dir) || home != "" && dir == permission.Real(home) || s.Trusts(dir) {
 		return nil
 	}
-	s.Trusted = append(s.Trusted, dir)
-	return s.Save()
+	return s.change(func() { s.Trusted = append(s.Trusted, dir) })
 }
