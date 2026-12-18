@@ -30,18 +30,18 @@ const tag = "v0.26.0"
 
 var keyID = []byte{1, 2, 3, 4, 5, 6, 7, 8}
 
-func TestInstallScriptIsPlainASCII(t *testing.T) {
+func TestInstallScriptsArePlainASCII(t *testing.T) {
 	// macOS /bin/sh (bash 3.2) folds a multibyte character after an unbraced $name into the name,
-	// which once turned into an "unbound variable" abort on every Mac.
-	body, err := os.ReadFile("install.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i, line := range bytes.Split(body, []byte("\n")) {
-		for _, b := range line {
-			if b > 0x7f {
-				t.Errorf("non-ASCII byte on line %d", i+1)
-				break
+	// which once turned into an "unbound variable" abort on every Mac; Windows PowerShell 5.1 reads a
+	// script without a byte order mark in the machine's own code page.
+	for _, name := range []string{"install.sh", "install.ps1"} {
+		body, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range bytes.Split(body, []byte("\n")) {
+			if bytes.ContainsFunc(line, func(r rune) bool { return r > 0x7f }) {
+				t.Errorf("%s: a byte that is not ASCII on line %d", name, i+1)
 			}
 		}
 	}
