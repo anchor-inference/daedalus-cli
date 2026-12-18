@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -65,12 +66,13 @@ func (m *Model) openSettings(name string) tea.Cmd {
 		s, _ := data.(Status)
 		p.lines = func(m *Model) []string {
 			items := append([]StatusItem(nil), s.Items...)
-			items = append(items,
-				StatusItem{"Mode", guardWords[m.guard]},
-				StatusItem{"Colours", m.themeLabel(m.prefs.Theme)},
-			)
-			if dir := m.configHome(); dir != "" {
-				items = append(items, StatusItem{"Settings", shortPath(dir)})
+			// What the screen knows itself, unless the agent has said it already: one on this machine
+			// keeps its settings where the screen does.
+			for _, own := range []StatusItem{{"Permissions", guardWords[m.guard]}, {"Colours", m.themeLabel(m.prefs.Theme)}, {"Settings", shortPath(m.configHome())}} {
+				said := slices.ContainsFunc(items, func(i StatusItem) bool { return i.Label == own.Label })
+				if !said && own.Value != "" {
+					items = append(items, own)
+				}
 			}
 			width := 10
 			for _, item := range items {
@@ -943,6 +945,9 @@ func (m *Model) openTasks() {
 }
 
 func (m *Model) openLogin() tea.Cmd {
+	if keeper, ok := m.backend.(ProviderKeeper); ok {
+		return m.openProviders(keeper)
+	}
 	m.dialog = &loginDialog{loading: true}
 	return m.load("login", func(ctx context.Context) (any, error) { return m.backend.Login(ctx) })
 }

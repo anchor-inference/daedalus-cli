@@ -696,7 +696,7 @@ func drawChange(ctx renderContext, change FileChange, named bool) []string {
 		if whole {
 			limit = 0
 		}
-		rows = diff.Render(t, diff.Source{Path: change.Path, Before: change.Before, After: change.After}, lines, width, limit)
+		rows = diff.Render(t, diff.Source{Path: change.Path, Before: change.Before, After: change.After, Line: change.Line}, lines, width, limit)
 	}
 	if prefix != "" {
 		summary = prefix + strings.ToLower(summary[:1]) + summary[1:]

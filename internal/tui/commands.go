@@ -51,7 +51,7 @@ var builtins = []Command{
 	{Name: "statusline", Description: "Set the command that draws your own line under the prompt", Args: "[command | off]"},
 	{Name: "keybindings", Description: "Open your keybindings.json"},
 	{Name: "vim", Description: "Switch vim editing in the prompt on or off"},
-	{Name: "login", Description: "Sign in, or pair this terminal"},
+	{Name: "login", Description: "Add a provider's key, or pair this terminal"},
 	{Name: "exit", Description: "Leave", Aliases: []string{"quit"}},
 }
 

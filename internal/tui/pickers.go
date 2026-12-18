@@ -49,10 +49,14 @@ func (m *Model) pageRoom() int { return max(m.height-8, 4) }
 
 // load runs a question to the backend off the update loop and brings the answer to the open dialog.
 func (m *Model) load(kind string, fn func(ctx context.Context) (any, error)) tea.Cmd {
-	return func() tea.Msg {
-		data, err := fn(m.ctx)
-		return dialogMsg{kind: kind, data: data, err: err}
-	}
+	return func() tea.Msg { return loadMsg{kind: kind, fn: fn} }
+}
+
+// loadMsg is a question on its way out. It passes through the update loop once, where the dialog that
+// asks is known: the commands are made before their dialog is open.
+type loadMsg struct {
+	kind string
+	fn   func(ctx context.Context) (any, error)
 }
 
 // tabbed is several pages under one title.

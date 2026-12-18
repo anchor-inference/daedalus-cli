@@ -436,6 +436,8 @@ func (m *Model) animatedDialog() bool {
 		return true
 	case *asideDialog:
 		return d.waiting
+	case *providerDialog:
+		return d.checking
 	}
 	return false
 }
@@ -557,8 +559,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case commitMsg:
 		m.commitPending = false
 		return m, m.commit()
+	case loadMsg:
+		asker := m.dialog
+		return m, func() tea.Msg {
+			data, err := msg.fn(m.ctx)
+			return dialogMsg{kind: msg.kind, data: data, err: err, asker: asker}
+		}
 	case dialogMsg:
-		if m.dialog != nil {
+		if m.dialog != nil && (msg.asker == nil || msg.asker == m.dialog) {
 			return m, m.dialog.update(m, msg)
 		}
 		return m, nil
@@ -605,6 +613,10 @@ func (m *Model) started_(msg startedMsg) tea.Cmd {
 		m.resetTranscript()
 	}
 	m.loadSession(msg.session)
+	if m.conn == Connecting {
+		// An agent on this machine has no connection to speak of and never reports one.
+		m.conn = Online
+	}
 	return tea.Batch(m.commit(), m.tickIfNeeded(), m.refreshStatus(), m.call("guard", func(ctx context.Context) error {
 		return m.backend.SetGuard(ctx, m.guard)
 	}))

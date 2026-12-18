@@ -75,7 +75,7 @@ func (m *Model) openDiff() tea.Cmd {
 // foldChange adds a change to a turn's files: a second edit that goes on from the first is one change.
 func foldChange(files []FileChange, change FileChange) []FileChange {
 	for i := range files {
-		if files[i].Path == change.Path && files[i].After == change.Before {
+		if files[i].Path == change.Path && files[i].Line == change.Line && files[i].After == change.Before {
 			files[i].After = change.After
 			return files
 		}
@@ -194,7 +194,7 @@ func (d *diffDialog) view(m *Model) []string {
 
 func (d *diffDialog) rows(m *Model, width int) []string {
 	f := d.source().files[d.cursor]
-	return diff.Render(m.theme, diff.Source{Path: f.Path, Before: f.Before, After: f.After}, diff.Lines(f.Before, f.After), width, 0)
+	return diff.Render(m.theme, diff.Source{Path: f.Path, Before: f.Before, After: f.After, Line: f.Line}, diff.Lines(f.Before, f.After), width, 0)
 }
 
 func (d *diffDialog) key(m *Model, msg tea.KeyPressMsg) tea.Cmd {
@@ -218,7 +218,7 @@ func (d *diffDialog) key(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 		if files > 0 {
 			f := d.source().files[d.cursor]
 			m.openText(relPath(f.Path, m.cwdForDisplay()), func(width int) []string {
-				return diff.Render(m.theme, diff.Source{Path: f.Path, Before: f.Before, After: f.After}, diff.Lines(f.Before, f.After), width, 0)
+				return diff.Render(m.theme, diff.Source{Path: f.Path, Before: f.Before, After: f.After, Line: f.Line}, diff.Lines(f.Before, f.After), width, 0)
 			})
 		}
 	case "a":

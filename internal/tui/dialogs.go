@@ -30,6 +30,9 @@ type dialogMsg struct {
 	kind string
 	data any
 	err  error
+	// asker is the dialog that was open when the question was put. A late answer must not land in the
+	// one opened since; nil goes to whichever is open.
+	asker dialog
 }
 
 type paster interface{ paste(string) }
@@ -249,7 +252,7 @@ func (d *permissionDialog) content(m *Model, width int) []string {
 		if c.Before == "" {
 			return codeRows(t, c.Path, c.After, width, 0)
 		}
-		return diff.Render(t, diff.Source{Path: c.Path, Before: c.Before, After: c.After}, diff.Lines(c.Before, c.After), width, 0)
+		return diff.Render(t, diff.Source{Path: c.Path, Before: c.Before, After: c.After, Line: c.Line}, diff.Lines(c.Before, c.After), width, 0)
 	}
 	var out []string
 	for _, line := range strings.Split(strings.TrimRight(d.request.Text, "\n"), "\n") {
@@ -288,8 +291,19 @@ func (d *permissionDialog) view(m *Model) []string {
 		body = append(body, t.Dim().Render(ansi.Truncate(oneLine(d.request.Description), max(m.width-2, 8), t.Glyphs.Ellipsis)))
 	}
 	var tail []string
-	if d.request.Elevated {
-		tail = append(tail, t.Fg(t.Palette.Warning).Render(t.Glyphs.Warning+" This touches the machine itself, not only the project."))
+	// Why this one is asked about at all: without it a question that usually does not come looks like a
+	// fault, and is answered without a thought.
+	reason, why := d.request.Reason, t.Dim()
+	switch {
+	case d.request.Elevated:
+		reason, why = t.Glyphs.Warning+" "+firstOf(capital(reason), "This touches the machine itself, not only the project."), t.Fg(t.Palette.Warning)
+	case reason != "":
+		reason = "Asked because: " + reason
+	}
+	if reason != "" {
+		for _, line := range wrapPlain(reason, m.width-2) {
+			tail = append(tail, why.Render(line))
+		}
 	}
 	question := "Do you want to go ahead?"
 	if d.request.Change != nil {

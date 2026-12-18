@@ -222,6 +222,10 @@ func failureLine(ctx renderContext, c *toolCall) string {
 		what = strings.TrimSpace(display + " " + arg)
 	}
 	why := lastSolidLine(c.output)
+	if strings.HasPrefix(why, "[") && strings.HasSuffix(why, "]") {
+		// "[exit code 1]" was added for the model; what the program itself said last tells more.
+		why = firstOf(lastSolidLine(strings.TrimSuffix(strings.TrimRight(c.output, "\n "), why)), why)
+	}
 	if kindOf(c.name) != kindShell {
 		why = oneLine(c.output)
 	}

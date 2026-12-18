@@ -18,6 +18,8 @@ import (
 type Source struct {
 	Path          string
 	Before, After string
+	// Line is the number of their first line in the file, when they are only a part of it.
+	Line int
 }
 
 // Render draws lines at width, at most max rows (max <= 0 draws them all).
@@ -30,9 +32,10 @@ func Render(t *theme.Theme, source Source, lines []Line, width int, max int) []s
 	if len(lines) == 0 || width <= 0 {
 		return nil
 	}
+	above := maxInt(source.Line-1, 0)
 	gutter := 1
 	for _, line := range lines {
-		gutter = maxInt(gutter, len(strconv.Itoa(maxInt(line.Old, line.New))))
+		gutter = maxInt(gutter, len(strconv.Itoa(above+maxInt(line.Old, line.New))))
 	}
 	words := pairWords(lines)
 	before := syntax.Lines(t, source.Path, source.Before)
@@ -48,7 +51,7 @@ func Render(t *theme.Theme, source Source, lines []Line, width int, max int) []s
 		if line.Op == Remove {
 			spans = lineOf(before, line.Old)
 		}
-		rows := renderLine(t, line, spans, words[i], gutter, width)
+		rows := renderLine(t, line, above, spans, words[i], gutter, width)
 		if max > 0 && len(out)+len(rows) > max && i > 0 {
 			hidden := 0
 			for _, rest := range lines[i:] {
@@ -77,7 +80,7 @@ func lineOf(lines [][]syntax.Span, number int) []syntax.Span {
 	return lines[number-1]
 }
 
-func renderLine(t *theme.Theme, line Line, spans []syntax.Span, changed []bool, gutter, width int) []string {
+func renderLine(t *theme.Theme, line Line, above int, spans []syntax.Span, changed []bool, gutter, width int) []string {
 	if line.Op == Elision {
 		return []string{t.Faint().Render(ansi.Truncate(strings.Repeat(" ", gutter+1)+t.Glyphs.Ellipsis, width, ""))}
 	}
@@ -98,6 +101,7 @@ func renderLine(t *theme.Theme, line Line, spans []syntax.Span, changed []bool, 
 		}
 		return style.Background(shade)
 	}
+	number += above
 	head := tint(t.Dim(), row).Render(strings.Repeat(" ", gutter-len(strconv.Itoa(number)))+strconv.Itoa(number)+" ") +
 		tint(signStyle, row).Render(sign+" ")
 	room := width - gutter - 3

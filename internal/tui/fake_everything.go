@@ -85,6 +85,46 @@ func (f *Fake) startJob(command, description string) string {
 	return id
 }
 
+// FakeLocal is the fake as an agent on this machine, which keeps the person's own keys in place of a
+// pairing.
+type FakeLocal struct {
+	*Fake
+	stored map[string]bool
+}
+
+func NewFakeLocal(cwd string) *FakeLocal {
+	return &FakeLocal{Fake: NewFake(cwd), stored: map[string]bool{"openai": true}}
+}
+
+func (f *FakeLocal) Providers(ctx context.Context) ([]ProviderInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return []ProviderInfo{
+		{ID: "anthropic", Label: "Anthropic", Ready: true, Variable: "ANTHROPIC_API_KEY", Stored: f.stored["anthropic"], NeedsKey: true, KeyURL: "https://console.anthropic.com/settings/keys"},
+		{ID: "openai", Label: "OpenAI", Ready: f.stored["openai"], Stored: f.stored["openai"], NeedsKey: true, KeyURL: "https://platform.openai.com/api-keys"},
+		{ID: "openrouter", Label: "OpenRouter", Ready: f.stored["openrouter"], Stored: f.stored["openrouter"], NeedsKey: true, KeyURL: "https://openrouter.ai/keys"},
+		{ID: "ollama", Label: "Ollama", Ready: f.stored["ollama"]},
+	}, nil
+}
+
+func (f *FakeLocal) AddProvider(ctx context.Context, id, key string) error {
+	f.sleep(ctx, 20)
+	if key == "wrong" {
+		return errors.New("The provider did not accept this key (401).")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stored[id] = true
+	return nil
+}
+
+func (f *FakeLocal) RemoveProvider(ctx context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.stored, id)
+	return nil
+}
+
 func fakeServers() []MCPServer {
 	return []MCPServer{
 		{Name: "tracker", Scope: "project", State: MCPConnected, Tools: []string{"find_ticket", "read_ticket", "comment", "close_ticket"}},
@@ -312,6 +352,24 @@ func (f *Fake) severalTurn(ctx context.Context) bool {
 		ok = <-answers && ok
 	}
 	return ok && f.stream(ctx, f.nextID("m"), "All three are done.", false)
+}
+
+// outsideTurn asks about two calls that say why they ask: a file beside the folder, and the machine.
+func (f *Fake) outsideTurn(ctx context.Context) bool {
+	for _, r := range []PermissionRequest{
+		{Text: "cat ~/notes.txt", Reason: "reads files outside the working folder: ~/notes.txt", Similar: "cat *"},
+		{Text: "sudo systemctl restart nginx", Reason: "sudo acts on the whole machine, not on this folder", Elevated: true},
+	} {
+		id := f.nextID("t")
+		r.ID, r.Source, r.Tool = f.nextID("p"), SourceLocal, "Bash"
+		f.emit(ToolStarted{ID: id, Name: "Bash", Input: map[string]any{"command": r.Text}, At: f.now()})
+		decision, ok := f.ask(ctx, r)
+		if !ok {
+			return false
+		}
+		f.emit(ToolFinished{ID: id, Output: "done", IsError: decision.Kind == Deny, At: f.now()})
+	}
+	return f.stream(ctx, f.nextID("m"), "Both are done.", false)
 }
 
 func (f *Fake) layoutTurn(ctx context.Context) bool {

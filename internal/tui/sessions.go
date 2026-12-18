@@ -196,7 +196,7 @@ func (m *Model) openRewind() tea.Cmd {
 			about := relativeTime(m.now(), c.At) + " " + m.theme.Glyphs.Separator + " "
 			switch added, removed := lineCounts(c.Files); {
 			case !c.Code:
-				about += "the files were not kept"
+				about += "no files to put back"
 			case c.Files == nil:
 				about += "files can be restored"
 			case len(c.Files) == 0:

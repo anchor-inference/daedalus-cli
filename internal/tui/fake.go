@@ -506,6 +506,8 @@ func (f *Fake) scenario(ctx context.Context, prompt string) (string, bool) {
 		ok = f.surveyTurn(ctx)
 	case has("several"):
 		ok = f.severalTurn(ctx)
+	case has("outside"):
+		ok = f.outsideTurn(ctx)
 	case has("layout"):
 		ok = f.layoutTurn(ctx)
 	case has("server"):
