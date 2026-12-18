@@ -1,0 +1,30 @@
+╭─ Daedalus ───────────────────────────────────────────────────────────────╮
+│                                                                          │
+│   ▚▖ ▟▙ ▗▞   claude-sonnet · medium · http://127.0.0.1:8765              │
+│   ▝▜▛▘▝▜▛▘   /work/project                                               │
+│     ▜▄▄▛     / commands  @ files  ! shell  ? shortcuts                   │
+│                                                                          │
+╰──────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Questions
+
+  ☐ Which name reads better for the new flag?
+    It goes into the help. I use --here until you say otherwise.
+    ❯ 1. --here
+      2. --cwd
+      3. Type something else
+      4. You decide
+      5. Put it aside
+
+  ☐ May scripts/old-release.sh go?
+
+  enter to choose · tab for the next question · esc to answer later

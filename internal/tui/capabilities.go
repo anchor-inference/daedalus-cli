@@ -17,6 +17,7 @@ type Everything interface {
 	Backend
 	ContextSource
 	SideAsker
+	SideQuestionKeeper
 	JobKeeper
 	MCPKeeper
 	AgentLister
@@ -25,6 +26,7 @@ type Everything interface {
 	RuleKeeper
 	PlanReviewer
 	SessionKeeper
+	SessionSearcher
 	GuardLister
 	Doctor
 	SkillKeeper
@@ -141,6 +143,12 @@ type SessionKeeper interface {
 	DeleteSession(ctx context.Context, id string) error
 	// PreviewSession is a saved session's history, for the resume picker's preview.
 	PreviewSession(ctx context.Context, id string) ([]Event, error)
+}
+
+// SessionSearcher finds saved sessions by what was said and done in them, newest first. Empty words
+// list the latest; everywhere takes those of every folder.
+type SessionSearcher interface {
+	SearchSessions(ctx context.Context, words string, everywhere bool, limit int) ([]SessionSummary, error)
 }
 
 // GuardLister names the guards Shift+Tab cycles through, in order. Without it they are ask, auto and

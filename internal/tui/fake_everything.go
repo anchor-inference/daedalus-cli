@@ -42,6 +42,74 @@ func (f *Fake) AskAside(ctx context.Context, text string) (string, error) {
 	return "The cursor is the number of the last event this terminal has seen. After a reconnect it is sent as `Last-Event-ID`, so the server knows where to go on.", nil
 }
 
+// SearchSessions finds one by a word nobody would put into a title.
+func (f *Fake) SearchSessions(ctx context.Context, words string, everywhere bool, limit int) ([]SessionSummary, error) {
+	rows, err := f.Sessions(ctx, limit)
+	if strings.TrimSpace(words) == "" || err != nil {
+		return rows, err
+	}
+	if !strings.Contains("the retry after a 429 waits for the header", strings.ToLower(words)) {
+		return nil, nil
+	}
+	row := rows[0]
+	row.Said = "…we agreed that the retry after a 429 waits for the header and not for a fixed time…"
+	return []SessionSummary{row}, nil
+}
+
+func (f *Fake) AnswerSideQuestions(ctx context.Context, answers []SideAnswer) error {
+	f.mu.Lock()
+	var left []SideQuestion
+	var said []AnsweredQuestion
+	for _, q := range f.asides {
+		answered := false
+		for _, a := range answers {
+			if a.ID != q.ID {
+				continue
+			}
+			answered = true
+			text := a.Text
+			if len(a.Selected) > 0 {
+				text = a.Selected[0]
+			}
+			if a.Decide {
+				text = "You decide"
+			}
+			if !a.Dismiss {
+				said = append(said, AnsweredQuestion{Question: q.Question, Answer: text})
+			}
+		}
+		if !answered {
+			left = append(left, q)
+		}
+	}
+	f.asides = left
+	f.mu.Unlock()
+	if len(said) > 0 {
+		f.emit(SideQuestionsAnswered{Answers: said})
+	}
+	f.emit(SideQuestionsChanged{Items: left})
+	return nil
+}
+
+// laterTurn leaves two questions and works on.
+func (f *Fake) laterTurn(ctx context.Context) bool {
+	for _, q := range []SideQuestion{
+		{ID: "q1", Question: "Which name reads better for the new flag?", Why: "It goes into the help and the docs. I use --here until you say otherwise.", Options: []string{"--here", "--cwd"}},
+		{ID: "q2", Question: "May scripts/old-release.sh go?", Why: "Nothing calls it since 0.2, but it is the only place that names the old bucket."},
+	} {
+		if _, ok := f.tool(ctx, "SideQuestion", map[string]any{"question": q.Question, "why": q.Why}, "Left for the person as ["+q.ID+"].", false, ""); !ok {
+			return false
+		}
+		q.At = f.now()
+		f.mu.Lock()
+		f.asides = append(f.asides, q)
+		items := append([]SideQuestion(nil), f.asides...)
+		f.mu.Unlock()
+		f.emit(SideQuestionsChanged{Items: items})
+	}
+	return f.stream(ctx, f.nextID("m"), "The flag is in, as `--here` for now, and the old script is still there. Two small questions are waiting for you.", false)
+}
+
 func (f *Fake) Background(ctx context.Context) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

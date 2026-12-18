@@ -641,6 +641,16 @@ func drawTool(ctx renderContext, b *block) []string {
 			out := []string{bullet(ctx, call) + " " + t.Bold().Render("Plan")}
 			return append(out, drawPlan(ctx, plan)...)
 		}
+	case kindLater:
+		// What the tool answers is for the agent. A person reads what hangs on the question.
+		if call.finished && !call.isError && !whole {
+			display, arg := toolTitle(call.name, call.input, ctx.cwd)
+			out := []string{bullet(ctx, call) + " " + callTitle(ctx, display, arg)}
+			if why := oneLine(stringArg(call.input, "why")); why != "" {
+				out = append(out, resultLines(ctx, wrapPlain(why, ctx.width-resultIndent), t.Dim())...)
+			}
+			return out
+		}
 	case kindAgent:
 		if !ctx.detailed && !ctx.expanded {
 			return drawAgents(ctx, []*block{b})

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -15,16 +16,34 @@ import (
 	"github.com/anchor-inference/daedalus-cli/internal/tui/textedit"
 )
 
-// openResume lists the saved sessions: this folder's at first, every folder's after ctrl+a.
+// foundSessions are those that say something. An answer that comes after the next letter is of no use.
+type foundSessions struct {
+	words string
+	rows  []SessionSummary
+}
+
+// searchPause is how long a person stops typing before the conversations themselves are searched, and
+// searchLimit how many of them are shown.
+const (
+	searchPause = 150 * time.Millisecond
+	searchLimit = 30
+)
+
+// openResume lists the saved sessions: this folder's at first, every folder's after ctrl+a. What is
+// typed is looked for in the titles at once, and then in all that was said.
 func (m *Model) openResume() tea.Cmd {
 	sep := " " + m.theme.Glyphs.Separator + " "
 	keeper, keeps := m.backend.(SessionKeeper)
+	searcher, searches := m.backend.(SessionSearcher)
 	footer := "enter to go on" + sep + "ctrl+a every folder" + sep + "ctrl+b this branch"
 	if keeps {
 		footer += sep + "space to look inside" + sep + "ctrl+r rename" + sep + "delete"
 	}
-	var all []SessionSummary
+	var all, found []SessionSummary
 	everywhere, branchOnly := false, false
+	// wide is true once the list has those of every folder, latest the words typed last.
+	wide := false
+	var latest atomic.Pointer[string]
 	renaming := ""
 	name := textedit.New()
 	p := &picker{title: "Sessions", filterable: true, loading: true, empty: "No earlier sessions.", footer: footer}
@@ -37,9 +56,9 @@ func (m *Model) openResume() tea.Cmd {
 		if branchOnly {
 			p.title += " on " + m.branch
 		}
-		for _, s := range all {
+		row := func(s SessionSummary) *pickItem {
 			if s.ID == m.session.ID || (!everywhere && s.Cwd != "" && s.Cwd != m.cwdForDisplay()) || (branchOnly && s.Branch != m.branch) {
-				continue
+				return nil
 			}
 			about := []string{relativeTime(m.now(), s.Updated)}
 			if s.Branch != "" {
@@ -56,12 +75,63 @@ func (m *Model) openResume() tea.Cmd {
 			if s.Running {
 				about = append(about, "working now")
 			}
-			p.items = append(p.items, pickItem{label: title, second: strings.Join(about, sep), value: s})
+			return &pickItem{label: title, second: strings.Join(about, sep), value: s}
+		}
+		listed := map[string]bool{}
+		for _, s := range all {
+			if item := row(s); item != nil {
+				p.items = append(p.items, *item)
+				listed[s.ID] = item.fits(p.filter)
+			}
+		}
+		if p.filter == "" {
+			return
+		}
+		for _, s := range found {
+			if item := row(s); item != nil && !listed[s.ID] {
+				item.group, item.find = "In the conversation", p.filter
+				if s.Said != "" {
+					item.second += "\n" + s.Said
+				}
+				p.items = append(p.items, *item)
+			}
 		}
 	}
+	look := func(m *Model) tea.Cmd {
+		words := p.filter
+		latest.Store(&words)
+		if !searches || strings.TrimSpace(words) == "" {
+			found, p.searching = nil, false
+			fill(m)
+			return nil
+		}
+		p.searching = true
+		fill(m)
+		inAll := everywhere
+		return m.load("sessions", func(ctx context.Context) (any, error) {
+			select {
+			case <-time.After(searchPause):
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			if latest.Load() != &words {
+				return nil, nil
+			}
+			rows, err := searcher.SearchSessions(ctx, words, inAll, searchLimit)
+			return foundSessions{words: words, rows: rows}, err
+		})
+	}
+	p.changed = look
 	p.loaded = func(m *Model, p *picker, data any) {
-		if list, ok := data.([]SessionSummary); ok {
-			all = list
+		switch data := data.(type) {
+		case []SessionSummary:
+			all = data
+		case foundSessions:
+			if data.words == p.filter {
+				found, p.searching = data.rows, false
+			}
+		default:
+			return
 		}
 		fill(m)
 		if len(p.items) == 0 && !everywhere && len(all) > 0 {
@@ -102,7 +172,13 @@ func (m *Model) openResume() tea.Cmd {
 			everywhere = !everywhere
 			p.cursor = 0
 			fill(m)
-			return nil, true
+			cmds := []tea.Cmd{look(m)}
+			if everywhere && searches && !wide {
+				// The list came for this folder alone.
+				wide = true
+				cmds = append(cmds, m.load("sessions", func(ctx context.Context) (any, error) { return searcher.SearchSessions(ctx, "", true, 200) }))
+			}
+			return tea.Batch(cmds...), true
 		case "ctrl+b":
 			branchOnly = !branchOnly && m.branch != ""
 			p.cursor = 0
