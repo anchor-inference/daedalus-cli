@@ -119,6 +119,8 @@ type Backend struct {
 	// notes go to the model with the next prompt.
 	notes   []engine.ContextItem
 	denials []Denial
+	// awaited are the prompts of components by their client id.
+	awaited map[string]*awaited
 	nextID  int
 	// jobOf says in which session a background job was started: only that one hears of its end.
 	jobOf map[string]string
@@ -212,7 +214,7 @@ func New(opt Options) (*Backend, error) {
 		},
 	})
 	b.tools = newToolset(opt.Features, feature.Session{ID: b.SessionID, Cwd: opt.Cwd, ConfigDir: opt.ConfigDir, DataDir: opt.DataDir,
-		Outputs: outputs, Temp: b.temp, Env: b.settings.Env, Headless: opt.Headless, Tell: b.tell, Log: opt.Log,
+		Outputs: outputs, Temp: b.temp, Env: b.settings.Env, Headless: opt.Headless, Tell: b.tell, Turn: b.turn, Log: opt.Log,
 		Notice: func(text string) { b.emit(tui.Notice{Level: tui.NoticeInfo, Text: text}) }})
 	for _, n := range b.settings.Notices {
 		b.emit(tui.Notice{Level: tui.NoticeWarning, Text: n})
@@ -401,6 +403,7 @@ func (b *Backend) watch(p *engine.Process) {
 	b.proc, b.live = nil, false
 	closed, run, id := b.closed, b.running, b.session.ID
 	b.running = ""
+	b.settleTurns(func(*awaited) bool { return true }, "failed")
 	b.mu.Unlock()
 	if closed {
 		return
@@ -549,6 +552,8 @@ func (b *Backend) adopt(p *engine.Process, opened engine.OpenedSession, err erro
 		}
 		// It may have died between its answer and here.
 		b.session, b.live = opened.Session, b.proc == p
+		// Who waits in a conversation that is left waits for nothing.
+		b.settleTurns(func(a *awaited) bool { return a.session != opened.Session.ID }, "interrupted")
 		b.running = ""
 		b.stream = map[string]bool{}
 		b.usage = usageOf(opened.Usage, opened.Context.Used, opened.Context.Window)

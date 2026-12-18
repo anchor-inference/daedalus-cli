@@ -89,6 +89,7 @@ func (b *Backend) event(e engine.Event) {
 		_ = json.Unmarshal(e.Payload, &p)
 		b.session = p.Session
 	}
+	b.follow(e)
 	stream := b.stream
 	b.mu.Unlock()
 	for _, out := range b.translate(e, stream) {

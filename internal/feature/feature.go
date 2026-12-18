@@ -133,6 +133,10 @@ type Session struct {
 	// Tell gives the model a fact the person did not type, such as a wait that ended. It begins a turn
 	// when nothing runs, except in a headless run, which reads it only if it goes on by itself.
 	Tell func(text string)
+	// Turn gives the agent a prompt once nothing runs, as if the person had typed it, and waits for
+	// the end of the turn that reads it. display is what the screen shows in place of the text. how is
+	// completed, interrupted, failed or limit; leaving the conversation is an interruption.
+	Turn func(ctx context.Context, text, display string) (how string, err error)
 	// Notice shows the person a line.
 	Notice func(text string)
 	Log    *slog.Logger

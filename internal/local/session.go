@@ -275,6 +275,11 @@ func (b *Backend) Withdraw(ctx context.Context, id string) (string, error) {
 		Text string `json:"text"`
 	}
 	err := b.call(ctx, "queue.withdraw", map[string]any{"id": id}, &out)
+	if err == nil {
+		b.mu.Lock()
+		b.settleTurns(func(a *awaited) bool { return a.item == id }, "interrupted")
+		b.mu.Unlock()
+	}
 	return out.Text, err
 }
 

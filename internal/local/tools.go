@@ -8,6 +8,7 @@ import (
 	"github.com/anchor-inference/daedalus-cli/internal/engine"
 	"github.com/anchor-inference/daedalus-cli/internal/feature"
 	"github.com/anchor-inference/daedalus-cli/internal/hands"
+	"github.com/anchor-inference/daedalus-cli/internal/tui"
 )
 
 // toolset is the tools the components give one conversation. A component that is installed or
@@ -133,4 +134,26 @@ func (b *Backend) FeaturesChanged(ctx context.Context) error {
 		return nil // the session that is opened next asks for them itself
 	}
 	return p.Call(ctx, "session.set_tools", map[string]any{"session_id": id, "tools": aside}, nil)
+}
+
+// Choice is the model and the effort of the open conversation.
+func (b *Backend) Choice() (model, effort string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.session.Model, b.session.Effort
+}
+
+// Cwd is the working folder.
+func (b *Backend) Cwd() string { return b.opt.Cwd }
+
+// Tell gives the agent a fact the person did not type, and Notify the person a line the agent does not
+// read.
+func (b *Backend) Tell(text string) { b.tell(text) }
+
+func (b *Backend) Notify(text string, bad bool) {
+	level := tui.NoticeInfo
+	if bad {
+		level = tui.NoticeWarning
+	}
+	b.emit(tui.Notice{Level: level, Text: text})
 }
