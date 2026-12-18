@@ -452,8 +452,11 @@ impl Session {
         let compaction = chosen.map(|chosen| Record::Compaction {
             chosen: Some(chosen),
         });
+        // Given before the first prompt, as `dae --name` does.
+        let title = Some(state.transcript.title.clone()).filter(|title| !title.is_empty());
+        let title = title.map(|title| Record::Title { title });
         let first = [Record::Session(header), model_record(&state.choice)];
-        let first: Vec<Record> = first.into_iter().chain(compaction).collect();
+        let first: Vec<Record> = first.into_iter().chain(compaction).chain(title).collect();
         let begun = state.journal.start().and_then(|()| {
             first
                 .iter()

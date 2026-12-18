@@ -343,6 +343,18 @@ fn a_prompt_the_client_put_together_is_shown_as_what_it_was_made_of() {
 }
 
 #[test]
+fn a_name_given_before_the_first_prompt_is_kept() {
+    let (_dir, mut client, id) = start(json!({"replies": {"main": [{"text": "Fine."}]}}));
+    client.ask(
+        "session.rename",
+        json!({"session_id": id, "title": "Nightly"}),
+    );
+    client.turn(&id, "Look at the build");
+    let list = client.ask("session.list", json!({}));
+    assert_eq!(list["sessions"][0]["title"], "Nightly");
+}
+
+#[test]
 fn sessions_are_listed_renamed_forked_rewound_and_cleared() {
     let dir = tempfile::tempdir().unwrap();
     let mut client = Client::start_with(
