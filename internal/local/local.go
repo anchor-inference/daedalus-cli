@@ -25,9 +25,11 @@ import (
 	"github.com/anchor-inference/daedalus-cli/internal/feature"
 	"github.com/anchor-inference/daedalus-cli/internal/feature/installs"
 	"github.com/anchor-inference/daedalus-cli/internal/hands"
+	"github.com/anchor-inference/daedalus-cli/internal/packages"
 	"github.com/anchor-inference/daedalus-cli/internal/permission"
 	"github.com/anchor-inference/daedalus-cli/internal/secrets"
 	"github.com/anchor-inference/daedalus-cli/internal/settings"
+	"github.com/anchor-inference/daedalus-cli/internal/skills"
 	"github.com/anchor-inference/daedalus-cli/internal/snapshot"
 	"github.com/anchor-inference/daedalus-cli/internal/tether"
 	"github.com/anchor-inference/daedalus-cli/internal/tui"
@@ -96,6 +98,7 @@ type Backend struct {
 	keeper   *components.Keeper
 	temp     string
 	pump     *pump
+	extend   extensions
 
 	// starting makes one engine at a time, opening one session.
 	starting sync.Mutex
@@ -156,6 +159,10 @@ func New(opt Options) (*Backend, error) {
 		pending: map[string]*ask{}, calls: map[string]permission.Call{}, once: map[string]int{}, jobOf: map[string]string{}, opened: make(chan struct{}), done: make(chan struct{}), installing: make(chan struct{}, 1)}
 	b.places = settings.Places{Cwd: opt.Cwd, ConfigDir: opt.ConfigDir, Home: opt.Home, Trusted: opt.Trusted, Extra: opt.Settings}
 	b.settings = settings.Load(b.places)
+	b.extend.skills, b.extend.packages = skills.Store{ConfigDir: opt.ConfigDir, DataDir: opt.DataDir}, packages.Store{DataDir: opt.DataDir}
+	if err := b.extend.skills.Sync(context.Background()); err != nil {
+		b.settings.Notices = append(b.settings.Notices, "the skills that come with dae are not up to date: "+err.Error())
+	}
 	b.chatgpt = newSignIn(opt.Store, opt.State, opt.ConfigDir, opt.Version)
 
 	mode := permission.Auto
@@ -209,7 +216,7 @@ func New(opt Options) (*Backend, error) {
 	}
 	b.policy = permission.New(permission.Config{
 		Cwd: opt.Cwd, Folders: append(append([]string{b.temp}, b.settings.Folders...), opt.Folders...), Posix: b.hands.Posix(), Mode: mode, Rules: rules, Home: opt.Home,
-		Readable: []string{outputs, filepath.Join(opt.DataDir, "sessions"), filepath.Join(opt.ConfigDir, "skills"), filepath.Join(home, ".claude", "skills"), filepath.Join(home, ".agents", "skills")},
+		Readable: []string{outputs, filepath.Join(opt.DataDir, "sessions"), filepath.Join(opt.ConfigDir, "skills"), filepath.Join(opt.DataDir, "skills", "set"), filepath.Join(opt.DataDir, "packages"), filepath.Join(home, ".claude", "skills"), filepath.Join(home, ".agents", "skills")},
 		Sealed:   []string{filepath.Join(opt.ConfigDir, "credentials.json")},
 		Env: func(name string) string {
 			if name == "TMPDIR" {
@@ -222,7 +229,7 @@ func New(opt Options) (*Backend, error) {
 		},
 	})
 	b.tools = newToolset(opt.Features, feature.Session{ID: b.SessionID, Cwd: opt.Cwd, ConfigDir: opt.ConfigDir, DataDir: opt.DataDir,
-		Outputs: outputs, Temp: b.temp, Env: b.settings.Env, Headless: opt.Headless, Ephemeral: opt.Ephemeral, Tell: b.tell, Log: opt.Log,
+		Outputs: outputs, Temp: b.temp, Env: b.settings.Env, Headless: opt.Headless, Ephemeral: opt.Ephemeral, Tell: b.tell, Reload: b.reload, Log: opt.Log,
 		Notice: func(text string) { b.emit(tui.Notice{Level: tui.NoticeInfo, Text: text}) }})
 	for _, n := range b.settings.Notices {
 		b.emit(tui.Notice{Level: tui.NoticeWarning, Text: n})
@@ -267,6 +274,8 @@ func (b *Backend) Close() {
 	b.closed = true
 	close(b.done)
 	proc := b.proc
+	b.extend.skill.Close()
+	b.extend.pack.Close()
 	b.mu.Unlock()
 	b.settleAll()
 	b.hands.Close()

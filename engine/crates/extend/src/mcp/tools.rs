@@ -265,10 +265,10 @@ impl ResourceTool {
         {
             return *refused;
         }
-        let chosen: Vec<&Arc<Server>> = self
+        let chosen: Vec<Arc<Server>> = self
             .hub
             .servers()
-            .iter()
+            .into_iter()
             .filter(|it| {
                 asked
                     .server
@@ -281,7 +281,7 @@ impl ResourceTool {
             return call.fail("There is no such MCP server.");
         }
         match (self.reads, asked.uri) {
-            (true, Some(uri)) => self.read(&call, chosen[0], uri).await,
+            (true, Some(uri)) => self.read(&call, &chosen[0], uri).await,
             (true, None) => call.fail("Give the `uri` of the resource."),
             (false, _) => {
                 let mut lines = Vec::new();

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::frontmatter::{self, Document};
 use crate::hooks::HookTable;
+use crate::packages::{Package, Part};
 use crate::roots::{Notice, Reader, Roots, Scope, Unread, files_below, folders};
 
 /// How little a subagent may do without a question, the least first. A definition can only take away
@@ -182,6 +183,7 @@ pub(crate) fn load(
     roots: &Roots,
     reader: &Reader,
     trusted: bool,
+    packages: &[Package],
     notices: &mut Vec<Notice>,
 ) -> Vec<AgentDefinition> {
     let mut agents = builtins();
@@ -219,7 +221,51 @@ pub(crate) fn load(
             }
         }
     }
+    for package in packages {
+        for part in &package.agents {
+            let path = package.path(part);
+            let Ok((text, _)) = reader.read(&path, Scope::Package) else {
+                notices.push(Notice::new(
+                    &path,
+                    None,
+                    "is not there any more: not an agent",
+                ));
+                continue;
+            };
+            let document = frontmatter::parse(&text);
+            agents.push(of_package(&document, package, part, path));
+        }
+    }
     agents
+}
+
+/// An agent of a package, as Claude Code takes it: one that lacks a name or cannot be read goes by its
+/// file. Its hooks and its permission mode do not count, because the person was not asked about them.
+fn of_package(
+    document: &Document,
+    package: &Package,
+    part: &Part,
+    path: PathBuf,
+) -> AgentDefinition {
+    let origin = package.origin();
+    let list = |name: &str| document.list(name, frontmatter::tools);
+    let about = || format!("Agent of the package {}", package.name);
+    let description = document.text("description").unwrap_or_else(about);
+    let prompt = origin.place(document.body.trim());
+    AgentDefinition {
+        tools: list("tools"),
+        disallowed_tools: list("disallowedTools").unwrap_or_default(),
+        model: document.text("model").filter(|model| model != "inherit"),
+        effort: document.text("effort"),
+        max_turns: document.number("maxTurns").filter(|turns| *turns > 0),
+        skills: list("skills").unwrap_or_default(),
+        background: document.flag("background").unwrap_or(false),
+        omit_instructions: document.flag("omitClaudeMd").unwrap_or(false),
+        color: document.text("color"),
+        scope: Scope::Package,
+        path: Some(path),
+        ..AgentDefinition::builtin(&origin.named(&part.name), &description, &prompt)
+    }
 }
 
 fn read(
@@ -296,6 +342,7 @@ mod tests {
             &roots,
             &Reader::new(&roots.cwd, trusted),
             trusted,
+            &[],
             &mut notices,
         );
         (agents, notices)

@@ -164,6 +164,8 @@ func toolTitle(name string, input map[string]any, cwd string) (display, arg stri
 		return kind, ""
 	case "Skill":
 		return "Skill", firstArg(input, cwd)
+	case "InstallSkill":
+		return "Install skill", firstOf(stringArg(input, "source"), "written in this conversation")
 	case "Recall":
 		var names []string
 		list, _ := input["names"].([]any)

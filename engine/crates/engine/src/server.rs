@@ -108,6 +108,16 @@ struct Initialize {
     credentials: BTreeMap<String, String>,
 }
 
+/// Whose extensions are meant: an open session's, or those a session in the folder would have.
+#[derive(Deserialize)]
+struct Placed {
+    #[serde(default)]
+    session_id: String,
+    cwd: Option<String>,
+    #[serde(default)]
+    trusted: bool,
+}
+
 #[derive(Deserialize)]
 struct Named {
     session_id: String,
@@ -451,11 +461,24 @@ impl Server {
             "commands.list" | "agents.list" | "hooks.list" | "memory.files" | "skills.list"
             | "skills.set_enabled" | "mcp.list" | "mcp.restart" | "mcp.set_enabled"
             | "mcp.login" => {
-                let asked: Named = params(value.clone())?;
-                let session = self.session(&asked.session_id)?;
-                let answer = session.extensions.call(method, &value).await;
+                let asked: Placed = params(value.clone())?;
+                // `dae skills` asks without a conversation, which would need a provider first.
+                let extensions = match &asked.cwd {
+                    Some(cwd) => self.engine()?.extensions(&OpenParams {
+                        cwd: cwd.clone(),
+                        trusted: asked.trusted,
+                        ..OpenParams::default()
+                    }),
+                    None => Arc::clone(&self.session(&asked.session_id)?.extensions),
+                };
+                let answer = extensions.call(method, &value).await;
                 let answer = answer.expect("every method listed here is the extensions'");
                 answer.map_err(Problem::invalid)
+            }
+            "extensions.reload" => {
+                let asked: Named = params(value)?;
+                self.session(&asked.session_id)?.reload_extensions();
+                Ok(json!({}))
             }
             "hook.run" => {
                 let asked: Named = params(value.clone())?;

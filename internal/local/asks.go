@@ -120,7 +120,21 @@ func (b *Backend) toolCall(ctx context.Context, c engine.ToolCall) engine.ToolRe
 		}
 	}
 	p.Call.Hook, p.Call.Granted, p.Call.Limit = c.Hook, c.Granted, limit(c)
-	said := b.permit(ctx, p.Call, question{text: p.Text, description: p.Description, preview: p.Preview})
+	if p.First != nil {
+		first := *p.First
+		first.Hook, first.Limit = c.Hook, limit(c)
+		if said := b.permit(ctx, first, question{text: p.FirstText, description: p.Description}); !said.allowed {
+			return refusal(said.text)
+		}
+	}
+	ask := question{text: p.Text, description: p.Description}
+	if p.Preview != nil {
+		ask.preview = func() ([]hands.Change, string, error) {
+			changes, err := p.Preview()
+			return changes, p.Text, err
+		}
+	}
+	said := b.permit(ctx, p.Call, ask)
 	if !said.allowed {
 		return refusal(said.text)
 	}
@@ -193,7 +207,8 @@ func (b *Backend) permissionRequest(ctx context.Context, r engine.PermissionRequ
 // question is how a call is put to the person.
 type question struct {
 	text, description string
-	preview           func() ([]hands.Change, error)
+	// preview is what the call would change, and its text as it is known by then.
+	preview func() ([]hands.Change, string, error)
 }
 
 // word is the outcome: the reason for the model when it is no, the person's comment when it is yes.
@@ -222,6 +237,9 @@ func (b *Backend) permit(ctx context.Context, call permission.Call, q question) 
 
 	request := tui.PermissionRequest{ID: b.newID("ask"), Source: tui.SourceLocal, Kind: "policy", Tool: call.Tool, Text: q.text, Description: q.description, Reason: v.Reason,
 		Similar: permission.Describe(v.Remember), Elevated: v.Elevated}
+	if call.Confirm != "" {
+		request.Kind = tui.KindConfirm
+	}
 	used, _ := b.opt.Secrets.Used(b.opt.Cwd, call.Command)
 	for _, s := range used {
 		request.Secrets = append(request.Secrets, s.Name)
@@ -229,10 +247,11 @@ func (b *Backend) permit(ctx context.Context, call permission.Call, q question) 
 	if q.preview != nil && !(v.Elevated && len(call.Reads)+len(call.Writes) > 0) {
 		// An edit that cannot be made is no question for the person. Beyond the folder it is not
 		// looked at before they said yes: the preview reads the file.
-		changes, err := q.preview()
+		changes, text, err := q.preview()
 		if err != nil {
 			return word{text: err.Error()}
 		}
+		request.Text = text
 		if len(changes) > 0 {
 			change := b.changeOf(changes[0])
 			request.Change = &change

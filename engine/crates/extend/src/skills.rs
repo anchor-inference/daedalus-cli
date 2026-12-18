@@ -19,6 +19,7 @@ use crate::frontmatter::{self, Document};
 use crate::hooks::HookTable;
 use crate::host::{Call, Fork, Host, arguments, definition};
 use crate::instructions::path_globs;
+use crate::packages::{Origin, Package};
 use crate::roots::{Notice, Reader, Roots, Scope, Unread, files_below, folders, relative};
 use crate::switches::Switches;
 
@@ -54,6 +55,8 @@ pub struct Skill {
     pub(crate) hooks: HookTable,
     /// The folder's name, which starts it as well when `name` says something else.
     alias: String,
+    /// The package that brought it.
+    pub(crate) origin: Option<Origin>,
     when: When,
     /// The model has been told of it.
     announced: bool,
@@ -84,7 +87,7 @@ pub(crate) struct Skills {
 
 /// What somebody is told who asks for a skill that is off.
 pub(crate) fn off(name: &str) -> String {
-    format!("The skill `{name}` is switched off here. /skills switches it on.")
+    format!("The skill `{name}` is switched off. /skills switches it on.")
 }
 
 impl Skills {
@@ -92,6 +95,7 @@ impl Skills {
         roots: &Roots,
         reader: Reader,
         trusted: bool,
+        packages: &[Package],
         notices: &mut Vec<Notice>,
     ) -> Self {
         let folders = folders(&roots.cwd);
@@ -111,10 +115,22 @@ impl Skills {
         if let Some(home) = &roots.home {
             own.extend([home.join(".claude"), home.join(".agents")]);
         }
-        this.scan(&own, None, None, notices);
+        this.scan(&own, Scope::User, None, None, notices);
         for folder in folders {
             this.scan_project(&folder, None, notices);
         }
+        for package in packages {
+            let origin = package.origin();
+            let parts = package.skills.iter().map(|it| (Kind::Skill, it));
+            let parts = parts.chain(package.commands.iter().map(|it| (Kind::Command, it)));
+            let found = parts.map(|(kind, it)| (kind, it.name.clone(), package.path(it)));
+            let found = found.collect();
+            this.add(found, Scope::Package, Some(&origin), None, None, notices);
+        }
+        // Last, because a skill that came with the program gives way to any other of its name.
+        let set = [roots.data_dir.join("skills").join("set")];
+        let found = skills_in(&set);
+        this.add(found, Scope::Builtin, None, None, None, notices);
         // Skills first, so that one outweighs a command of its name wherever either lies.
         for skill in &mut this.list {
             skill.announced = skill.when.paths.is_none();
@@ -127,7 +143,7 @@ impl Skills {
             return;
         }
         let places = [".daedalus", ".claude", ".agents"].map(|name| folder.join(name));
-        self.scan(&places, Some(folder), below, notices);
+        self.scan(&places, Scope::Project, Some(folder), below, notices);
     }
 
     /// Reads the skills and then the commands of one level. `folder` is the project's folder the
@@ -135,31 +151,13 @@ impl Skills {
     fn scan(
         &mut self,
         places: &[PathBuf],
+        scope: Scope,
         folder: Option<&Path>,
         below: Option<&Path>,
         notices: &mut Vec<Notice>,
     ) {
-        let scope = if folder.is_some() {
-            Scope::Project
-        } else {
-            Scope::User
-        };
-        let mut found = Vec::new();
-        for place in places {
-            let Ok(entries) = std::fs::read_dir(place.join("skills")) else {
-                continue;
-            };
-            let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
-            paths.sort();
-            for path in paths {
-                let name = path
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned();
-                found.push((Kind::Skill, name, path.join("SKILL.md")));
-            }
-        }
+        let skills: Vec<PathBuf> = places.iter().map(|it| it.join("skills")).collect();
+        let mut found = skills_in(&skills);
         for place in places {
             let commands = place.join("commands");
             for path in files_below(&commands, "md", 8) {
@@ -167,6 +165,19 @@ impl Skills {
                 found.push((Kind::Command, name.replace('/', ":"), path));
             }
         }
+        self.add(found, scope, None, folder, below, notices);
+    }
+
+    /// Takes up the files of one level: what each is, the name of its folder or file, and where it is.
+    fn add(
+        &mut self,
+        found: Vec<(Kind, String, PathBuf)>,
+        scope: Scope,
+        origin: Option<&Origin>,
+        folder: Option<&Path>,
+        below: Option<&Path>,
+        notices: &mut Vec<Notice>,
+    ) {
         let level = self.list.len();
         for (kind, alias, path) in found {
             let document = match self.reader.read(&path, scope) {
@@ -180,6 +191,12 @@ impl Skills {
             let Some(mut skill) = self.read(kind, &alias, &path, scope, &document, notices) else {
                 continue;
             };
+            if let Some(origin) = origin {
+                // The client has read the names of a package's parts, and the person has seen them.
+                skill.name = origin.named(&alias);
+                skill.hooks = std::mem::take(&mut skill.hooks).of_package(origin);
+                skill.origin = Some(origin.clone());
+            }
             let base = folder.unwrap_or(&self.project).to_owned();
             let patterns = document
                 .list("paths", frontmatter::commas)
@@ -188,7 +205,14 @@ impl Skills {
                 below: below.map(Path::to_owned),
                 paths: (!patterns.is_empty()).then(|| (path_globs(&patterns), base)),
             };
-            if let Some(taken) = self.list.iter().position(|it| it.name == skill.name) {
+            let taken = self.list.iter().position(|it| it.name == skill.name);
+            if let Some(at) = taken
+                && scope != Scope::Builtin
+                && self.list[at].scope == Scope::Builtin
+            {
+                // The project's, met while the agent works.
+                self.list.remove(at);
+            } else if let Some(taken) = taken {
                 // Within one level, and against the person's own, the first stays. Two folders of
                 // one project may each have a `deploy`, and both are wanted.
                 let prefix = folder.and_then(|folder| relative(folder, &self.project));
@@ -212,7 +236,11 @@ impl Skills {
     pub(crate) fn set(&mut self, name: &str, on: bool) -> Result<(), String> {
         let skill = self.list.iter_mut().find(|skill| skill.name == name);
         let skill = skill.ok_or_else(|| format!("There is no skill `{name}`."))?;
-        self.switches.set(name, on)?;
+        if skill.scope >= Scope::Project {
+            self.switches.set(name, on)?;
+        } else {
+            self.switches.set_everywhere(name, on)?;
+        }
         self.switched.insert(name.to_owned(), on);
         skill.on = on;
         Ok(())
@@ -272,7 +300,7 @@ impl Skills {
             description = format!("{description} - {when}");
         }
         let description = description.split_whitespace().collect::<Vec<_>>().join(" ");
-        let trusted = self.trusted || scope == Scope::User;
+        let trusted = self.trusted || scope < Scope::Project;
         let list = |name: &str| document.list(name, frontmatter::tools).unwrap_or_default();
         let hooks = match document.field("hooks").filter(|_| trusted) {
             Some(hooks) => {
@@ -318,9 +346,25 @@ impl Skills {
             on: true,
             hooks,
             alias: alias.to_owned(),
+            origin: None,
             when: When::default(),
             announced: false,
         })
+    }
+
+    /// What is here now and was not before, of what the model may start. What was told to it already
+    /// is not told again.
+    pub(crate) fn since(&mut self, before: &Self) -> Vec<Skill> {
+        let mut new = Vec::new();
+        for skill in &mut self.list {
+            let was = before.list.iter().find(|it| it.name == skill.name);
+            match was {
+                Some(was) if was.on => skill.announced = was.announced,
+                _ if skill.announced && skill.for_model && skill.on => new.push(skill.clone()),
+                _ => {}
+            }
+        }
+        new
     }
 
     pub(crate) fn list(&self) -> &[Skill] {
@@ -421,6 +465,23 @@ impl Skills {
     }
 }
 
+/// The folders with a skill in them, as [`Skills::add`] takes them.
+fn skills_in(places: &[PathBuf]) -> Vec<(Kind, String, PathBuf)> {
+    let mut found = Vec::new();
+    for place in places {
+        let Ok(entries) = std::fs::read_dir(place) else {
+            continue;
+        };
+        let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+        paths.sort();
+        for path in paths {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            found.push((Kind::Skill, name.into_owned(), path.join("SKILL.md")));
+        }
+    }
+    found
+}
+
 pub(crate) fn line(skill: &Skill, longest: usize) -> String {
     match longest {
         0 => format!("- {}", skill.name),
@@ -465,7 +526,7 @@ impl Extensions {
         let body = crate::held(&self.skills).body(skill)?;
         let folder = skill.path.parent().unwrap_or(&skill.path).to_string_lossy();
         let project = self.project_dir.to_string_lossy();
-        let variables = [
+        let mut variables = vec![
             ("CLAUDE_SESSION_ID", request.session_id),
             ("DAEDALUS_SESSION_ID", request.session_id),
             ("CLAUDE_EFFORT", request.effort),
@@ -475,6 +536,10 @@ impl Extensions {
             ("CLAUDE_PROJECT_DIR", &project),
             ("DAEDALUS_PROJECT_DIR", &project),
         ];
+        if let Some(origin) = &skill.origin {
+            let own = origin.places().iter();
+            variables.extend(own.map(|(name, value)| (&**name, &**value)));
+        }
         let values = Values {
             args: request.args,
             names: &skill.arguments,
@@ -911,5 +976,82 @@ mod tests {
         let text = extensions.expand(expand("fix", "12")).await.unwrap().text;
         assert!(text.starts_with("Fix #12 as @notes.md says"), "{text}");
         assert!(text.contains("Carefully."), "{text}");
+    }
+
+    #[test]
+    fn a_skill_that_came_with_the_program_gives_way() {
+        let folder = Folder::new();
+        for name in ["writing", "charts", "deploy"] {
+            let text = format!("---\ndescription: {name} of the program\n---\nA");
+            folder.write(&format!("data/skills/set/{name}/SKILL.md"), &text);
+        }
+        folder.write(
+            "repo/.claude/skills/writing/SKILL.md",
+            "---\ndescription: Ours\n---\nB",
+        );
+        folder.write(
+            "repo/web/.claude/skills/deploy/SKILL.md",
+            "---\ndescription: Deploys the site\n---\nC",
+        );
+        let extensions = load(&folder, "repo", true);
+        let found = |name: &str| {
+            let skills = extensions.skills();
+            let skill = skills.into_iter().find(|it| it.name == name).unwrap();
+            (skill.description, skill.scope)
+        };
+        assert_eq!(found("writing"), ("Ours".to_owned(), Scope::Project));
+        assert_eq!(found("charts").1, Scope::Builtin);
+        // Met while the agent works, the project's still comes first.
+        extensions.touched(Path::new("web/a.ts"));
+        assert_eq!(found("deploy").0, "Deploys the site");
+        assert_eq!(extensions.skills().len(), 3);
+    }
+
+    #[test]
+    fn one_of_the_person_is_switched_for_every_folder_and_one_of_the_project_for_this() {
+        let folder = Folder::new();
+        for path in [
+            "config/skills/mine",
+            "repo/.claude/skills/ours",
+            "other/.claude/skills/ours",
+        ] {
+            folder.write(&format!("{path}/SKILL.md"), "Text");
+        }
+        let first = load(&folder, "repo", true);
+        first.set_skill("mine", false).unwrap();
+        first.set_skill("ours", false).unwrap();
+        let on = |cwd: &str| -> Vec<(String, bool)> {
+            let skills = load(&folder, cwd, true).skills().into_iter();
+            skills.map(|it| (it.name, it.on)).collect()
+        };
+        let both = |mine, ours| vec![("mine".to_owned(), mine), ("ours".to_owned(), ours)];
+        assert_eq!(on("repo"), both(false, false));
+        assert_eq!(on("other"), both(false, true));
+        first.set_skill("mine", true).unwrap();
+        assert_eq!(on("other"), both(true, true));
+    }
+
+    #[tokio::test]
+    async fn one_that_is_installed_can_be_used_in_the_same_conversation() {
+        let folder = Folder::new();
+        folder.write(
+            "config/skills/old/SKILL.md",
+            "---\ndescription: Old\n---\nA",
+        );
+        let extensions = load(&folder, "repo", true);
+        assert_eq!(extensions.reload(), None);
+        folder.write(
+            "config/skills/new/SKILL.md",
+            "---\ndescription: New\n---\nB",
+        );
+        let news = extensions.reload().unwrap();
+        assert!(
+            news.contains("- new: New") && !news.contains("old"),
+            "{news}"
+        );
+        assert_eq!(extensions.reload(), None);
+        let host = ScriptedHost::allowing();
+        let result = use_skill(&extensions, host, json!({"skill": "new"})).await;
+        assert!(!result.is_error);
     }
 }

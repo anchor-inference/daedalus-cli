@@ -158,6 +158,8 @@ type picker struct {
 	closed func(m *Model) tea.Cmd
 	// typing is true while extra reads a line of text, so that no other key is taken.
 	typing bool
+	// pasted receives what is pasted while typing is true.
+	pasted func(s string)
 }
 
 func (p *picker) visible() []int {
@@ -402,7 +404,10 @@ func (p *picker) update(m *Model, msg dialogMsg) tea.Cmd {
 }
 
 func (p *picker) paste(s string) {
-	if p.filterable {
+	switch {
+	case p.typing && p.pasted != nil:
+		p.pasted(strings.Join(strings.Fields(s), " "))
+	case p.filterable:
 		p.filter += strings.ReplaceAll(s, "\n", " ")
 	}
 }
