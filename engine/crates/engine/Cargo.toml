@@ -21,6 +21,8 @@ async-trait = { workspace = true }
 base64 = { workspace = true }
 uuid = { workspace = true }
 jiff = "0.2"
+# Without its defaults, which would fetch what a schema refers to.
+jsonschema = { version = "0.66", default-features = false }
 tokio-util = "0.7"
 thiserror = { workspace = true }
 tracing = { workspace = true }

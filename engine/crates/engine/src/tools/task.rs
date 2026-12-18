@@ -186,6 +186,7 @@ async fn send_out(by: &Arc<Agent>, errand: Errand) -> Outcome {
         brought: Arc::new(Mutex::new(brought)),
         halted: OnceLock::new(),
         stopped: AtomicUsize::new(0),
+        corrected: AtomicUsize::new(0),
         definition: Some(agent),
     });
     child.changed("");

@@ -565,6 +565,33 @@ fn a_headless_run_does_not_wait_for_a_helper_longer_than_it_has_time() {
     assert_eq!(client.requests("main").len(), 3);
 }
 
+#[test]
+fn an_answer_for_a_program_fits_its_schema_or_the_turn_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut client = Client::start(
+        dir.path(),
+        json!({"replies": {"main": [
+            {"text": "All is fine.", "expect": "one JSON value that fits this JSON schema"},
+            {"text": "{\"failed\": \"none\"}", "expect": "not one JSON value"},
+            {"text": "```json\n{\"failed\": []}\n```", "expect": "at /failed"},
+            {"text": "no"}, {"text": "no"}, {"text": "no"}, {"text": "no"}, {"text": "never asked for"},
+        ]}}),
+    );
+    let schema = json!({"type": "object", "required": ["failed"],
+        "properties": {"failed": {"type": "array", "items": {"type": "string"}}}});
+    let id = id_of(&client.open(json!({"headless": true, "answer_schema": schema})));
+    let ended = client.turn(&id, "Which tests fail?");
+    assert_eq!(ended["outcome"], "completed");
+    assert_eq!(ended["structured_output"], json!({"failed": []}));
+    let ended = client.turn(&id, "And now?");
+    assert_eq!(ended["error"]["reason"], "unfit_answer", "{ended}");
+    assert_eq!(client.requests("main").len(), 7);
+    common::check(&client);
+    let wrong = json!({"cwd": "/w", "tools": [], "answer_schema": {"type": "nothing"}});
+    let error = client.try_ask("session.open", wrong).unwrap_err();
+    assert_eq!(error["data"]["reason"], "invalid");
+}
+
 /// Whoever runs a headless session counts one turn for each message.
 #[test]
 fn a_headless_session_begins_no_turn_by_itself() {

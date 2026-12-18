@@ -16,6 +16,7 @@ mod rpc;
 mod script;
 mod server;
 mod session;
+mod shape;
 mod side;
 mod tools;
 mod trace;

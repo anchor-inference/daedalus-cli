@@ -21,7 +21,7 @@ use crate::prompt;
 use crate::protocol::{Problem, Reason, now_ms};
 use crate::side;
 use crate::tools::{Toolbox, save, todo};
-use crate::transcript::{Messages, Record, arguments, calls, results, user_message};
+use crate::transcript::{Record, arguments, calls, results, user_message};
 use crate::tuning;
 use crate::weight;
 

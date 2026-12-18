@@ -130,6 +130,7 @@ Flags of a conversation:
   --append-system-prompt TEXT, --append-system-prompt-file FILE
   --settings FILE|JSON            settings for this run, over all files
   --mcp-config FILE|JSON          more MCP servers for this run, as in .mcp.json (may be repeated)
+  --json-schema FILE|JSON         with -p: the answer is JSON that fits this schema
   --fork-session                  with -c or -r: go on in a copy
   --no-session-persistence        keep nothing of the conversation
   -n, --name TITLE                name the conversation

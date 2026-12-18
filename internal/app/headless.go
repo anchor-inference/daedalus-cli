@@ -102,7 +102,9 @@ type Record struct {
 	Usage      *Tokens        `json:"usage,omitempty"`
 	Denials    []local.Denial `json:"permission_denials,omitempty"`
 	Background []Job          `json:"background_commands,omitempty"`
-	Error      string         `json:"error,omitempty"`
+	// Structured is the answer as the schema of --json-schema wants it.
+	Structured json.RawMessage `json:"structured_output,omitempty"`
+	Error      string          `json:"error,omitempty"`
 }
 
 // Job is a command that still ran in the background when the turn ended. State is "stopped", or
@@ -286,8 +288,11 @@ type end struct {
 	code   int
 	limit  bool
 	answer string
-	usage  *tui.Usage
-	err    error
+	// structured is the answer as the schema wants it; a script that reads text gets this and not what
+	// stands around it.
+	structured json.RawMessage
+	usage      *tui.Usage
+	err        error
 }
 
 func (h *Headless) turn(ctx context.Context, prompt tui.Prompt) int {
@@ -420,7 +425,7 @@ func (h *Headless) turn(ctx context.Context, prompt tui.Prompt) int {
 			if !started || (run != "" && e.RunID != "" && e.RunID != run) {
 				continue
 			}
-			out.answer = answer()
+			out.answer, out.structured = answer(), e.Structured
 			if e.Usage.Requests > 0 {
 				out.usage = &e.Usage
 			}
@@ -486,6 +491,9 @@ func (h *Headless) finish(e end) int {
 		subtype = "limit"
 	}
 	if h.Format == FormatText {
+		if len(e.structured) > 0 {
+			e.answer = string(e.structured)
+		}
 		if e.answer != "" {
 			fmt.Fprintln(h.Stdout, strings.TrimRight(e.answer, "\n"))
 		}
@@ -499,7 +507,7 @@ func (h *Headless) finish(e end) int {
 	}
 	code, isErr := e.code, e.code != ExitOK
 	r := Record{Type: "result", Subtype: subtype, SessionID: h.sid, RunID: e.run, Result: e.answer, IsError: &isErr,
-		ExitCode: &code, DurationMs: time.Since(e.start).Milliseconds(), ToolCalls: e.tools, Background: background}
+		ExitCode: &code, DurationMs: time.Since(e.start).Milliseconds(), ToolCalls: e.tools, Background: background, Structured: e.structured}
 	if u := e.usage; u != nil {
 		r.NumTurns = u.Requests
 		r.Usage = &Tokens{Input: u.InputTokens, Output: u.OutputTokens, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite}

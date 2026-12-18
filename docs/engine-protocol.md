@@ -33,7 +33,7 @@ in both directions; an answer may come in any order. A line may be up to 64 MiB 
 Errors use JSON-RPC's `error` with a `code`, a `message` a person can read, and `data.reason`, one of
 `unauthorized` (no or refused credentials; `data.provider`), `rate_limited` (`data.retry_after_ms`),
 `overloaded`, `context_too_long`, `unreachable`, `unknown_model`, `unknown_session`, `busy`,
-`not_running`, `cancelled`, `invalid`, `internal`.
+`not_running`, `cancelled`, `invalid`, `unfit_answer`, `internal`.
 
 ## Client to engine
 
@@ -44,7 +44,7 @@ Errors use JSON-RPC's `error` with a `code`, a `message` a person can read, and 
 | `providers.list` | → `{providers: [{id, label, wire, configured, env, key_url}]}`: every provider that could be used, and whether it has a credential |
 | `providers.check` | `{provider, key?}` → `{ok, models?, error?}`: one cheap authenticated request; `models` is how many the provider lists, where it says |
 | `models.list` | `{session_id?}` → `{default, small, models: [Model]}`: the models of configured providers; with a session, of those its folder configures too. Those that list their own are asked again when their list is old, for at most a second and a half |
-| `session.open` | `{cwd, trusted, resume?: <id>, continue?: bool, fork?: bool, model?, effort?, tools: [ToolSpec], append_system_prompt?, headless?, ephemeral?, max_turns?, max_cost_usd?, deadline_ms?, settings?, mcp_servers?}` → `{session: SessionInfo, history: [Event], queue, todos, usage, context}` |
+| `session.open` | `{cwd, trusted, resume?: <id>, continue?: bool, fork?: bool, model?, effort?, tools: [ToolSpec], append_system_prompt?, headless?, ephemeral?, max_turns?, max_cost_usd?, deadline_ms?, answer_schema?, settings?, mcp_servers?}` → `{session: SessionInfo, history: [Event], queue, todos, usage, context}` |
 | `session.close` | `{session_id}` → `{}`: what still runs is interrupted |
 | `session.list` | `{cwd?, query?, limit?}` → `{sessions: [{id, title, cwd, branch, created_at, updated_at, messages, last_prompt, cost_usd}]}`, newest first |
 | `session.history` | `{session_id}` → `{history: [Event]}`: a saved conversation read from its file, for a preview. The session is not opened: no hook and no MCP server starts |
@@ -79,6 +79,11 @@ exit_code?, tail}` is a notification from the client: a background job, which li
 changed. A job that ended is told to the model at its next request, with `tail` (the last lines of
 its output); when no turn is running, one is started for it, with `turn.started` and no
 `user.message`, but not in a `headless` session, where a turn begins with a message only. A job the model itself just read to its end, or killed, should not be reported.
+
+`answer_schema` is a JSON schema (one that stands alone: nothing it refers to is fetched). The model is
+told of it in the conversation, an answer that does not fit goes back to it with what is wrong, three
+times at most, and then the turn fails with the reason `unfit_answer`. `turn.ended` has the value as
+`structured_output`; after a `limit` only when the last answer fits. A schema that is none is `invalid`.
 
 `settings` is an object with the keys of the settings files, laid over all of them; `mcp_servers` has
 the shape of `.mcp.json`, `{mcpServers: {<name>: {…}}}`, and its servers replace those of the same
@@ -159,7 +164,7 @@ payload}`; `seq` grows by one within a session while the engine runs.
 | `mcp.changed` | `{servers: […]}` |
 | `hook` | `{event, command, outcome, message?}` |
 | `notice` | `{level: "info" \| "warning" \| "error", text}` |
-| `turn.ended` | `{run_id, outcome: "completed" \| "interrupted" \| "failed" \| "limit", error?: {reason, message, provider?}, at, duration_ms, usage}`: the usage of this turn alone |
+| `turn.ended` | `{run_id, outcome: "completed" \| "interrupted" \| "failed" \| "limit", error?: {reason, message, provider?}, at, duration_ms, usage, structured_output?}`: the usage of this turn alone |
 
 `history` in a result is the same events, without deltas, as they would be replayed: `user.message`,
 `message.done` (with `channel: "thinking"` for reasoning), `tool.started`, `tool.finished`,

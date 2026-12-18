@@ -168,6 +168,30 @@ func TestLocalBackgroundInAStream(t *testing.T) {
 	}
 }
 
+func TestLocalAnswerForAProgram(t *testing.T) {
+	root := alone(t, says("Two of them."), says("```json\n{\"failed\": [\"a\", \"b\"]}\n```"))
+	if err := os.WriteFile(filepath.Join(root, "schema.json"), []byte(`{"type":"object","properties":{"failed":{"type":"array"}},"required":["failed"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := dae(t, "", "-p", "which fail?", "--json-schema", "schema.json", "--output-format", "json")
+	var r app.Record
+	if err := json.Unmarshal([]byte(out), &r); err != nil {
+		t.Fatal(err, out, errOut)
+	}
+	if code != 0 || string(r.Structured) != `{"failed":["a","b"]}` || r.NumTurns != 2 {
+		t.Fatalf("%d %s", code, out)
+	}
+	// Each run starts the script again.
+	if code, out, errOut := dae(t, "", "-p", "which fail?", "--json-schema", `{"type":"object","required":["failed"]}`); code != 0 || out != `{"failed":["a","b"]}`+"\n" {
+		t.Fatal(code, out, errOut)
+	}
+	for _, args := range [][]string{{"-p", "x", "--json-schema", `{"type":"nothing"}`}, {"-p", "x", "--json-schema", "no-such-file"}, {"x", "--json-schema", "{}"}} {
+		if code, _, errOut := dae(t, "", args...); code != app.ExitUsage || errOut == "" {
+			t.Errorf("%v: %d %s", args, code, errOut)
+		}
+	}
+}
+
 func TestLocalFailuresHaveTheirExitCodes(t *testing.T) {
 	alone(t, m{"error": m{"reason": "auth", "message": "bad key"}})
 	if code, _, errOut := dae(t, "", "-p", "hi"); code != app.ExitAuth || !strings.Contains(errOut, "bad key") {

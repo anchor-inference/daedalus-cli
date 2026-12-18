@@ -50,6 +50,9 @@ pub const NAMED_TOOLS: usize = 40;
 /// `stop_hook_active` would keep the turn going, and paid for, for ever.
 pub const STOP_HOOK_ROUNDS: usize = 8;
 
+/// An answer that does not fit the schema it must have is asked for again this often in a turn.
+pub const ANSWER_CORRECTIONS: usize = 3;
+
 /// Remind the model at these counts of the same call in a row.
 pub const REPEAT_REMINDERS: [usize; 3] = [3, 5, 8];
 

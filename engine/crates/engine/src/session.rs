@@ -28,6 +28,7 @@ use crate::protocol::{
     TodoStatus, now_ms,
 };
 use crate::server::Engine;
+use crate::shape::Shape;
 use crate::side;
 use crate::tools::ask::AskUser;
 use crate::tools::call_tool::CallTool;
@@ -35,8 +36,8 @@ use crate::tools::task::{self, Task};
 use crate::tools::todo::{self, TodoWrite};
 use crate::tools::{ExtensionTool, Hand, Toolbox};
 use crate::transcript::{
-    Header, ImageName, Messages, Prompt, Record, Transcript, interrupted, result_message,
-    unanswered, user_message,
+    Header, ImageName, Messages, Prompt, Record, Transcript, interrupted, last_answer,
+    result_message, unanswered, user_message,
 };
 use crate::tuning;
 use crate::usage::{Spent, Usage};
@@ -107,6 +108,8 @@ struct State {
     guard_told: String,
     date_told: String,
     announced: BTreeSet<String>,
+    /// The model knows what its answer must look like.
+    shape_told: bool,
     limits: Limits,
     /// Set when the last answer was asked for: the count of answers at that moment.
     closing: Option<u64>,
@@ -131,6 +134,8 @@ pub struct Session {
     headless: bool,
     ephemeral: bool,
     system: SystemPrompt,
+    /// What an answer must look like when a program reads it.
+    pub shape: Option<Shape>,
     /// The client's tools and the engine's own: the list without the extensions'.
     hands: Vec<Arc<dyn Hand>>,
     toolbox: Mutex<Toolbox>,
@@ -172,6 +177,7 @@ impl Session {
             }
             from => from,
         };
+        let shape = params.answer_schema.as_ref().map(Shape::new).transpose()?;
         let extensions = engine.extensions(&params);
         let config = extensions.config();
         let catalogue = engine.catalogue_for(&config.providers);
@@ -288,6 +294,7 @@ impl Session {
             ephemeral: params.ephemeral,
             asked: params.clone(),
             system,
+            shape,
             hands,
             toolbox: Mutex::default(),
             settled: Once::new(),
@@ -310,6 +317,7 @@ impl Session {
                 guard_told,
                 date_told: date,
                 announced: BTreeSet::new(),
+                shape_told: false,
                 limits: Limits::new(&params),
                 closing: None,
                 summary_wanted: None,
@@ -749,6 +757,7 @@ impl Session {
 
     fn forget_told(&self, state: &mut State) {
         state.announced.clear();
+        state.shape_told = false;
         self.extensions.forget_touched();
         self.offered.forget_instructions();
     }
@@ -960,6 +969,7 @@ impl Session {
             brought: Arc::clone(&self.state.lock().unwrap().brought),
             halted: OnceLock::new(),
             stopped: AtomicUsize::new(0),
+            corrected: AtomicUsize::new(0),
         })
     }
 
@@ -980,6 +990,12 @@ impl Session {
         });
         if let Some(error) = error {
             payload["error"] = error;
+        }
+        if let (Some(shape), End::Completed | End::Limit) = (&self.shape, &end) {
+            let answer = last_answer(&state.transcript.history).unwrap_or_default();
+            if let Ok(value) = shape.read(&answer) {
+                payload["structured_output"] = value;
+            }
         }
         self.emit("turn.ended", payload);
         drop(state);
@@ -1030,6 +1046,11 @@ impl Session {
             .collect();
         facts.extend(task::announced(&new));
         facts.extend(self.offered.take_instructions());
+        if let Some(shape) = &self.shape
+            && !std::mem::replace(&mut state.shape_told, true)
+        {
+            facts.push(shape.told());
+        }
         for note in std::mem::take(&mut state.notes) {
             facts.push(note.text);
             if let Some((kind, payload)) = note.event {
@@ -1049,6 +1070,10 @@ impl Session {
         if state.closing.is_none() {
             if let Some(text) = state.limits.last_answer(state.turn.steps, cost) {
                 facts.push(text);
+                if self.shape.is_some() {
+                    let text = "It must be the JSON value that was asked for all the same.";
+                    facts.push(text.to_owned());
+                }
                 state.closing = Some(self.memory.lock().unwrap().answered);
             } else if let Some(text) = state.limits.notice(cost) {
                 facts.push(text);

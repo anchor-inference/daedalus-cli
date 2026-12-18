@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 )
 
@@ -598,6 +599,8 @@ type TurnEnded struct {
 	At     time.Time
 	// Usage is this turn's alone.
 	Usage Usage
+	// Structured is the answer as JSON, when the conversation was opened with a schema for it.
+	Structured json.RawMessage
 }
 
 // NoticeLevel says how loudly a notice is drawn.

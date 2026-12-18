@@ -54,6 +54,8 @@ type Options struct {
 	MaxTurns           int
 	MaxCostUSD         float64
 	Deadline           time.Time
+	// AnswerSchema is the JSON schema the answer of every turn must fit.
+	AnswerSchema *config.Object
 	// Title names the conversation.
 	Title string
 	// Headless is a run with nobody to ask.
@@ -440,6 +442,9 @@ func (b *Backend) open(ctx context.Context, request engine.OpenSession) (engine.
 	request.MaxTurns, request.MaxCostUSD = b.opt.MaxTurns, b.opt.MaxCostUSD
 	if b.opt.Settings != nil {
 		request.Settings = b.opt.Settings
+	}
+	if b.opt.AnswerSchema != nil {
+		request.AnswerSchema = b.opt.AnswerSchema
 	}
 	if len(b.opt.MCPServers) > 0 {
 		request.MCPServers = map[string]any{"mcpServers": b.opt.MCPServers}

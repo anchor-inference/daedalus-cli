@@ -7,7 +7,7 @@
 //! drive goes on from it. That keeps one rule for all of them, and the requests append-only.
 
 use std::path::Path;
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -27,7 +27,7 @@ use crate::protocol::{Problem, Reason};
 use crate::session::Session;
 use crate::tools::{Hand, Outcome, Toolbox};
 use crate::trace::Trace;
-use crate::transcript::{Messages, Record, user_message};
+use crate::transcript::{Messages, Record, last_answer, user_message};
 use crate::tuning;
 use crate::usage::Spent;
 
@@ -181,6 +181,8 @@ pub struct Agent {
     pub halted: OnceLock<String>,
     /// How often a hook kept it from ending.
     pub stopped: AtomicUsize,
+    /// How often its answer was sent back for not fitting the schema.
+    pub corrected: AtomicUsize,
 }
 
 impl Agent {
@@ -356,13 +358,37 @@ impl Agent {
         };
         // What came in the meantime is read in this turn.
         if wanted.is_none() && !self.stage.more() {
-            return Some(End::Completed);
+            return self.fits();
         }
         if let Some(why) = wanted {
             let text = format!("You are not done yet. A hook of the person's says: {why}");
             self.stage
                 .append(Arc::new(user_message(prompt::note(&text))));
         }
+        None
+    }
+
+    /// The last look at the answer, where a program reads it: one that does not fit goes back.
+    fn fits(&self) -> Option<End> {
+        let shape = self.session.shape.as_ref();
+        let Some(shape) = shape.filter(|_| self.who.is_none()) else {
+            return Some(End::Completed);
+        };
+        let answer = last_answer(&self.stage.history()).unwrap_or_default();
+        let Err(wrong) = shape.read(&answer) else {
+            return Some(End::Completed);
+        };
+        let times = self.corrected.fetch_add(1, Ordering::Relaxed);
+        if times >= tuning::ANSWER_CORRECTIONS {
+            let text =
+                format!("the answer does not fit the schema, after {times} corrections: {wrong}");
+            return Some(End::Failed(Problem::new(Reason::UnfitAnswer, text)));
+        }
+        let text = format!(
+            "Your answer does not fit the schema: {wrong}\nAnswer again with the JSON value and nothing else."
+        );
+        self.stage
+            .append(Arc::new(user_message(prompt::note(&text))));
         None
     }
 

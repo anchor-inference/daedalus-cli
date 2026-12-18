@@ -19,6 +19,8 @@ pub enum Reason {
     Busy,
     NotRunning,
     Cancelled,
+    /// The answer does not fit the schema that was asked for.
+    UnfitAnswer,
     Invalid,
     Internal,
 }
@@ -158,6 +160,8 @@ pub struct OpenParams {
     pub max_turns: Option<i64>,
     pub max_cost_usd: Option<f64>,
     pub deadline_ms: Option<i64>,
+    /// What the final answer of every turn must be.
+    pub answer_schema: Option<Value>,
     /// `--settings` and `--mcp-config`: the person's own word for this run, trusted folder or not.
     pub settings: Map<String, Value>,
     pub mcp_servers: Map<String, Value>,

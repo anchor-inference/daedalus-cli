@@ -95,6 +95,7 @@ type OpenSession struct {
 	MaxTurns           int        `json:"max_turns,omitempty"`
 	MaxCostUSD         float64    `json:"max_cost_usd,omitempty"`
 	DeadlineMs         int64      `json:"deadline_ms,omitempty"`
+	AnswerSchema       any        `json:"answer_schema,omitempty"`
 	// Settings and MCPServers come from the command line and count for this session alone.
 	Settings   any `json:"settings,omitempty"`
 	MCPServers any `json:"mcp_servers,omitempty"`
@@ -459,4 +460,6 @@ type TurnEnded struct {
 	At         int64    `json:"at"`
 	DurationMs int64    `json:"duration_ms"`
 	Usage      Usage    `json:"usage"`
+	// Structured is the answer as the schema of the session wanted it.
+	Structured json.RawMessage `json:"structured_output"`
 }

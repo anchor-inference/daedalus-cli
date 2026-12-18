@@ -164,6 +164,10 @@ asked for its answer shortly before one is reached.
 The answer waits for the subagents the agent left working in the background, and has their reports.
 Commands it left running in the background are stopped with the run and named in the result.
 
+`--json-schema '{"type": "object", …}'`, or a file with one, makes the answer JSON that fits the schema:
+`dae -p "which tests fail?" --json-schema tests.json | jq .failed`. An answer that does not fit goes back
+to the agent with what is wrong, three times at most; then the run fails.
+
 `--input-format stream-json` takes one message a line on stdin,
 `{"type":"user","message":{"role":"user","content":"…"}}`, and runs a turn for each. Commands in the
 background go on from one to the next there.
@@ -183,6 +187,7 @@ A `result` carries `subtype` (`success`, `error`, `unauthorized`, `unreachable`,
 `exit_code`, `duration_ms`, `tool_calls` and, on failure, `error`. On this machine also `num_turns` (model
 requests), `total_cost_usd` (left out when a price is not known), `usage`, `permission_denials` and
 `background_commands`: what still ran, each with its `id`, `command` and `state`, `stopped` or `running`.
+With `--json-schema` the value itself is in `structured_output`.
 
 ### Exit codes
 

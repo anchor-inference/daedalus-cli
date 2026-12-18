@@ -207,6 +207,11 @@ func openLocal(ctx context.Context, c *chat, t terminal) (*session, error) {
 			return nil, usageError{err}
 		}
 	}
+	if c.schema != "" {
+		if o.AnswerSchema, err = fileOrJSON(c.schema); err != nil {
+			return nil, usageError{fmt.Errorf("--json-schema: %w", err)}
+		}
+	}
 	if deadline, ok := ctx.Deadline(); ok {
 		o.Deadline = deadline
 	}
