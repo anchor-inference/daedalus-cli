@@ -567,6 +567,17 @@ impl Session {
         Ok(())
     }
 
+    /// Take up skills, agents and packages that were installed, changed or removed since.
+    pub fn reload_extensions(&self) {
+        if let Some(news) = self.extensions.reload() {
+            self.note(news);
+        }
+        for notice in self.extensions.notices() {
+            let notice = json!({"level": "warning", "text": notice.to_string()});
+            self.emit("notice", notice);
+        }
+    }
+
     /// The tool of this name outside the list.
     pub fn reach(&self, name: &str) -> Option<Arc<dyn Hand>> {
         let own = self.aside.lock().unwrap().hands.clone();

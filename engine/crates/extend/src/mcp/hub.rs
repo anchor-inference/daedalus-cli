@@ -68,12 +68,13 @@ pub struct ServerInfo {
 
 /// All servers of a session.
 pub struct McpHub {
-    servers: Vec<Arc<Server>>,
+    servers: Mutex<Vec<Arc<Server>>>,
     changes: watch::Sender<u64>,
     project: PathBuf,
     data_dir: PathBuf,
     switches: Switches,
     startup: Duration,
+    patience: Duration,
     variables: Vec<(String, String)>,
     logins: Mutex<HashMap<String, tokio::task::AbortHandle>>,
     tasks: Mutex<Vec<tokio::task::AbortHandle>>,
@@ -128,9 +129,6 @@ enum Order {
 impl McpHub {
     pub(crate) fn new(config: &Config, roots: &Roots, project: &Path) -> Arc<Self> {
         let switches = Switches::new(&roots.data_dir, "mcp", project);
-        let switched = switches.read();
-        let mut keys: Vec<String> = Vec::new();
-        let changes = watch::Sender::new(0);
         // Set in the configuration's `env` as often as in the shell, in milliseconds.
         let time = |name: &str| {
             let text = config
@@ -146,17 +144,35 @@ impl McpHub {
         };
         let startup = time("MCP_TIMEOUT").unwrap_or(STARTUP);
         let patience = time("MCP_TOOL_TIMEOUT").unwrap_or(CALL);
-        let servers = config.mcp_servers.iter().map(|config| {
+        let this = Self {
+            servers: Mutex::default(),
+            changes: watch::Sender::new(0),
+            project: project.to_owned(),
+            switches,
+            data_dir: roots.data_dir.clone(),
+            startup,
+            patience,
+            variables: config.env.clone().into_iter().collect(),
+            logins: Mutex::default(),
+            tasks: Mutex::default(),
+        };
+        this.add(&config.mcp_servers);
+        Arc::new(this)
+    }
+
+    fn add(&self, configs: &[ServerConfig]) {
+        let switched = self.switches.read();
+        let mut servers = held(&self.servers);
+        for config in configs {
             let switched = switched.get(&config.name).copied();
             let enabled = switched.unwrap_or(config.enabled);
             // `a.b` and `a b` are the same name to a provider.
             let mut key = plain(&config.name);
-            while keys.contains(&key) {
+            while servers.iter().any(|it| it.key == key) {
                 key.push('_');
             }
-            keys.push(key.clone());
             let (orders, inbox) = mpsc::unbounded_channel();
-            Arc::new(Server {
+            servers.push(Arc::new(Server {
                 config: config.clone(),
                 key,
                 now: Mutex::new(Now {
@@ -173,27 +189,39 @@ impl McpHub {
                 }),
                 orders,
                 inbox: Mutex::new(Some(inbox)),
-                startup,
-                patience: config.timeout.unwrap_or(patience),
-                changes: changes.clone(),
-            })
+                startup: self.startup,
+                patience: config.timeout.unwrap_or(self.patience),
+                changes: self.changes.clone(),
+            }));
+        }
+    }
+
+    /// Puts these in the place of the servers of packages: one was installed, changed or switched
+    /// off. A server that stays the same goes on as it is, the others end at once.
+    pub(crate) fn replace_packaged(&self, configs: &[ServerConfig]) {
+        let packaged = configs.iter().filter(|it| it.scope == Scope::Package);
+        let mut new: Vec<ServerConfig> = packaged.cloned().collect();
+        held(&self.servers).retain(|server| {
+            if server.config.scope != Scope::Package {
+                return true;
+            }
+            let stays = new.iter().position(|it| *it == server.config);
+            match stays {
+                Some(at) => {
+                    new.remove(at);
+                }
+                None => server.order(Order::Enable(false)),
+            }
+            stays.is_some()
         });
-        Arc::new(Self {
-            servers: servers.collect(),
-            changes,
-            project: project.to_owned(),
-            switches,
-            data_dir: roots.data_dir.clone(),
-            startup,
-            variables: config.env.clone().into_iter().collect(),
-            logins: Mutex::default(),
-            tasks: Mutex::default(),
-        })
+        self.add(&new);
+        self.start();
+        self.changes.send_modify(|it| *it += 1);
     }
 
     /// Starts the servers in the background. A second call does nothing.
     pub fn start(&self) {
-        for server in &self.servers {
+        for server in self.servers() {
             let Some(inbox) = held(&server.inbox).take() else {
                 continue;
             };
@@ -214,13 +242,13 @@ impl McpHub {
         held(&self.logins)
             .drain()
             .for_each(|(_, login)| login.abort());
-        self.servers
+        let servers = self.servers();
+        servers
             .iter()
             .for_each(|server| server.order(Order::Enable(false)));
         let mut changes = self.changes.subscribe();
         let gone = async {
-            while self
-                .servers
+            while servers
                 .iter()
                 .any(|server| held(&server.now).peer.is_some())
             {
@@ -255,7 +283,7 @@ impl McpHub {
                 needs_auth: now.needs_auth,
             }
         };
-        self.servers.iter().map(info).collect()
+        self.servers().iter().map(info).collect()
     }
 
     pub fn restart(&self, name: &str) -> Result<(), String> {
@@ -288,7 +316,7 @@ impl McpHub {
             before.abort();
         }
         let file = TokenFile::new(&self.data_dir, name, url);
-        let own = server.config.scope != Scope::Project;
+        let own = !matches!(server.config.scope, Scope::Project | Scope::Package);
         let login = Login::start(url, &file, oauth, own, challenge.as_deref())
             .await
             .map_err(|why| format!("The sign-in to `{name}` could not begin: {why}."))?;
@@ -310,7 +338,7 @@ impl McpHub {
     /// The prompts of the connected servers as commands.
     pub(crate) fn prompts(&self) -> Vec<CommandInfo> {
         let mut commands = Vec::new();
-        for server in &self.servers {
+        for server in self.servers() {
             for prompt in &held(&server.now).offer.prompts {
                 let arguments =
                     prompt
@@ -335,7 +363,7 @@ impl McpHub {
 
     /// The text of a prompt; `None` when there is none of that name.
     pub(crate) async fn prompt(&self, name: &str, args: &str) -> Option<Result<String, String>> {
-        let (server, prompt) = self.servers.iter().find_map(|server| {
+        let (server, prompt) = self.servers().iter().find_map(|server| {
             let now = held(&server.now);
             let fits = |prompt: &&Prompt| tool_name(&server.key, &prompt.name) == name;
             now.offer
@@ -389,7 +417,7 @@ impl McpHub {
         let mut changes = self.changes.subscribe();
         let waiting = async {
             while self
-                .servers
+                .servers()
                 .iter()
                 .any(|server| held(&server.now).state == ServerState::Connecting)
             {
@@ -401,14 +429,14 @@ impl McpHub {
         let _ = tokio::time::timeout(most, waiting).await;
     }
 
-    pub(super) fn servers(&self) -> &[Arc<Server>] {
-        &self.servers
+    pub(super) fn servers(&self) -> Vec<Arc<Server>> {
+        held(&self.servers).clone()
     }
 
-    fn server(&self, name: &str) -> Result<&Arc<Server>, String> {
+    fn server(&self, name: &str) -> Result<Arc<Server>, String> {
         let found = self
-            .servers
-            .iter()
+            .servers()
+            .into_iter()
             .find(|server| server.config.name == name);
         found.ok_or_else(|| format!("There is no MCP server `{name}`."))
     }
@@ -774,7 +802,7 @@ impl Keeper {
                     true => None,
                     false => {
                         let file = TokenFile::new(&self.data_dir, &config.name, url);
-                        let own = config.scope != Scope::Project;
+                        let own = !matches!(config.scope, Scope::Project | Scope::Package);
                         signed_in(url, &file, oauth, own).await.unwrap_or_else(|error| {
                             tracing::warn!(server = config.name, %error, "the kept tokens are not used");
                             None
