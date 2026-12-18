@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"bytes"
+	"compress/bzip2"
 	"compress/gzip"
 	"context"
 	"errors"
@@ -29,7 +30,7 @@ type Entry struct {
 	Body io.Reader
 }
 
-// Entries goes through a .tar.gz or a .zip, told apart by how they begin. report may be nil.
+// Entries goes through a .tar.gz, a .tar.bz2 or a .zip, told apart by how they begin. report may be nil.
 func Entries(archive string, each func(Entry) error, report func(done, total int64)) error {
 	if report == nil {
 		report = func(int64, int64) {}
@@ -54,9 +55,15 @@ func Entries(archive string, each func(Entry) error, report func(done, total int
 	case bytes.HasPrefix(head, []byte("PK")):
 		return zipped(file, st.Size(), each, report)
 	case bytes.HasPrefix(head, []byte{0x1f, 0x8b}):
-		return tarred(&counted{from: file, total: st.Size(), report: report}, each)
+		z, err := gzip.NewReader(&counted{from: file, total: st.Size(), report: report})
+		if err != nil {
+			return err
+		}
+		return tarred(z, each)
+	case bytes.HasPrefix(head, []byte("BZh")):
+		return tarred(bzip2.NewReader(&counted{from: file, total: st.Size(), report: report}), each)
 	}
-	return fmt.Errorf("%s is neither a .tar.gz nor a .zip", filepath.Base(archive))
+	return fmt.Errorf("%s is neither a .tar.gz, a .tar.bz2 nor a .zip", filepath.Base(archive))
 }
 
 // counted reports how much of a file was read.
@@ -74,11 +81,7 @@ func (c *counted) Read(p []byte) (int, error) {
 }
 
 func tarred(from io.Reader, each func(Entry) error) error {
-	z, err := gzip.NewReader(from)
-	if err != nil {
-		return err
-	}
-	for t := tar.NewReader(z); ; {
+	for t := tar.NewReader(from); ; {
 		h, err := t.Next()
 		if errors.Is(err, io.EOF) {
 			return nil

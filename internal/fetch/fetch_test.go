@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -288,6 +289,19 @@ func TestUnpack(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, "old")); err == nil || len(beside) != 1 {
 			t.Errorf("%s: what was there is left: %v", kind, beside)
 		}
+	}
+}
+
+// The standard library only reads bzip2, so this one was made with tar: a program and a link to it.
+func TestUnpackBzip2(t *testing.T) {
+	body, _ := base64.StdEncoding.DecodeString("QlpoOTFBWSZTWYKH6RMAAOv7hcmQAEBAAP+ABkZyJ94AAACAAgEIMAC5oYNNGmmExMmAgaYMlPU0AABpoAAFSSpk8psiYho2kabUaepmdeuxWG9rmkwokteQnHj6LpWI3LVGwuG8ohYPmx4GZY3M6qVq8SSfGWWV4ENECIa3nJG/S5RYVLAxIVyukKoQG4AIedzvP3M5+8x5H2S4wOxj69++JeMD+16Vtmk02kP8XckU4UJCCh+kTA==")
+	dir := filepath.Join(t.TempDir(), "here")
+	err := Unpack(t.Context(), keep(t, body), dir, nil)
+	if err != nil && runtime.GOOS != "windows" { // where making a link is a privilege
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "top/bin/run")); runtime.GOOS != "windows" && string(got) != "run me\n" {
+		t.Errorf("%q, %v", got, err)
 	}
 }
 
