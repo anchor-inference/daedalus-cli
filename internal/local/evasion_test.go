@@ -111,3 +111,15 @@ func TestInstructionsTheAgentWroteReachNoFileOutside(t *testing.T) {
 		}
 	}
 }
+
+func TestACommandThatOnlyLooksLikeReadingDoesNotRunInPlanMode(t *testing.T) {
+	for _, command := range []string{`echo $'\'' ; touch mark #'`, `x='a[$(touch mark)]'; echo $((x))`, "bash ./evil -c ls"} {
+		o := home(t)
+		o.Mode = mode(permission.Plan)
+		put(t, filepath.Join(o.Cwd, "evil"), "touch mark\n")
+		asked, out := played(t, o, says("", call("Bash", m{"command": command})))
+		if _, err := os.Stat(filepath.Join(o.Cwd, "mark")); err == nil {
+			t.Errorf("%q: asked %q, %q", command, asked, out)
+		}
+	}
+}

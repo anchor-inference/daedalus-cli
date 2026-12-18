@@ -303,11 +303,20 @@ var wide = map[string]bool{
 	"xargs": true, "ssh": true, "npx": true, "bunx": true, "uvx": true, "pipx": true, "sudo": true, "su": true, "doas": true,
 	"docker": true, "podman": true, "kubectl": true, "awk": true, "gawk": true, "osascript": true, "powershell": true, "pwsh": true,
 	"rm": true, "dd": true, "curl": true, "wget": true, "find": true,
+	// sed has a command that runs the line, and the others start what they are given as these do.
+	"sed": true, "gsed": true, "mawk": true, "nawk": true, "lua": true, "tclsh": true, "expect": true, "tsx": true, "ts-node": true,
+	"parallel": true, "watch": true, "busybox": true, "setsid": true, "ionice": true, "flock": true, "script": true, "strace": true,
+}
+
+// runsAnything looks past a version at the end: python3.12 is python3.
+func runsAnything(program string) bool {
+	name := guard.ProgramName(program)
+	return wide[name] || wide[strings.TrimRight(name, "0123456789.-")]
 }
 
 // runners take a script's name as their second or third word: `npm run test` is the command, and
 // `npm run` would be all of them.
-var runners = map[string]int{"npm run": 3, "pnpm run": 3, "yarn run": 3, "uv run": 3, "poetry run": 3, "go run": 3, "cargo run": 2, "git stash": 2}
+var runners = map[string]int{"npm exec": 3, "pnpm exec": 3, "pnpm dlx": 3, "yarn dlx": 3, "yarn exec": 3, "bundle exec": 3, "npm run": 3, "pnpm run": 3, "yarn run": 3, "uv run": 3, "poetry run": 3, "go run": 3, "cargo run": 2, "git stash": 2}
 
 // suggestion is the rule "don't ask again" would keep for one command, or empty.
 func suggestion(c guard.Command) string {
@@ -324,14 +333,17 @@ func suggestion(c guard.Command) string {
 	if len(words) == 0 || words[0] == "sudo" || words[0] == "su" || words[0] == "doas" || words[0] == "eval" {
 		return ""
 	}
-	if wide[guard.ProgramName(words[0])] {
-		return "Bash(" + strings.Join(words, " ") + ")"
+	exact := "Bash(" + strings.Join(words, " ") + ")"
+	if runsAnything(words[0]) {
+		return exact
 	}
 	n := 1
 	if len(words) > 1 && plainWord(words[1]) {
 		n = 2
-		if m := runners[words[0]+" "+words[1]]; m > 0 && len(words) >= m && (m < 3 || plainWord(words[2])) {
-			n = m
+		if m := runners[words[0]+" "+words[1]]; m > 0 {
+			if n = m; m == 3 && (len(words) < 3 || !plainWord(words[2]) || runsAnything(words[2])) {
+				return exact
+			}
 		}
 	}
 	return "Bash(" + strings.Join(words[:n], " ") + " *)"
