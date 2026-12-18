@@ -56,7 +56,8 @@ func (c Config) Set(id, key string, v any) error {
 }
 
 // Enabled is the key of the switch a feature has that needs no installation, or that can be left
-// installed and not used.
+// installed and not used. A feature with one has a Toggle of this key among its settings, also while it
+// is off: that is how the components screen and the setup know that it can be switched.
 const Enabled = "enabled"
 
 // On reports whether a feature is switched on; byDefault counts until the person said something.
