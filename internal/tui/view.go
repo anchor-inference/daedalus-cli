@@ -201,8 +201,14 @@ func (m *Model) View() tea.View {
 
 // fitted cuts every row to the window. The parts are drawn to fit; this is for the row that was not,
 // since one that wraps pushes the whole frame up by a line.
+//
+// Every row of the screen passes here, so this is also where control sequences end that came with
+// somebody else's text: a command, a title, a file's name. Those that take untrusted text clean it
+// where they can; this holds for the one that forgot.
 func (m *Model) fitted(rows []string) []string {
 	for i, row := range rows {
+		row = onlyStyle(row)
+		rows[i] = row
 		if len(row) > m.width && ansi.StringWidth(row) > m.width {
 			rows[i] = ansi.Truncate(row, m.width, "")
 		}
@@ -502,7 +508,7 @@ func (m *Model) slotRow() string {
 	case m.slot != "":
 		text = m.slot
 	case m.stash != nil:
-		text = "a draft is put aside " + t.Glyphs.Separator + " " + m.keyFor("Chat", "chat:stash") + " brings it back"
+		text = "a draft is put aside until you send this " + t.Glyphs.Separator + " " + m.keyFor("Chat", "chat:stash") + " on an empty prompt brings it back"
 	case len(m.attached) > 0:
 		text = fmt.Sprintf("%s goes with the next message", attachedNames(m.attached))
 	case !m.hasPrompted() && m.session.Effort != "":

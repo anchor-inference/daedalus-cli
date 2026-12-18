@@ -48,6 +48,7 @@ type Fake struct {
 	prompts   []Checkpoint
 	sent      []Prompt
 	steered   []string
+	decided   []Decision
 	usage     Usage
 	jobs      []Job
 	mcp       []MCPServer
@@ -103,6 +104,13 @@ func (f *Fake) Sent() []Prompt {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]Prompt(nil), f.sent...)
+}
+
+// Decided returns the answers to permission requests, for tests.
+func (f *Fake) Decided() []Decision {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]Decision(nil), f.decided...)
 }
 
 // Guard returns the guard last set, for tests.
@@ -206,6 +214,7 @@ func (f *Fake) Decide(ctx context.Context, requestID string, decision Decision) 
 	f.mu.Lock()
 	ch := f.decisions[requestID]
 	delete(f.decisions, requestID)
+	f.decided = append(f.decided, decision)
 	f.mu.Unlock()
 	if ch == nil {
 		return errors.New("no such request")

@@ -153,7 +153,8 @@ func (m *Model) argumentCompletion(name, arg string) *completion {
 	start := len([]rune(name)) + 2
 	comp := &completion{start: start, end: start + len([]rune(arg))}
 	add := func(value, detail string) {
-		if strings.HasPrefix(strings.ToLower(value), strings.ToLower(arg)) && !strings.EqualFold(value, arg) {
+		// "opus" is how a person calls what the list names "claude-opus".
+		if strings.Contains(strings.ToLower(value), strings.ToLower(arg)) && !strings.EqualFold(value, arg) {
 			comp.items = append(comp.items, compItem{insert: value, label: value, detail: detail, runs: true})
 		}
 	}

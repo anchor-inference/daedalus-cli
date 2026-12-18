@@ -558,7 +558,7 @@ func (m *Model) commit() tea.Cmd {
 	if len(printed) == 0 {
 		return nil
 	}
-	return tea.Println(strings.Join(printed, "\n"))
+	return tea.Println(strings.Join(m.fitted(printed), "\n"))
 }
 
 // firstFlushDelay is how long inline mode waits after the first frame before printing anything.

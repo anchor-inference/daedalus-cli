@@ -455,6 +455,9 @@ func (m *Model) submit(mode SendMode) tea.Cmd {
 	m.port.follow, m.unseen = true, 0
 	m.remember(raw)
 	m.editor.Reset()
+	if m.stash != nil {
+		m.swapStash()
+	}
 	if dropped > 0 {
 		m.addNotice(NoticeWarning, itoa(dropped)+" "+plural(dropped, "character", "characters")+" that cannot be seen "+plural(dropped, "was", "were")+" taken out of your message")
 	}
@@ -469,7 +472,10 @@ func (m *Model) submit(mode SendMode) tea.Cmd {
 			return m.runSlash(text)
 		}
 	}
-	m.images = nil
+	if m.editor.Empty() {
+		// A draft that came back keeps the pictures it names.
+		m.images = nil
+	}
 	return m.send(Prompt{Text: text, Images: images, Mode: mode}, text)
 }
 

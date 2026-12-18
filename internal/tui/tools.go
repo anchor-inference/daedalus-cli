@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/anchor-inference/daedalus-cli/internal/tui/diff"
 )
 
@@ -326,6 +328,9 @@ func relPath(p, cwd string) string {
 
 // oneLine is the first line of text, marked with an ellipsis when there was more.
 func oneLine(s string) string {
+	if strings.ContainsRune(s, '\x1b') {
+		s = ansi.Strip(s)
+	}
 	s = strings.TrimSpace(s)
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
 		return strings.TrimSpace(s[:i]) + " …"
