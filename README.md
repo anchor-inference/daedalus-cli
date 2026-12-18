@@ -112,7 +112,7 @@ themes, vim keys, your own status line and key bindings, and a plain mode for sc
 
 **With the Daedalus app** (optional). `/remote-control` shows a conversation in the
 [Daedalus](https://github.com/anchor-inference/daedalus) app, where you can follow it, answer its questions and
-go on with it from a phone. It needs a Daedalus newer than 1.0.0-rc.6. `dae` can also be
+go on with it from a phone. It needs a Daedalus newer than 1.0.0-rc.6.2. `dae` can also be
 [the terminal of a Daedalus server](docs/server.md).
 
 ## How it compares
