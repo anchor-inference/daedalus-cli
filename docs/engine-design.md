@@ -53,6 +53,27 @@ what every conversation shares, and what begins with `# Environment`. A new conv
 machine then reads the tools and the rules that the last one wrote. Both are kept for an hour where
 somebody may pause, and for five minutes, at less of a price, in a headless run and for subagents.
 
+**An agent that has answered can go on** (`tools/task.rs`). What its requests begin with is fixed when it is
+made: the system prompt, the tools, the model, the key of its cache. `Task` with its `agent_id` adds one
+message to its conversation, so the next request begins with the bytes of its last. One that works is given
+the message at its next request; a lock holds both together, so that none is lost between its last word and
+its report. The last twenty are kept in memory. The session file has what the screen shows of them and not
+what they read, so a conversation that is taken up again has to start new ones.
+
+**Side questions are a record of the session file** (`questions.rs`), like the plan. That is why they are the
+engine's and not a component of the client: a conversation that is taken up, copied, rewound or deleted takes
+them along without a second file to keep in step, and an answer is written down and handed to the agent in
+one step. An answer stays in the list until a request has carried it, so it outlives a program that ends in
+between.
+
+**Past conversations are searched without an index** (`history.rs`). The files are read whole by up to eight
+threads, newest first, and only one in whose bytes every word occurs is read as a conversation; that also
+leaves out what the person went back on. Of 2,000 generated conversations, 800 MB together, a release build on
+16 cores finds a rare word in 0.05 seconds with the files in memory and in half a second to one second from
+the disk. A word that stands in many of them takes 0.05 seconds either way, since the search ends with enough
+hits. The worst is a word of the file format itself, which makes it read all of them as conversations: one
+second. An index would have to be built, kept true and repaired for that.
+
 **A long wait does not lose the cache** (`warm.rs`). The conversation itself is cached for five minutes
 from the start of the last request that read it, and a build or a subagent may take longer. While a turn
 waits between a reply and the next request, the last request is sent again after four minutes and every
@@ -127,7 +148,6 @@ impl Extensions {
     pub fn touched(&self, path: &Path) -> Option<String>;
     pub fn forget_touched(&self);                          // after compaction
     pub fn beside(&self) -> Beside;                        // the same for a subagent, which forgets nothing
-    pub fn searches(&self) -> bool;                        // a search service is set up
 
     pub fn skills(&self) -> Vec<Skill>;                    // commands are skills of kind Command
     pub fn set_skill(&self, name: &str, on: bool) -> Result<(), String>;           // for this folder
@@ -158,7 +178,9 @@ pub trait Host: Gate {
     async fn shell(&self, session_id: &str, command: &str, allowed: &[String])
         -> Result<String, String>;                         // the client's Bash, for !`command`
     async fn read(&self, session_id: &str, path: &Path) -> Result<String, String>;  // for @file
-    async fn search(&self, session_id: &str, search: Search) -> Result<String, String>; // the provider's own
+    async fn search(&self, session_id: &str, search: Search)
+        -> Result<Option<String>, String>;                 // the provider's own, where it has one
+    fn notice(&self, text: &str);                          // a line for the person
     async fn fork(&self, fork: Fork) -> Result<String, String>;       // a skill with `context: fork`
 }
 ```
@@ -187,9 +209,11 @@ tool's own name; at the other moments from `moments.rs`. The core's `HookManager
 What a hook adds for the model is a note behind the result or in the next message, never part of the
 system prompt.
 
-**Web search.** `WebSearch` uses the service of the settings (`web.search`, or a key in the
-environment). Without one it is offered only to a model whose provider searches by itself, and asks
-that provider in a request of its own (`Catalogue::search`), with the small model where that one can.
+**Web search.** `Searcher` (`extend/src/web/searcher.rs`) asks the services of `components.websearch` in
+their order, then the model's own provider in a request of its own (`Catalogue::search`, with the small
+model where that one can), then the service that wants no key; [web.md](web.md) has the rules. The
+settings are read at each search and only from the person's own `config.json`. What went wrong with a
+service is kept in `<data_dir>/websearch.json` for every conversation.
 
 **The settings files**, lowest to highest. The client reads the same files in the same order for its
 permission rules and the environment of the commands it runs.

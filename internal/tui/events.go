@@ -183,6 +183,10 @@ func (m *Model) applyEvent(event Event, replay bool) tea.Cmd {
 		if len(e.Items) > 0 && !replay {
 			m.showTodo = true
 		}
+	case SideQuestionsChanged:
+		m.asides.items = e.Items
+	case SideQuestionsAnswered:
+		m.sideAnswered(e)
 	case QueueChanged:
 		m.queue = e.Items
 	case UsageChanged:
@@ -398,6 +402,9 @@ func (m *Model) doneLine(took time.Duration) string {
 	text := m.verb[1] + " for " + formatElapsed(max(took, time.Second)) + sep + "done " + m.now().Format("15:04")
 	if n := m.runningJobs(); n > 0 {
 		text += sep + fmt.Sprintf("%d %s still running", n, plural(n, "command", "commands"))
+	}
+	if waiting := m.asides.label(); waiting != "" {
+		text += sep + waiting + " for you"
 	}
 	return text
 }

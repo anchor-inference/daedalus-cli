@@ -65,6 +65,8 @@ func aloneWith(t *testing.T, replies m) (root string) {
 	script := filepath.Join(home, "script.json")
 	_ = os.WriteFile(script, raw, 0o600)
 	t.Setenv(engine.Variable, enginetest.Scripted(t, home, script))
+	// A terminal leaves no service behind there; the tests of the service unset it.
+	t.Setenv("CI", "1")
 	return root
 }
 
@@ -94,6 +96,13 @@ func TestLocalPrint(t *testing.T) {
 	if code, out, _ = dae(t, "", "sessions"); code != 0 || !strings.Contains(out, "make it") {
 		t.Fatal(code, out)
 	}
+	if code, out, _ = dae(t, "", "sessions", "--search", "make it"); code != 0 || strings.Count(out, "\n") != 3 || !strings.Contains(out, "\n    make it") {
+		t.Fatalf("%d %q", code, out)
+	}
+	if code, out, _ = dae(t, "", "sessions", "--all", "--search", "nobody said this"); code != 0 || !strings.Contains(out, "No conversation has all these words") {
+		t.Fatalf("%d %q", code, out)
+	}
+
 	code, out, errOut = dae(t, "", "-c", "-p", "again")
 	if code != 0 {
 		t.Fatal(code, out, errOut)
@@ -482,11 +491,12 @@ func (s *screen) send(keys string) {
 	}
 }
 
-func TestLocalScreen(t *testing.T) {
+// shown starts the program on a terminal of its own.
+func shown(t *testing.T, root string) (*screen, *exec.Cmd) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the terminal of this test is a Unix one")
 	}
-	root := alone(t, says("", tool("Write", m{"file_path": "../beside.txt", "content": "x\n"})), says("The answer is heron."))
 	binary := filepath.Join(filepath.Dir(root), "dae")
 	_, file, _, _ := runtime.Caller(0)
 	build := exec.Command("go", "build", "-o", binary, ".")
@@ -501,8 +511,7 @@ func TestLocalScreen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
-	defer func() { _ = cmd.Process.Kill() }()
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = f.Close() })
 	s := &screen{t: t, f: f}
 	go func() {
 		buf := make([]byte, 32<<10)
@@ -519,6 +528,12 @@ func TestLocalScreen(t *testing.T) {
 	s.wait("trust?")
 	s.send("1\r")
 	s.wait("scripted")
+	return s, cmd
+}
+
+func TestLocalScreen(t *testing.T) {
+	root := alone(t, says("", tool("Write", m{"file_path": "../beside.txt", "content": "x\n"})), says("The answer is heron."))
+	s, cmd := shown(t, root)
 	s.send("tell me")
 	s.wait("tell me")
 	s.send("\r")

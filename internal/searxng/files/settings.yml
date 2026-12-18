@@ -1,0 +1,80 @@
+# SearXNG as dae runs it: for one client on this machine that wants JSON. Laid over its own settings,
+# https://docs.searxng.org/admin/settings/
+use_default_settings:
+  engines:
+    # Those that answer a home connection, in place of the eighty of the defaults: fewer dead ones for
+    # every search to wait for.
+    keep_only:
+      - google
+      - google cse
+      - duckduckgo
+      - bing
+      - brave
+      - yahoo
+      - wikipedia
+      - wikidata
+
+general:
+  debug: false
+  enable_metrics: false
+
+server:
+  bind_address: "127.0.0.1"
+  limiter: false
+  public_instance: false
+  image_proxy: false
+  method: "GET"
+
+search:
+  safe_search: 0
+  autocomplete: ""
+  favicon_resolver: ""
+  default_lang: "auto"
+  formats:
+    - html
+    - json
+  # An engine that refused is left alone for minutes. The hours of the defaults are meant for an
+  # instance with many users.
+  suspended_times:
+    SearxEngineAccessDenied: 180
+    SearxEngineCaptcha: 900
+    SearxEngineTooManyRequests: 180
+
+outgoing:
+  request_timeout: 4.0
+  max_request_timeout: 12.0
+  enable_http2: true
+  # One that refuses does so more firmly when it is asked again at once.
+  retries: 0
+
+plugins:
+  searx.plugins.calculator.SXNGPlugin:
+    active: false
+  searx.plugins.hash_plugin.SXNGPlugin:
+    active: false
+  searx.plugins.self_info.SXNGPlugin:
+    active: false
+  searx.plugins.unit_converter.SXNGPlugin:
+    active: false
+  searx.plugins.time_zone.SXNGPlugin:
+    active: false
+  searx.plugins.tracker_url_remover.SXNGPlugin:
+    active: true
+
+engines:
+  - name: google
+    disabled: false
+    timeout: 5.0
+    weight: 1.2
+  - name: google cse
+    timeout: 5.0
+  - name: duckduckgo
+    timeout: 5.0
+  - name: bing
+    disabled: false
+    weight: 0.7
+  - name: brave
+    weight: 0.8
+  - name: yahoo
+    disabled: false
+    weight: 0.5

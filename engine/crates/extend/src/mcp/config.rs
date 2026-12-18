@@ -218,7 +218,7 @@ fn is_credential(name: &str) -> bool {
 }
 
 /// `${NAME}` and `${NAME:-default}`. A variable that is set to nothing counts as set.
-pub(crate) fn expand<'a>(
+fn expand<'a>(
     text: &str,
     missing: &mut Vec<String>,
     look_up: impl Fn(&str) -> Option<&'a str>,

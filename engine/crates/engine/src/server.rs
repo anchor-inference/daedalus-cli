@@ -4,7 +4,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use dae_extend::{CommandLine, Compaction, Config, Env, Extensions, GoalLimits, Roots};
+use async_trait::async_trait;
+use dae_extend::{
+    CommandLine, Compaction, Config, Env, Extensions, GoalLimits, Host, Keys, Own, Roots, Search,
+    Searcher,
+};
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use protocore::ports::tools::Tool;
@@ -12,9 +16,12 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
+use crate::history::{self, Words};
 use crate::journal::{self, Journal};
+use crate::lender;
 use crate::models::{self, Catalogue};
 use crate::protocol::{OpenParams, PROTOCOL, Problem, Reason, SendParams, ToolSpec, params};
+use crate::questions::Answer as Answered;
 use crate::rpc::{Answer, Peer, Service};
 use crate::script::Scripted;
 use crate::session::Session;
@@ -28,11 +35,17 @@ pub struct Engine {
     pub config: Config,
     pub data_dir: PathBuf,
     config_dir: PathBuf,
-    credentials: Mutex<BTreeMap<String, String>>,
+    credentials: Keys,
+    searcher: Searcher,
     script: Option<Arc<Scripted>>,
 }
 
 impl Engine {
+    /// The keys this program knows of, which nothing brought back from a past conversation may show.
+    pub fn keys(&self) -> Vec<String> {
+        self.credentials.all().into_values().collect()
+    }
+
     /// Everything the person and the project add for the folder of a session.
     pub fn extensions(&self, asked: &OpenParams) -> Arc<Extensions> {
         let roots = Roots {
@@ -41,7 +54,7 @@ impl Engine {
                 settings: asked.settings.clone(),
                 mcp_servers: asked.mcp_servers.clone(),
             },
-            credentials: self.credentials.lock().unwrap().clone(),
+            credentials: self.credentials.clone(),
             ..roots(&self.config_dir, &self.data_dir)
         };
         Extensions::load(roots, asked.trusted)
@@ -52,19 +65,13 @@ impl Engine {
         if self.script.is_some() || *providers == self.config.providers {
             return Arc::clone(&self.catalogue);
         }
-        let credentials = self.credentials.lock().unwrap().clone();
+        let credentials = self.credentials.all();
         let own = dae_providers::Catalogue::new(providers, credentials, &self.data_dir);
         Arc::new(own)
     }
 
     pub fn scripted_tools(&self) -> impl Iterator<Item = Arc<dyn Tool>> {
         self.script.iter().flat_map(|script| script.tools())
-    }
-
-    pub fn has_scripted_tools(&self) -> bool {
-        self.script
-            .as_ref()
-            .is_some_and(|script| script.has_tools())
     }
 }
 
@@ -77,7 +84,7 @@ fn roots(config_dir: &Path, data_dir: &Path) -> Roots {
         data_dir: data_dir.to_owned(),
         home: std::env::home_dir(),
         env: Env::of_process(),
-        credentials: BTreeMap::new(),
+        credentials: Keys::default(),
         command_line: CommandLine::default(),
     }
 }
@@ -94,6 +101,8 @@ pub struct Server {
 #[derive(Deserialize)]
 struct Initialize {
     protocol: u32,
+    #[serde(default)]
+    client: journal::Client,
     config_dir: PathBuf,
     data_dir: PathBuf,
     #[serde(default)]
@@ -177,12 +186,18 @@ impl Server {
         if let Some(path) = &asked.log_file {
             log_to(path);
         }
-        let config = Config::personal(&roots(&asked.config_dir, &asked.data_dir));
+        journal::introduce(asked.client);
+        let roots = Roots {
+            credentials: asked.credentials.clone().into(),
+            ..roots(&asked.config_dir, &asked.data_dir)
+        };
+        let config = Config::personal(&roots);
+        let searcher = Searcher::new(&roots, &config.env);
         let catalogue: Arc<dyn Catalogue> = match &self.script {
             Some(script) => script.clone(),
             None => Arc::new(dae_providers::Catalogue::new(
                 &config.providers,
-                asked.credentials.clone(),
+                asked.credentials,
                 &asked.data_dir,
             )),
         };
@@ -196,7 +211,8 @@ impl Server {
             config,
             data_dir: asked.data_dir,
             config_dir: asked.config_dir,
-            credentials: Mutex::new(asked.credentials),
+            credentials: roots.credentials,
+            searcher,
             script: self.script.clone(),
         };
         if self.engine.set(Arc::new(engine)).is_err() {
@@ -215,6 +231,10 @@ impl Server {
                 format!("the session {id} is not open"),
             )
         })
+    }
+
+    fn session_of(&self, asked: &Value) -> Result<Arc<Session>, Problem> {
+        self.session(asked["session_id"].as_str().unwrap_or_default())
     }
 
     async fn open(&self, asked: OpenParams, cleared: bool) -> Answer {
@@ -267,13 +287,27 @@ impl Server {
         Ok(json!({"sessions": journal::list(&engine.data_dir, cwd, query, limit)}))
     }
 
+    /// Past conversations by what was said in them, for the person.
+    async fn search_history(&self, asked: Value) -> Answer {
+        let engine = Arc::clone(self.engine()?);
+        let search = history::Search {
+            words: Words::new(asked["query"].as_str().unwrap_or_default()),
+            folder: asked["cwd"].as_str().map(str::to_owned),
+            limit: asked["limit"].as_u64().unwrap_or(100) as usize,
+            keys: engine.keys(),
+            ..history::Search::default()
+        };
+        let work = move || history::search(&engine.data_dir, &search);
+        let found = tokio::task::spawn_blocking(work).await;
+        let found = found.map_err(|error| Problem::internal(error.to_string()))?;
+        Ok(json!({"sessions": found}))
+    }
+
     fn set_credential(&self, engine: &Engine, provider: &str, key: Option<String>) {
-        {
-            let mut credentials = engine.credentials.lock().unwrap();
-            match &key {
-                Some(key) => credentials.insert(provider.to_owned(), key.clone()),
-                None => credentials.remove(provider),
-            };
+        engine.credentials.set(provider, key.clone());
+        if let Some(service) = provider.strip_prefix("search:") {
+            engine.searcher.forget_fault(service);
+            return;
         }
         engine.catalogue.set_credential(provider, key.clone());
         for session in self.sessions.lock().unwrap().values() {
@@ -295,6 +329,10 @@ impl Server {
             "turn.send" => params::<SendParams>(value.clone()).and_then(|sent| {
                 let session = self.session(&sent.session_id)?;
                 Ok(json!({"queued": session.send(sent, None)?}))
+            }),
+            "questions.answer" => self.session_of(value).and_then(|session| {
+                let answers: Vec<Answered> = params(value["answers"].clone())?;
+                session.answer_questions(&answers)
             }),
             "turn.interrupt"
             | "queue.withdraw"
@@ -389,6 +427,7 @@ impl Server {
                 Ok(json!({"providers": engine.catalogue.providers()}))
             }
             "session.open" => self.open(params(value)?, false).await,
+            "session.search" => self.search_history(value).await,
             "session.history" => {
                 let asked: Named = params(value)?;
                 let found = Journal::look(&self.engine()?.data_dir, &asked.session_id)?;
@@ -438,6 +477,8 @@ impl Server {
                     }
                 })
             }
+            "web.services" => Ok(json!(self.engine()?.searcher.list())),
+            "web.search" => self.search_web(params(value)?).await,
             "command.run" => {
                 let asked: Named = params(value)?;
                 let session = self.session(&asked.session_id)?;
@@ -483,6 +524,22 @@ impl Server {
         }
     }
 
+    /// A search the person asked for themselves, with what the agent would use.
+    async fn search_web(&self, asked: SearchParams) -> Answer {
+        let engine = self.engine()?;
+        let session = asked.session_id.map(|id| self.session(&id)).transpose()?;
+        if session.is_none() && asked.service.as_deref().is_none_or(|id| id == "model") {
+            models::refresh(&engine.catalogue).await;
+        }
+        let own = OfModel { engine, session };
+        let searcher = &engine.searcher;
+        let answered = match &asked.service {
+            Some(id) => searcher.try_one(id, asked.key, &asked.ask, &own).await,
+            None => searcher.search(&asked.ask, &own).await,
+        };
+        Ok(json!(answered.map_err(Problem::invalid)?))
+    }
+
     /// Interrupt what runs, so that the session files end as a person's interruption would end them.
     pub async fn close_all(&self) {
         let sessions: Vec<Arc<Session>> = self
@@ -493,6 +550,47 @@ impl Server {
             .map(|(_, session)| session)
             .collect();
         futures::future::join_all(sessions.iter().map(|session| session.close())).await;
+    }
+}
+
+#[derive(Deserialize)]
+struct SearchParams {
+    #[serde(flatten)]
+    ask: Search,
+    /// Only this one, whatever is known of it.
+    #[serde(default)]
+    service: Option<String>,
+    /// Tried in place of the key it has.
+    #[serde(default)]
+    key: Option<String>,
+    #[serde(default)]
+    session_id: Option<String>,
+}
+
+/// The own search of a session's model, or of the model a new session would have.
+struct OfModel<'a> {
+    engine: &'a Engine,
+    session: Option<Arc<Session>>,
+}
+
+#[async_trait]
+impl Own for OfModel<'_> {
+    async fn search(&self, ask: &Search) -> Result<Option<String>, String> {
+        if let Some(session) = &self.session {
+            return session.lender.search(&session.id, ask.clone()).await;
+        }
+        let Engine {
+            catalogue, config, ..
+        } = self.engine;
+        let model = config.model.clone();
+        let Some(model) = model.or_else(|| Some(catalogue.default_model()?.id)) else {
+            return Ok(None);
+        };
+        let small = config.small_model.clone();
+        let small = small.or_else(|| Some(catalogue.small_model(&model)?.id));
+        let ids = small.into_iter().chain([model]);
+        let found = lender::by_model(catalogue.as_ref(), ids, ask.clone()).await?;
+        Ok(found.map(|(_, report)| report.text))
     }
 }
 

@@ -90,7 +90,7 @@ func (b *Backend) snapshotOf(o engine.OpenedSession) tui.Session {
 			jobs = append(jobs, j)
 		}
 	}
-	return tui.Session{Info: b.info(o.Session), History: b.history(o.History), Queue: queue(o.Queue), Todos: todos(o.Todos), Usage: b.LastUsage(), Jobs: jobs, Goal: goalOf(o.Goal)}
+	return tui.Session{Info: b.info(o.Session), History: b.history(o.History), Queue: queue(o.Queue), Todos: todos(o.Todos), Questions: sideQuestions(o.Questions), Usage: b.LastUsage(), Jobs: jobs, Goal: goalOf(o.Goal)}
 }
 
 // transcript is the file the engine keeps a session in.
@@ -111,15 +111,28 @@ func globEscape(s string) string { return globMeta.ReplaceAllString(s, "[$0]") }
 
 // Sessions are those of this folder, newest first.
 func (b *Backend) Sessions(ctx context.Context, limit int) ([]tui.SessionSummary, error) {
-	return b.sessions(ctx, map[string]any{"cwd": b.opt.Cwd, "limit": limit})
+	return b.sessions(ctx, "session.list", map[string]any{"cwd": b.opt.Cwd, "limit": limit})
 }
 
 // AllSessions are those of every folder.
 func (b *Backend) AllSessions(ctx context.Context, limit int) ([]tui.SessionSummary, error) {
-	return b.sessions(ctx, map[string]any{"limit": limit})
+	return b.sessions(ctx, "session.list", map[string]any{"limit": limit})
 }
 
-func (b *Backend) sessions(ctx context.Context, asked map[string]any) ([]tui.SessionSummary, error) {
+// SearchSessions finds conversations by what was said and done in them. Empty words list the latest.
+func (b *Backend) SearchSessions(ctx context.Context, words string, everywhere bool, limit int) ([]tui.SessionSummary, error) {
+	asked := map[string]any{"limit": limit}
+	if !everywhere {
+		asked["cwd"] = b.opt.Cwd
+	}
+	if strings.TrimSpace(words) == "" {
+		return b.sessions(ctx, "session.list", asked)
+	}
+	asked["query"] = words
+	return b.sessions(ctx, "session.search", asked)
+}
+
+func (b *Backend) sessions(ctx context.Context, method string, asked map[string]any) ([]tui.SessionSummary, error) {
 	p, err := b.engine(ctx)
 	if err != nil {
 		return nil, err
@@ -127,7 +140,7 @@ func (b *Backend) sessions(ctx context.Context, asked map[string]any) ([]tui.Ses
 	var found struct {
 		Sessions []engine.SessionRow `json:"sessions"`
 	}
-	if err := p.Call(ctx, "session.list", asked, &found); err != nil {
+	if err := p.Call(ctx, method, asked, &found); err != nil {
 		return nil, err
 	}
 	current := b.SessionID()
@@ -136,7 +149,14 @@ func (b *Backend) sessions(ctx context.Context, asked map[string]any) ([]tui.Ses
 	b.mu.Unlock()
 	out := make([]tui.SessionSummary, 0, len(found.Sessions))
 	for _, s := range found.Sessions {
-		out = append(out, tui.SessionSummary{ID: s.ID, Title: s.Title, Cwd: s.Cwd, Branch: s.Branch, Updated: at(s.UpdatedAt), Messages: s.Messages, LastPrompt: s.LastPrompt, CostUSD: s.CostUSD,
+		var best engine.FoundPiece
+		for _, p := range s.Pieces {
+			// What was said tells a person more than what a tool put out.
+			if p.Words > best.Words || p.Words == best.Words && best.Who == "tool" && p.Who != "tool" {
+				best = p
+			}
+		}
+		out = append(out, tui.SessionSummary{Said: b.opt.Secrets.Clean(best.Text), ID: s.ID, Title: s.Title, Cwd: s.Cwd, Branch: s.Branch, Updated: at(s.UpdatedAt), Messages: s.Messages, LastPrompt: s.LastPrompt, CostUSD: s.CostUSD,
 			Running: s.ID == current && running})
 	}
 	return out, nil
@@ -159,7 +179,7 @@ func (b *Backend) deliver(ctx context.Context, prompt tui.Prompt, as func(engine
 	if prompt.ClientID == "" {
 		prompt.ClientID = b.newID("prompt")
 	}
-	send := engine.SendTurn{SessionID: id, Text: prompt.Text, ClientID: prompt.ClientID, Mode: "auto"}
+	send := engine.SendTurn{SessionID: id, Text: prompt.Text, ClientID: prompt.ClientID, Mode: "auto", Display: prompt.Display}
 	if prompt.Mode == tui.SendQueue {
 		send.Mode = "queue"
 	}
@@ -282,6 +302,11 @@ func (b *Backend) Withdraw(ctx context.Context, id string) (string, error) {
 		Text string `json:"text"`
 	}
 	err := b.call(ctx, "queue.withdraw", map[string]any{"id": id}, &out)
+	if err == nil {
+		b.mu.Lock()
+		b.settleTurns(func(a *awaited) bool { return a.item == id }, "interrupted")
+		b.mu.Unlock()
+	}
 	return out.Text, err
 }
 
@@ -622,6 +647,16 @@ func (b *Backend) AskAside(ctx context.Context, text string) (string, error) {
 	}
 	err := b.call(ctx, "btw.ask", map[string]any{"text": text}, &out)
 	return out.Text, err
+}
+
+// AnswerSideQuestions hands the person's answers to the agent: at its next request while it works,
+// with a turn of their own otherwise.
+func (b *Backend) AnswerSideQuestions(ctx context.Context, answers []tui.SideAnswer) error {
+	out := make([]engine.SideAnswer, 0, len(answers))
+	for _, a := range answers {
+		out = append(out, engine.SideAnswer(a))
+	}
+	return b.call(ctx, "questions.answer", map[string]any{"answers": out}, nil)
 }
 
 // Suggest asks for the prompt that probably comes next.

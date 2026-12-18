@@ -37,12 +37,17 @@ var builtins = []Command{
 	{Name: "goal", Description: "Set a goal and let the agent work until it is reached", Args: "[goal | pause | resume | clear]"},
 	{Name: "diff", Description: "Look through the changes, by file and by turn"},
 	{Name: "tasks", Description: "Look after the commands in the background", Aliases: []string{"ps", "jobs", "bashes"}},
+	{Name: "questions", Description: "Answer what the agent asked and went on without"},
+	{Name: "services", Description: "See the programs, the schedules and the log of the background service", Aliases: []string{"background"}},
+	{Name: "schedule", Description: "Run a prompt at a time, also with no terminal open", Args: "[when] [prompt]", Aliases: []string{"schedules"}},
+	{Name: "loop", Description: "Repeat a prompt in this conversation", Args: "[5m] [--max N] [--until \"…\"] <prompt> | stop"},
 	{Name: "btw", Description: "Ask something aside, without adding it to the conversation", Args: "<question>"},
 	{Name: "init", Description: "Write an AGENTS.md that describes this project"},
 	{Name: "memory", Description: "See and change what the agent remembers, and the files of instructions"},
 	{Name: "secrets", Description: "Give the agent passwords and tokens to use and not to see"},
 	{Name: "mcp", Description: "Look after the MCP servers"},
 	{Name: "components", Description: "Install, change and switch off what dae has beyond the plain agent", Args: "[name]"},
+	{Name: "websearch", Description: "Choose the search services, set their keys, and try a search", Args: "[query]"},
 	{Name: "agents", Description: "See the agents a task can be given to"},
 	{Name: "skills", Description: "See the skills, switch them off and on, install and update them"},
 	{Name: "packages", Description: "Look after the packages of skills, agents, commands, hooks and MCP servers"},
@@ -69,8 +74,12 @@ func (m *Model) offered(name string) bool {
 	switch name {
 	case "btw":
 		_, has = m.backend.(SideAsker)
+	case "questions":
+		_, has = m.backend.(SideQuestionKeeper)
 	case "tasks":
 		_, has = m.backend.(JobKeeper)
+	case "services", "schedule", "loop":
+		has = m.options.Background != nil
 	case "memory":
 		_, has = m.backend.(MemoryLister)
 	case "secrets":
@@ -79,6 +88,8 @@ func (m *Model) offered(name string) bool {
 		_, has = m.backend.(MCPKeeper)
 	case "components":
 		_, has = m.backend.(ComponentKeeper)
+	case "websearch":
+		has = m.searchKeeper() != nil
 	case "agents":
 		_, has = m.backend.(AgentLister)
 	case "hooks":
@@ -220,8 +231,22 @@ func (m *Model) runSlash(line string) tea.Cmd {
 		return m.goalCommand(line, args)
 	case "diff":
 		return m.openDiff()
+	case "questions":
+		return m.openQuestions(line)
 	case "tasks":
 		m.openTasks()
+	case "services":
+		if args == "log" {
+			return m.openBackground(logPage)
+		}
+		return m.openBackground(ProgramPage)
+	case "schedule":
+		if args == "" {
+			return m.openBackground(SchedulePage)
+		}
+		return m.schedule(line, args)
+	case "loop":
+		return m.loop(line, args)
 	case "btw":
 		if args == "" {
 			return m.answer(line, "Write the question after it: /btw what does this flag do?")
@@ -237,6 +262,8 @@ func (m *Model) runSlash(line string) tea.Cmd {
 		return m.openMCP()
 	case "components":
 		return m.openComponents(args)
+	case "websearch":
+		return m.openWebSearch(args)
 	case "agents":
 		return m.openAgents()
 	case "skills":

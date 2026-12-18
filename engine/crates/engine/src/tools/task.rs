@@ -1,7 +1,14 @@
 //! `Task`: a second agent with an empty memory, whose last message is the result.
+//!
+//! An agent that has answered is kept, and a further message goes on with its whole conversation: the
+//! same bytes, so the provider still has nearly all of it in its cache. That is the `agent_id` of the
+//! same tool and not a tool of its own. To a model both are one thing, to give an agent work and get a
+//! report, with the same choice of waiting for it or not; a second tool would stand in every request
+//! and leave the model to find out which of the two it needs.
 
+use std::collections::VecDeque;
 use std::path::Path;
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
@@ -20,7 +27,8 @@ use crate::prompt::{self, SystemPrompt};
 use crate::protocol::{Event, now_ms};
 use crate::session::{Session, finished_event, new_id};
 use crate::transcript::{
-    INTERRUPTED, Messages, Record, Transcript, arguments, calls, last_answer, user_message,
+    INTERRUPTED, Messages, Record, Transcript, arguments, calls, interrupted, last_answer,
+    result_message, unanswered, user_message,
 };
 use crate::tuning;
 use crate::usage::Spent;
@@ -42,7 +50,7 @@ pub fn listed(agent: &AgentDefinition) -> String {
 
 impl Task {
     pub fn new(agents: &[AgentDefinition]) -> Self {
-        let mut description = "Give a self-contained piece of work to a second agent. It starts with an empty memory, has the same tools for files and commands, and answers once, with a report only you read. Several calls in one reply work side by side; do not let two of them change the same files.\n\nThe agents, by `subagent_type`:".to_owned();
+        let mut description = "Give a self-contained piece of work to a second agent. It starts with an empty memory, has the same tools for files and commands, and ends with a report only you read. Ask further, or correct it, with `agent_id`: that agent goes on with all it knows, where a new one would have to find everything again. Several calls in one reply work side by side; do not let two of them change the same files.\n\nThe agents, by `subagent_type`:".to_owned();
         for agent in agents {
             description.push_str(&listed(agent));
         }
@@ -51,6 +59,7 @@ impl Task {
             "properties": {
                 "description": {"type": "string", "description": "The task in three to six words, for the person."},
                 "prompt": {"type": "string", "description": "Everything the agent must know: the goal, where to look, what is already known, whether it may change files, and what the report must contain."},
+                "agent_id": {"type": "string", "description": "Send `prompt` to an agent you already have, by the id at the end of its report. While it still works it reads the message before its next step. Its type and model stay what they were."},
                 "subagent_type": {"type": "string", "enum": names, "description": format!("Default: {GENERAL}.")},
                 "model": {"type": "string", "enum": ["same", "small"], "description": "`small` is cheaper and good enough for searching and summing up. Default: the agent's own, or same."},
                 "background": {"type": "boolean", "description": "Go on without waiting; the report comes to you as a note when it is done."},
@@ -75,29 +84,47 @@ impl Hand for Task {
         let Some(prompt) = get("prompt").filter(|prompt| !prompt.trim().is_empty()) else {
             return Outcome::error("a task needs a `prompt`");
         };
+        let description = get("description").unwrap_or("helper").to_owned();
+        let background = match call.input.get("background") {
+            Some(Value::Bool(background)) => Some(*background),
+            _ => None,
+        };
+        let by = &call.agent;
+        if let Some(id) = get("agent_id").map(str::trim).filter(|id| !id.is_empty()) {
+            let helper = match by.session.helpers.get(id) {
+                Ok(helper) => helper,
+                Err(why) => return Outcome::error(why),
+            };
+            if let Some(told) = helper.hand_over(prompt) {
+                return Outcome::text(told);
+            }
+            let errand = Errand {
+                id: call.id.clone(),
+                description,
+                prompt: prompt.to_owned(),
+                background: background.unwrap_or(helper.definition.background),
+            };
+            return send_out(by, helper, errand).await;
+        }
         let name = get("subagent_type").filter(|name| !name.is_empty());
-        let extensions = &call.agent.session.extensions;
+        let extensions = &by.session.extensions;
         let Some(agent) = extensions.agent(name.unwrap_or(GENERAL)) else {
             return Outcome::error(format!(
                 "there is no agent called {}",
                 name.unwrap_or(GENERAL)
             ));
         };
-        let background = match call.input.get("background") {
-            Some(Value::Bool(background)) => *background,
-            _ => agent.background,
-        };
         let errand = Errand {
             id: call.id.clone(),
-            description: get("description").unwrap_or("helper").to_owned(),
+            description,
             prompt: prompt.to_owned(),
-            model: get("model").map(str::to_owned).or(agent.model.clone()),
-            effort: agent.effort.clone(),
-            granted: Vec::new(),
-            background,
-            agent,
+            background: background.unwrap_or(agent.background),
         };
-        send_out(&call.agent, errand).await
+        let model = get("model").map(str::to_owned).or(agent.model.clone());
+        let effort = agent.effort.clone();
+        let helper = Arc::new(Helper::new(by, agent, model, effort, Vec::new()));
+        by.session.helpers.keep(&helper);
+        send_out(by, helper, errand).await
     }
 }
 
@@ -114,101 +141,229 @@ pub async fn fork(by: &Arc<Agent>, fork: Fork) -> Outcome {
         id: fork.call_id,
         description: fork.description,
         prompt: fork.prompt,
-        model: fork.model.or(agent.model.clone()),
-        effort: fork.effort.or(agent.effort.clone()),
-        granted: fork.allowed_tools,
         background: false,
-        agent,
     };
-    send_out(by, errand).await
+    let model = fork.model.or(agent.model.clone());
+    let effort = fork.effort.or(agent.effort.clone());
+    // The model sees a skill here and no agent, so there is nobody it could write to.
+    let helper = Helper::new(by, agent, model, effort, fork.allowed_tools);
+    send_out(by, Arc::new(helper), errand).await
 }
 
+/// One piece of work for an agent.
 struct Errand {
+    /// The call that brings it.
     id: String,
-    agent: AgentDefinition,
     description: String,
     prompt: String,
-    /// As a person writes it: an id, `small`, or a family's name.
-    model: Option<String>,
-    effort: Option<String>,
-    granted: Vec<String>,
     background: bool,
 }
 
-async fn send_out(by: &Arc<Agent>, errand: Errand) -> Outcome {
+/// A second agent: what stays of it from one errand to the next. What its requests begin with is
+/// fixed here once, so that a further message finds them in the provider's cache.
+pub struct Helper {
+    id: String,
+    definition: AgentDefinition,
+    choice: Choice,
+    system: String,
+    session_key: String,
+    /// It came out of `Task`, and can be written to.
+    named: AtomicBool,
+    /// What came with the files it touched; nothing for an agent that goes without instructions.
+    beside: Option<Mutex<Beside>>,
+    brought: Arc<Mutex<Brought>>,
+    memory: Arc<Mutex<Memory>>,
+    transcript: Mutex<Transcript>,
+    door: Mutex<Door>,
+}
+
+/// Whether it works, and what was sent to it meanwhile. Both are behind one lock: a message must
+/// either reach the run that goes on or begin a new one.
+#[derive(Default)]
+struct Door {
+    working: bool,
+    background: bool,
+    letters: Vec<String>,
+}
+
+impl Helper {
+    /// `model` is as a person writes it: an id, `small`, or a family's name.
+    fn new(
+        by: &Agent,
+        definition: AgentDefinition,
+        model: Option<String>,
+        effort: Option<String>,
+        granted: Vec<String>,
+    ) -> Self {
+        let session = &by.session;
+        let choice = session.choice_of(&by.choice(), model.as_deref(), effort.as_deref());
+        let extensions = &session.extensions;
+        let system = SystemPrompt::task(&session.environment, extensions, &definition);
+        let id = new_id();
+        let beside = (!definition.omit_instructions).then(|| Mutex::new(extensions.beside()));
+        Self {
+            // Ids are ordered by time, so it is the end that tells two of them apart.
+            id: id[id.len() - 6..].to_owned(),
+            session_key: format!("{}-{id}", session.id),
+            choice,
+            system: system.text(),
+            named: AtomicBool::new(false),
+            beside,
+            brought: Arc::new(Mutex::new(Brought {
+                granted,
+                ..Brought::default()
+            })),
+            memory: Arc::default(),
+            transcript: Mutex::default(),
+            door: Mutex::default(),
+            definition,
+        }
+    }
+
+    /// Give a message to a helper that works; nothing when it rests and has to be sent out again.
+    fn hand_over(&self, prompt: &str) -> Option<String> {
+        let mut door = self.door.lock().unwrap();
+        if !door.working {
+            return None;
+        }
+        door.letters.push(prompt.to_owned());
+        let report = if door.background {
+            "Its report will come as a note."
+        } else {
+            "Its answer is in the report of the call it works on."
+        };
+        Some(format!(
+            "Agent {} is still working and reads this before its next step. {report}",
+            self.id
+        ))
+    }
+}
+
+/// The agents that can be written to. They live as long as the program: the session file has what the
+/// screen shows of them, not what they read.
+#[derive(Default)]
+pub struct Helpers(Mutex<VecDeque<Arc<Helper>>>);
+
+impl Helpers {
+    fn get(&self, id: &str) -> Result<Arc<Helper>, String> {
+        let mut kept = self.0.lock().unwrap();
+        if let Some(at) = kept.iter().position(|helper| helper.id == id) {
+            let helper = kept.remove(at).expect("it was just found");
+            kept.push_back(Arc::clone(&helper));
+            return Ok(helper);
+        }
+        let known: Vec<&str> = kept.iter().map(|helper| helper.id.as_str()).collect();
+        let known = match known.as_slice() {
+            [] => "There is none now".to_owned(),
+            known => format!("There are {}", known.join(", ")),
+        };
+        Err(format!(
+            "there is no agent {id}. The last {} are kept, until the program ends. {known}; otherwise start a new one and tell it everything it needs",
+            tuning::KEPT_HELPERS
+        ))
+    }
+
+    fn keep(&self, helper: &Arc<Helper>) {
+        helper.named.store(true, Ordering::Relaxed);
+        let mut kept = self.0.lock().unwrap();
+        kept.push_back(Arc::clone(helper));
+        while kept.len() > tuning::KEPT_HELPERS {
+            let resting = |helper: &Arc<Helper>| !helper.door.lock().unwrap().working;
+            // The one just added does not work yet either, and is the last to go.
+            match kept.iter().position(resting) {
+                Some(at) if at + 1 < kept.len() => kept.remove(at),
+                _ => break,
+            };
+        }
+    }
+}
+
+async fn send_out(by: &Arc<Agent>, helper: Arc<Helper>, errand: Errand) -> Outcome {
     let session = &by.session;
-    let agent = errand.agent;
-    let choice = session.choice_of(
-        &by.choice(),
-        errand.model.as_deref(),
-        errand.effort.as_deref(),
-    );
+    {
+        let mut door = helper.door.lock().unwrap();
+        // Two calls of one reply may have found it at rest.
+        if door.working {
+            drop(door);
+            let told = helper.hand_over(&errand.prompt);
+            return Outcome::text(told.unwrap_or_default());
+        }
+        door.working = true;
+        door.background = errand.background;
+    }
     // A helper in the background outlives the call; otherwise it ends when the call is dropped.
     let cancel = CancellationToken::new();
     let guard = cancel.clone().drop_guard();
-    let beside = (!agent.omit_instructions).then(|| Mutex::new(session.extensions.beside()));
+    let definition = &helper.definition;
+    let answered = helper.memory.lock().unwrap().answered;
+    let again = !helper.transcript.lock().unwrap().history.is_empty();
     let child = Arc::new(Child {
         call: errand.id.clone(),
-        name: agent.name.clone(),
         description: errand.description,
         session: Arc::clone(session),
-        choice,
         background: errand.background,
-        steps: agent.max_turns.map(|most| most.max(1)),
-        beside,
-        memory: Arc::default(),
+        again,
+        last: definition.max_turns.map(|most| answered + most.max(1)),
+        helper: Arc::clone(&helper),
         inner: Mutex::new(Inner {
             state: "running",
             ..Inner::default()
         }),
     });
-    let system = SystemPrompt::task(&session.environment, &session.extensions, &agent);
-    let brought = Brought {
-        granted: errand.granted,
-        ..Brought::default()
-    };
     let hooks = session.extensions.hooks();
-    let helper = Arc::new(Agent {
+    let agent = Arc::new(Agent {
         session: Arc::clone(session),
         stage: child.clone(),
-        system: system.text(),
-        toolbox: session.toolbox().for_task(&agent),
-        memory: Arc::clone(&child.memory),
+        system: helper.system.clone(),
+        toolbox: session.toolbox().for_task(definition),
+        memory: Arc::clone(&helper.memory),
         check: Mutex::new(Check::new(false)),
         cancel: cancel.clone(),
         run_id: new_id(),
-        session_key: format!("{}-{}", session.id, new_id()),
-        hooks: if agent.hooks.is_empty() {
+        session_key: helper.session_key.clone(),
+        hooks: if definition.hooks.is_empty() {
             hooks
         } else {
-            hooks.with(&agent.hooks)
+            hooks.with(&definition.hooks)
         },
-        who: Some((errand.id.clone(), agent.name.clone())),
-        brought: Arc::new(Mutex::new(brought)),
-        mode: [by.mode, agent.permission_mode].into_iter().flatten().min(),
+        who: Some((errand.id.clone(), definition.name.clone())),
+        brought: Arc::clone(&helper.brought),
+        mode: [by.mode, definition.permission_mode]
+            .into_iter()
+            .flatten()
+            .min(),
         halted: OnceLock::new(),
         stopped: AtomicUsize::new(0),
         corrected: AtomicUsize::new(0),
         latest: Latest::default(),
-        definition: Some(agent),
+        definition: Some(definition.clone()),
     });
     child.changed("");
     let prompt = errand.prompt;
     let work = async move {
-        // Both are slow only where somebody configured something slow, and both end with the call.
-        let begun = begin(&helper, &prompt);
-        tokio::select! {
-            message = begun => helper.stage.append(Arc::new(message)),
-            () = helper.cancel.cancelled() => helper.stage.append(Arc::new(told(&prompt, &[]))),
+        // What its last errand left open when it was stopped.
+        for call in unanswered(&agent.stage.history()) {
+            let result = interrupted(&call.tool_call_id, INTERRUPTED);
+            agent.stage.append(result_message(result));
         }
-        let end = helper.run().await;
-        (child.report(end), child, helper)
+        // Both are slow only where somebody configured something slow, and both end with the call.
+        let begun = begin(&agent, &prompt, again);
+        tokio::select! {
+            message = begun => agent.stage.append(Arc::new(message)),
+            () = agent.cancel.cancelled() => agent.stage.append(Arc::new(told(&prompt, &[]))),
+        }
+        loop {
+            let end = agent.run().await;
+            if let Some(outcome) = child.report(end) {
+                return (outcome, child, agent);
+            }
+        }
     };
     if !errand.background {
-        let (outcome, _, helper) = work.await;
+        let (outcome, _, agent) = work.await;
         drop(guard);
         // A hook that ends the turn ends all of it.
-        if let Some(why) = helper.halted.get() {
+        if let Some(why) = agent.halted.get() {
             by.halt(why);
         }
         return outcome;
@@ -228,15 +383,17 @@ async fn send_out(by: &Arc<Agent>, errand: Errand) -> Outcome {
         );
         session.background_ended(&id, told);
     });
-    Outcome::text(
-        "Started. Its report will come as a note; go on with something else, or finish your answer if there is nothing.",
-    )
+    Outcome::text(format!(
+        "Started (agent_id: {}). Its report will come as a note; go on with something else, or finish your answer if there is nothing.",
+        helper.id
+    ))
 }
 
-/// The first message of a helper, with everything its definition and the hooks put before the task.
-async fn begin(helper: &Arc<Agent>, prompt: &str) -> Message {
+/// The message that begins an errand, with everything its definition and the hooks put before the
+/// first one. What was said then is still in its conversation when it is sent out `again`.
+async fn begin(helper: &Arc<Agent>, prompt: &str, again: bool) -> Message {
     let mut notes = Vec::new();
-    let definition = helper.definition.iter();
+    let definition = helper.definition.iter().filter(|_| !again);
     for name in definition.flat_map(|definition| &definition.skills) {
         let request = Expand {
             session_id: &helper.session_key,
@@ -256,7 +413,9 @@ async fn begin(helper: &Arc<Agent>, prompt: &str) -> Message {
     if helper.guard() == "plan" {
         notes.push(prompt::PLANS.to_owned());
     }
-    notes.extend(announced(&helper.deferred()));
+    if !again {
+        notes.extend(announced(&helper.deferred()));
+    }
     if let Some((id, agent)) = helper.who.clone() {
         let outcome = helper.hook(HookEvent::SubagentStart { id, agent }).await;
         notes.extend(outcome.context);
@@ -298,7 +457,6 @@ fn told(prompt: &str, notes: &[String]) -> Message {
 
 #[derive(Default)]
 struct Inner {
-    transcript: Transcript,
     state: &'static str,
     tool_calls: usize,
     tokens: i64,
@@ -311,41 +469,55 @@ struct Inner {
     closing: bool,
 }
 
-/// The conversation of a helper. It is not kept: the session file gets what the screen shows of it.
+/// A helper at work on one errand, as the screen shows it under the call that brought it. The
+/// conversation itself is the helper's; the session file gets what the screen shows.
 struct Child {
     call: String,
-    name: String,
     description: String,
     session: Arc<Session>,
-    choice: Choice,
     background: bool,
-    /// The most model requests its definition allows.
-    steps: Option<u64>,
-    /// What came with the files it touched; nothing for an agent that goes without instructions.
-    beside: Option<Mutex<Beside>>,
-    memory: Arc<Mutex<Memory>>,
+    /// It worked before, and goes on.
+    again: bool,
+    /// The count of answers at which its definition ends this errand.
+    last: Option<u64>,
+    helper: Arc<Helper>,
     inner: Mutex<Inner>,
 }
 
 impl Child {
     fn changed(&self, activity: &str) {
         let inner = self.inner.lock().unwrap();
-        let payload = json!({
-            "id": self.call, "name": self.name, "description": self.description,
+        let mut payload = json!({
+            "id": self.call, "name": self.helper.definition.name, "description": self.description,
             "state": inner.state, "tool_calls": inner.tool_calls, "tokens": inner.tokens,
             "activity": activity, "background": self.background,
         });
         drop(inner);
+        if self.helper.named.load(Ordering::Relaxed) {
+            payload["agent_id"] = json!(self.helper.id);
+        }
+        if self.again {
+            payload["again"] = json!(true);
+        }
         self.session.emit("subagent.changed", payload);
     }
 
-    fn report(&self, end: End) -> Outcome {
-        let answer = last_answer(&self.inner.lock().unwrap().transcript.history);
+    /// The end of the errand; nothing when a message came in the last moment and it has to go on.
+    fn report(&self, end: End) -> Option<Outcome> {
+        let unread = {
+            let mut door = self.helper.door.lock().unwrap();
+            if end == End::Completed && !door.letters.is_empty() {
+                return None;
+            }
+            door.working = false;
+            std::mem::take(&mut door.letters).len()
+        };
+        let answer = last_answer(&self.history());
         let so_far = |why: &str| {
             let answer = answer.as_deref().unwrap_or("(nothing was said)");
             Outcome::error(format!("{why} Its last words:\n\n{answer}"))
         };
-        let (state, outcome) = match end {
+        let (state, mut outcome) = match end {
             End::Completed => match &answer {
                 Some(answer) => ("done", Outcome::text(answer.clone())),
                 None => (
@@ -366,9 +538,18 @@ impl Child {
             ),
             End::Failed(problem) => ("failed", so_far(&format!("The helper failed: {problem}."))),
         };
+        if unread > 0 {
+            outcome
+                .text
+                .push_str("\n\nIt ended before it read your last message.");
+        }
+        if self.helper.named.load(Ordering::Relaxed) {
+            let id = &self.helper.id;
+            outcome.text.push_str(&format!("\n\n(agent_id: {id})"));
+        }
         self.inner.lock().unwrap().state = state;
         self.changed("");
-        outcome
+        Some(outcome)
     }
 
     fn show(&self, event: Event, kept: Event) {
@@ -384,7 +565,16 @@ impl Drop for Child {
         if inner.state != "running" {
             return;
         }
+        if self.helper.named.load(Ordering::Relaxed) {
+            // The call itself has no result that could say so.
+            self.session.remark(format!(
+                "Your agent {:?} was stopped. It can go on with what it knows (agent_id: {}).",
+                self.description, self.helper.id
+            ));
+        }
         inner.state = "stopped";
+        // What was sent to it belonged to the turn that was stopped.
+        *self.helper.door.lock().unwrap() = Door::default();
         for (id, name) in std::mem::take(&mut inner.open) {
             let outcome = Outcome::error(INTERRUPTED);
             let finished = Finished {
@@ -409,15 +599,15 @@ impl Stage for Child {
     }
 
     fn choice(&self) -> Choice {
-        self.choice.clone()
+        self.helper.choice.clone()
     }
 
     fn history(&self) -> Messages {
-        self.inner.lock().unwrap().transcript.history.clone()
+        self.helper.transcript.lock().unwrap().history.clone()
     }
 
     fn record(&self, record: Record) {
-        self.inner.lock().unwrap().transcript.apply(&record);
+        self.helper.transcript.lock().unwrap().apply(&record);
     }
 
     fn append(&self, message: Arc<Message>) {
@@ -444,7 +634,7 @@ impl Stage for Child {
                 prompt: None,
                 message,
             };
-            for mut event in inner.transcript.apply(&record) {
+            for mut event in self.helper.transcript.lock().unwrap().apply(&record) {
                 let id = event.payload["id"].as_str().unwrap_or_default().to_owned();
                 // A call that was refused before it began has only this.
                 if event.kind == "tool.finished"
@@ -510,28 +700,36 @@ impl Stage for Child {
     }
 
     fn waiting(&self) -> Option<Cut> {
-        let answered = self.memory.lock().unwrap().answered;
+        let answered = self.helper.memory.lock().unwrap().answered;
         // The session's money is the helper's too; its other limits reach it through the main turn.
-        if self.session.spent_out() || self.steps.is_some_and(|most| answered >= most) {
+        if self.session.spent_out() || self.last.is_some_and(|last| answered >= last) {
             return Some(Cut::Limit);
         }
-        let last = self.steps.is_some_and(|most| answered + 1 == most);
+        let last = self.last.is_some_and(|last| answered + 1 == last);
         let inner = self.inner.lock().unwrap();
-        (last && !inner.closing || !inner.notes.is_empty()).then_some(Cut::Place)
+        (last && !inner.closing || !inner.notes.is_empty() || self.more()).then_some(Cut::Place)
+    }
+
+    fn more(&self) -> bool {
+        !self.helper.door.lock().unwrap().letters.is_empty()
     }
 
     fn place(&self) {
-        let answered = self.memory.lock().unwrap().answered;
+        let answered = self.helper.memory.lock().unwrap().answered;
         let mut notes = {
             let mut inner = self.inner.lock().unwrap();
             std::mem::take(&mut inner.notes)
         };
-        if self.steps.is_some_and(|most| answered + 1 == most) && !self.closing() {
+        if self.last.is_some_and(|last| answered + 1 == last) && !self.closing() {
             self.inner.lock().unwrap().closing = true;
             let limit = "The limit on the number of steps is reached";
             notes.push(prompt::LAST_ANSWER.trim().replace("{limit}", limit));
         }
-        if !notes.is_empty() {
+        let letters = std::mem::take(&mut self.helper.door.lock().unwrap().letters);
+        if !letters.is_empty() {
+            let message = told(&letters.join("\n\n"), &notes);
+            self.append(Arc::new(message));
+        } else if !notes.is_empty() {
             let note = prompt::note(&notes.join("\n\n"));
             self.append(Arc::new(user_message(note)));
         }
@@ -542,7 +740,7 @@ impl Stage for Child {
     }
 
     fn touched(&self, path: &Path) {
-        let beside = self.beside.as_ref();
+        let beside = self.helper.beside.as_ref();
         let text = beside.and_then(|beside| beside.lock().unwrap().touched(path));
         if let Some(text) = text {
             self.note(text);

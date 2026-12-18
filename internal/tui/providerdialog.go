@@ -101,9 +101,9 @@ func (d *providerDialog) about(m *Model, p ProviderInfo) []string {
 	switch {
 	case p.KeyURL == "":
 	case p.SignsIn:
-		out = append(out, t.Dim().Render("What is left of it: ")+d.link(m, p.KeyURL))
+		out = append(out, t.Dim().Render("What is left of it: ")+m.link(p.KeyURL))
 	case !p.Ready:
-		out = append(out, t.Dim().Render("Get a key at ")+d.link(m, p.KeyURL))
+		out = append(out, t.Dim().Render("Get a key at ")+m.link(p.KeyURL))
 	}
 	return append(out, d.trouble(m)...)
 }
@@ -118,7 +118,8 @@ func (d *providerDialog) trouble(m *Model) []string {
 	return out
 }
 
-func (d *providerDialog) link(m *Model, url string) string {
+// link is an address that can be clicked on.
+func (m *Model) link(url string) string {
 	t := m.theme
 	return ansi.SetHyperlink(url) + t.Fg(t.Palette.Suggestion).Underline(true).Render(url) + ansi.ResetHyperlink()
 }
@@ -174,7 +175,7 @@ func (d *providerDialog) form(m *Model) []string {
 			say(p.Note)
 		}
 		if p.KeyURL != "" {
-			body = append(body, t.Dim().Render("Get a key at ")+d.link(m, p.KeyURL))
+			body = append(body, t.Dim().Render("Get a key at ")+m.link(p.KeyURL))
 		}
 	case asksAddress:
 		title, empty = p.Label, "http://127.0.0.1:8000/v1"

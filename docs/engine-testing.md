@@ -39,7 +39,7 @@ A reply:
 | Field | Meaning |
 |---|---|
 | `thinking`, `text` | streamed word by word, the thinking first |
-| `tools` | `[{name, input, id?}]`, the calls the reply ends with |
+| `tools` | `[{name, input, id?}]`, the calls the reply ends with. An `agent_id` of `"$agent"` in the input of `Task` is the agent the conversation spoke of last |
 | `delay_ms`, `pause_ms` | a wait before the first word, and one before every word |
 | `error` | `{reason, message, retry_after_seconds?, after_text?}`: the request fails, before anything is said or, with `after_text`, after the text. `rate_limit`, `timeout`, `overloaded`, `server_error` and `connection` are tried again; `auth`, `billing`, `model_not_found`, `format_error` are not; `context_overflow` makes the engine summarise |
 | `usage` | `{input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens}`, where `input_tokens` is the whole prompt. Without it the tokens are counted, four characters each, and what repeats the beginning of the request before is counted as read from the cache |

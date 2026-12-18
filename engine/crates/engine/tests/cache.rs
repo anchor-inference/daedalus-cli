@@ -132,7 +132,8 @@ fn a_summary_is_asked_for_with_the_bytes_of_the_last_request() {
     let script = json!({"replies": {
         "main": [
             {"text": "Read.", "tools": [{"name": "Read", "input": {"path": "a"}}]},
-            {"text": "Good."}, {"text": "Going on."}, {"text": "And on."}],
+            // Longer than what is kept word for word of so short a conversation.
+            {"text": "Good. ".repeat(100)}, {"text": "Going on."}, {"text": "And on."}],
         "compact": [{"text": "SUMMARY: all is well"}],
     }});
     let mut client = Client::start(dir.path(), script);
@@ -239,9 +240,18 @@ fn the_beginning_of_every_conversation_is_small() {
     let tools = request["tools"].to_string().len() / 4;
     let messages = request["messages"].to_string().len() / 4;
     println!("{names:?}: about {tools} tokens; system prompt and first message: about {messages}");
-    assert_eq!(names, ["AskUser", "Task", "TodoWrite", "WebFetch"]);
+    let own = [
+        "AskUser",
+        "CallTool",
+        "Task",
+        "TodoWrite",
+        "WebFetch",
+        "WebSearch",
+    ];
+    assert_eq!(names, own);
     assert!(
-        tools < 1_600,
+        // `CallTool` is in every list and takes 130 of them; every tool behind it costs one line.
+        tools < 1_700,
         "the engine's tools take about {tools} tokens"
     );
     assert!(

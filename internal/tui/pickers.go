@@ -117,7 +117,7 @@ type pickItem struct {
 	detail string
 	value  any
 	right  string
-	// second is a dim row under the label.
+	// second is a dim row under the label, or several.
 	second string
 	// group is a heading drawn above the first row of it.
 	group string
@@ -156,6 +156,10 @@ type picker struct {
 	loaded func(m *Model, p *picker, data any)
 	// closed runs when the list is left without a choice.
 	closed func(m *Model) tea.Cmd
+	// changed is called when the search has changed: more may be found elsewhere.
+	changed func(m *Model) tea.Cmd
+	// searching is true while that is looked for.
+	searching bool
 	// typing is true while extra reads a line of text, so that no other key is taken.
 	typing bool
 	// pasted receives what is pasted while typing is true.
@@ -164,18 +168,32 @@ type picker struct {
 
 func (p *picker) visible() []int {
 	var out []int
-	words := strings.Fields(strings.ToLower(p.filter))
-next:
 	for i, item := range p.items {
-		text := strings.ToLower(item.label + " " + item.detail + " " + item.second + " " + item.group + " " + item.find)
-		for _, w := range words {
-			if !strings.Contains(text, w) {
-				continue next
-			}
+		if item.fits(p.filter) {
+			out = append(out, i)
 		}
-		out = append(out, i)
 	}
 	return out
+}
+
+// fits reports whether every word of a search stands in the item.
+func (item pickItem) fits(filter string) bool {
+	text := strings.ToLower(item.label + " " + item.detail + " " + item.second + " " + item.group + " " + item.find)
+	for _, w := range strings.Fields(strings.ToLower(filter)) {
+		if !strings.Contains(text, w) {
+			return false
+		}
+	}
+	return true
+}
+
+// search changes what is searched for.
+func (p *picker) search(m *Model, filter string) tea.Cmd {
+	p.filter, p.cursor = filter, 0
+	if p.changed == nil {
+		return nil
+	}
+	return p.changed(m)
 }
 
 func (p *picker) current() *pickItem {
@@ -225,6 +243,8 @@ func (p *picker) body(m *Model) ([]string, string) {
 		return body, "esc to close"
 	case len(p.items) == 0:
 		return append(body, t.Dim().Render(firstOf(p.empty, "Nothing here yet"))), hint
+	case len(visible) == 0 && p.searching:
+		return append(body, t.Dim().Render("Searching"+t.Glyphs.Ellipsis)), hint
 	case len(visible) == 0:
 		return append(body, t.Dim().Render("Nothing matches")), hint
 	}
@@ -281,7 +301,9 @@ func (p *picker) body(m *Model) ([]string, string) {
 		}
 		out = append(out, line)
 		if item.second != "" {
-			out = append(out, "  "+t.Dim().Render(ansi.Truncate(item.second, max(inner-2, 4), t.Glyphs.Ellipsis)))
+			for _, line := range strings.Split(item.second, "\n") {
+				out = append(out, "  "+t.Dim().Render(ansi.Truncate(line, max(inner-2, 4), t.Glyphs.Ellipsis)))
+			}
 		}
 		return out
 	}
@@ -369,11 +391,9 @@ func (p *picker) key(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 		}
 	case k == "backspace" && p.filter != "":
 		r := []rune(p.filter)
-		p.filter = string(r[:len(r)-1])
-		p.cursor = 0
+		return p.search(m, string(r[:len(r)-1]))
 	case typed:
-		p.filter += msg.Text
-		p.cursor = 0
+		return p.search(m, p.filter+msg.Text)
 	default:
 		if i, ok := digit(msg); ok && i < len(p.visible()) && p.choose != nil {
 			p.cursor = i
@@ -414,6 +434,8 @@ func (p *picker) paste(s string) {
 
 // panel is something to read: the status, the usage, the help. Esc or enter closes it.
 type panel struct {
+	// back is the dialog it was opened from, which esc shows again.
+	back    dialog
 	title   string
 	lines   func(m *Model) []string
 	loading bool
@@ -444,6 +466,9 @@ func (p *panel) body(m *Model) ([]string, string) {
 	}
 	rows := p.lines(m)
 	hint := "esc to close"
+	if p.back != nil {
+		hint = "esc to go back"
+	}
 	if p.footer != "" {
 		hint = p.footer + " " + t.Glyphs.Separator + " " + hint
 	}
@@ -493,6 +518,10 @@ func (p *panel) key(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 }
 
 func (p *panel) cancel(m *Model) tea.Cmd {
+	if p.back != nil {
+		m.dialog = p.back
+		return nil
+	}
 	m.closeDialog()
 	return nil
 }

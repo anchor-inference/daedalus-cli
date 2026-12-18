@@ -65,6 +65,25 @@ pub const SUGGESTION_OUTPUT_TOKENS: [i64; 2] = [300, 25];
 /// Anything longer is no prompt somebody would have typed.
 pub const SUGGESTION_CHARS: usize = 120;
 
+/// Agents of one conversation that can still be written to. Each keeps all it has read in memory.
+pub const KEPT_HELPERS: usize = 20;
+
+/// Session files that are searched before it is asked for the first time whether that is enough.
+pub const SEARCH_FILES: usize = 32;
+/// What a search shows of one conversation.
+pub const SEARCH_PIECES: usize = 3;
+pub const SEARCH_PIECE_CHARS: usize = 240;
+/// What is read of a past conversation at once, and of one message among several.
+pub const READ_CHARS: usize = 24_000;
+pub const READ_MESSAGE_CHARS: usize = 3_000;
+
+/// Side questions one conversation may have waiting, and how long each part of one may be.
+pub const OPEN_QUESTIONS: usize = 6;
+pub const QUESTION_CHARS: usize = 600;
+pub const QUESTION_WHY_CHARS: usize = 1_500;
+pub const QUESTION_OPTIONS: usize = 6;
+pub const QUESTION_OPTION_CHARS: usize = 120;
+
 /// What one goal may use before it pauses, where the person set nothing else: turns, minutes, dollars,
 /// and turns in a row that called no tool. Twenty turns are a long afternoon's work for one goal; one
 /// still going after them is more often going in circles than nearly there. An agent that only talks

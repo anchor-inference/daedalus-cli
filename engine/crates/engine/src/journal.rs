@@ -2,10 +2,15 @@
 //!
 //! A line that a crash cut is dropped when the file is opened, and the file is cut back to the last
 //! whole line before anything is added, or the next line would be glued to the torn one.
+//!
+//! A conversation belongs to one process at a time, the one that holds the lock of its file. Beside it
+//! that process writes `<id>.holder`, which says who it is. The lock alone decides: a holder file that
+//! a killed process left behind means nothing.
 
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
@@ -13,6 +18,23 @@ use serde::{Deserialize, Serialize};
 use crate::protocol::{Problem, Reason};
 use crate::transcript::{Header, Prompt, Record, Transcript};
 use crate::usage::Spent;
+
+/// Who speaks to this engine, as the one who is refused a session reads it.
+static CLIENT: OnceLock<Client> = OnceLock::new();
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Client {
+    /// `dae`, or what a person calls a run nobody sits at.
+    pub name: String,
+    pub pid: u32,
+    since: i64,
+}
+
+/// An engine has one client for all its life.
+pub fn introduce(client: Client) {
+    let _ = CLIENT.set(client);
+}
 
 pub struct Journal {
     path: PathBuf,
@@ -120,10 +142,17 @@ impl Journal {
             .map_err(|error| failed(&copy, &error))
     }
 
+    /// Remove a session nobody has open: whoever has would go on writing into a file that is gone.
     pub fn delete(data_dir: &Path, id: &str) -> Result<(), Problem> {
         let path = find(data_dir, id)?;
+        let mut options = OpenOptions::new();
+        options.read(true).append(true);
+        let held = hold(&mut options, &path)?;
+        let _ = std::fs::remove_file(holder_of(&path));
         let _ = std::fs::remove_dir_all(path.with_extension("files"));
-        std::fs::remove_file(&path).map_err(|error| failed(&path, &error))
+        let removed = std::fs::remove_file(&path).map_err(|error| failed(&path, &error));
+        drop(held);
+        removed
     }
 
     /// Add one record to a session that is not open here.
@@ -133,8 +162,30 @@ impl Journal {
     }
 }
 
+/// The first line of a session file.
+pub fn header(file: &[u8]) -> Option<Header> {
+    let line = file.split(|byte| *byte == b'\n').next()?;
+    match serde_json::from_slice(line).ok()? {
+        Record::Session(header) => Some(header),
+        _ => None,
+    }
+}
+
+impl Drop for Journal {
+    fn drop(&mut self) {
+        // Before the lock goes with the file: afterwards it may be another's.
+        if self.file.is_some() {
+            let _ = std::fs::remove_file(holder_of(&self.path));
+        }
+    }
+}
+
+fn holder_of(path: &Path) -> PathBuf {
+    path.with_extension("holder")
+}
+
 /// The conversation a file holds, and where its last whole line ends.
-fn transcript(file: &File, path: &Path) -> Result<(Transcript, u64), Problem> {
+pub fn transcript(file: impl Read, path: &Path) -> Result<(Transcript, u64), Problem> {
     let mut transcript = Transcript::default();
     let whole = read(file, path, |line| {
         match serde_json::from_slice::<Record>(line) {
@@ -152,33 +203,48 @@ fn transcript(file: &File, path: &Path) -> Result<(Transcript, u64), Problem> {
 }
 
 /// Call `take` with every whole line, and give back where the last one ends.
-fn read(file: &File, path: &Path, mut take: impl FnMut(&[u8])) -> Result<u64, Problem> {
+fn read(file: impl Read, path: &Path, mut take: impl FnMut(&[u8])) -> Result<u64, Problem> {
     let mut reader = BufReader::with_capacity(256 << 10, file);
     let mut whole = 0;
     let mut line = Vec::new();
-    let result = reader.seek(SeekFrom::Start(0)).and_then(|_| {
-        loop {
-            line.clear();
-            let length = reader.read_until(b'\n', &mut line)?;
-            if line.pop() != Some(b'\n') {
-                return Ok(());
-            }
-            whole += length as u64;
-            take(&line);
+    loop {
+        line.clear();
+        let length = reader.read_until(b'\n', &mut line);
+        let length = length.map_err(|error| failed(path, &error))?;
+        if line.pop() != Some(b'\n') {
+            return Ok(whole);
         }
-    });
-    result.map_err(|error| failed(path, &error))?;
-    Ok(whole)
+        whole += length as u64;
+        take(&line);
+    }
 }
 
 /// Open a session file to add to it, alone: two processes adding to one conversation would weave two
 /// histories into one. Others may still read it.
-#[cfg(unix)]
 fn hold(options: &mut OpenOptions, path: &Path) -> Result<File, Problem> {
+    let file = lock(options, path)?;
+    if let Some(client) = CLIENT.get() {
+        let holder = Client {
+            since: crate::protocol::now_ms(),
+            ..client.clone()
+        };
+        // Only a name for an error message: the session opens without it.
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        private(&mut options);
+        let _ = options
+            .open(holder_of(path))
+            .and_then(|mut file| file.write_all(&serde_json::to_vec(&holder).unwrap_or_default()));
+    }
+    Ok(file)
+}
+
+#[cfg(unix)]
+fn lock(options: &mut OpenOptions, path: &Path) -> Result<File, Problem> {
     let file = options.open(path).map_err(|error| failed(path, &error))?;
     match file.try_lock() {
         Ok(()) => Ok(file),
-        Err(std::fs::TryLockError::WouldBlock) => Err(busy()),
+        Err(std::fs::TryLockError::WouldBlock) => Err(busy(path)),
         Err(std::fs::TryLockError::Error(error)) => Err(failed(path, &error)),
     }
 }
@@ -187,7 +253,7 @@ fn hold(options: &mut OpenOptions, path: &Path) -> Result<File, Problem> {
 /// session; a file that is not shared for writing does not. A file opened to append could not be cut
 /// there, so it is opened to write, and the one who holds it stays at its end.
 #[cfg(windows)]
-fn hold(options: &mut OpenOptions, path: &Path) -> Result<File, Problem> {
+fn lock(options: &mut OpenOptions, path: &Path) -> Result<File, Problem> {
     use std::os::windows::fs::OpenOptionsExt;
     const GENERIC_READ_WRITE: u32 = 0xC000_0000;
     const SHARE_READ_DELETE: u32 = 0x1 | 0x4;
@@ -197,13 +263,29 @@ fn hold(options: &mut OpenOptions, path: &Path) -> Result<File, Problem> {
         .share_mode(SHARE_READ_DELETE)
         .open(path)
         .map_err(|error| match error.raw_os_error() {
-            Some(SHARING_VIOLATION) => busy(),
+            Some(SHARING_VIOLATION) => busy(path),
             _ => failed(path, &error),
         })
 }
 
-fn busy() -> Problem {
-    Problem::new(Reason::Busy, "this session is open in another dae")
+fn busy(path: &Path) -> Problem {
+    let holder = std::fs::read(holder_of(path)).ok();
+    let holder = holder.and_then(|raw| serde_json::from_slice::<Client>(&raw).ok());
+    let holder = holder.filter(|holder| holder.pid != 0).unwrap_or_default();
+    let who = match holder.name.as_str() {
+        "" | "dae" => "another dae",
+        name => name,
+    };
+    let mut message = format!("this session is open in {who}");
+    if let Ok(since) = jiff::Timestamp::from_millisecond(holder.since)
+        && holder.pid != 0
+    {
+        let since = since.to_zoned(jiff::tz::TimeZone::system());
+        let today = since.date() == jiff::Zoned::now().date();
+        let since = since.strftime(if today { "%H:%M" } else { "%F %H:%M" });
+        message += &format!(" (process {}, since {since})", holder.pid);
+    }
+    Problem::new(Reason::Busy, message)
 }
 
 fn failed(path: &Path, error: &std::io::Error) -> Problem {
@@ -289,13 +371,13 @@ pub struct Entry {
     pub cost_usd: f64,
 }
 
-/// The sessions on disk, newest first; `limit` counts after the filters.
-pub fn list(data_dir: &Path, cwd: Option<&str>, query: &str, limit: usize) -> Vec<Entry> {
-    let mut files: Vec<(i64, PathBuf)> = Vec::new();
-    let places = match cwd {
-        Some(cwd) => vec![folder(data_dir, cwd)],
-        None => folders(data_dir),
-    };
+/// Every session file with the time it changed last, newest first.
+pub fn files(data_dir: &Path) -> Vec<(i64, PathBuf)> {
+    files_in(&folders(data_dir))
+}
+
+fn files_in(places: &[PathBuf]) -> Vec<(i64, PathBuf)> {
+    let mut files = Vec::new();
     for entry in places
         .iter()
         .flat_map(std::fs::read_dir)
@@ -312,6 +394,15 @@ pub fn list(data_dir: &Path, cwd: Option<&str>, query: &str, limit: usize) -> Ve
         }
     }
     files.sort_by(|a, b| b.cmp(a));
+    files
+}
+
+/// The sessions on disk, newest first; `limit` counts after the filters.
+pub fn list(data_dir: &Path, cwd: Option<&str>, query: &str, limit: usize) -> Vec<Entry> {
+    let places = match cwd {
+        Some(cwd) => vec![folder(data_dir, cwd)],
+        None => folders(data_dir),
+    };
     let query = query.to_lowercase();
     let wanted = |entry: &Entry| {
         cwd.is_none_or(|cwd| entry.cwd == cwd)
@@ -320,7 +411,7 @@ pub fn list(data_dir: &Path, cwd: Option<&str>, query: &str, limit: usize) -> Ve
                 || entry.last_prompt.to_lowercase().contains(&query)
                 || entry.cwd.to_lowercase().contains(&query))
     };
-    files
+    files_in(&places)
         .into_iter()
         .filter_map(|(updated_at, path)| glance(&path, updated_at))
         .filter(wanted)

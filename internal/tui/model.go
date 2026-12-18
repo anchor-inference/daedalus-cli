@@ -59,6 +59,8 @@ type Options struct {
 	// Command is what this program is started as. With it, leaving says how to come back to the
 	// session.
 	Command string
+	// Background is the background service, nil where the agent runs elsewhere.
+	Background Background
 }
 
 // Run shows the interface until the person exits.
@@ -150,6 +152,7 @@ type Model struct {
 	usage    Usage
 	queue    []QueuedMessage
 	todos    []Todo
+	asides   sideQuestions
 	showTodo bool
 	guard    Guard
 	jobs     []Job
@@ -575,6 +578,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.commit()
 	case thenMsg:
 		return m, msg(m)
+	case agentMsg:
+		return m, m.askAgent(msg)
 	case loadMsg:
 		asker := m.dialog
 		return m, func() tea.Msg {
@@ -659,6 +664,7 @@ func (m *Model) loadSession(session Session) {
 	m.usage = session.Usage
 	m.queue = session.Queue
 	m.todos = session.Todos
+	m.asides.items = session.Questions
 	m.jobs = session.Jobs
 	m.goal, m.lateGoalNotes = session.Goal, nil
 	m.touchHeader()
@@ -676,6 +682,7 @@ func (m *Model) resetTranscript() {
 	m.committed = 0
 	m.port, m.unseen = viewport{follow: true}, 0
 	m.todos, m.queue = nil, nil
+	m.asides = sideQuestions{}
 	m.running, m.retry = false, nil
 	m.appendBlock(&block{kind: blockWelcome})
 }

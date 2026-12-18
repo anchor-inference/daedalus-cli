@@ -15,6 +15,9 @@ one; `/login` and `/logout` do the same in a conversation, and `/doctor` shows t
 Then it asks whether the standard settings will do, or you choose what is on and what is installed. `dae setup`
 asks both again, and [`/components`](components.md) changes the second at any time.
 
+The agent searches the web without a key. `/websearch` adds services, puts them in order and tries them:
+[the web](web.md).
+
 In a folder you have not used before it asks whether you trust the project. Until you do, the project's
 own settings can only narrow what is allowed: its allow rules, hooks, variables and MCP servers are left
 out. `-p` never asks; it goes on without them and says so.
@@ -36,6 +39,21 @@ was, so `/rewind` can take back the conversation, the files, or both, or put a s
 was said before a prompt, or from it on. Text under the mouse that unfolds is underlined: a click shows the
 rest. A file somebody else has changed since is left alone and named. What a shell command changed is not covered: that is what git is for.
 
+The agent leaves small questions that can wait and works on; `/questions` answers them. [More](questions.md).
+
+`/resume` lists the conversations of this folder, and with ctrl+a those of every folder. What you type is
+looked for in the titles and in all that was said and done: every word must occur, in any order, and
+`"words in quotes"` stand together. `dae sessions --search "retry header" --all` does the same in a shell. The
+agent can do it too, when you speak of earlier work: it searches all conversations, with the folder and the
+days as limits, and reads around what it found. It can also read the part of the present conversation that a
+summary has replaced. What looks like a key is cut out of what it gets to see there.
+
+A piece of work can go to a subagent, which starts with an empty memory and ends with a report. The agent can
+write to it again: it goes on with all it has read, and one that still works in the background reads the
+message at its next step. On the screen that is a call of its own, marked *continued*. The last twenty can
+be written to, until `dae` ends. `quick` is a subagent for one question on the small model: to sum up or check
+a text or a file. `/agents` lists them all.
+
 `/goal <text>` lets the agent work turn after turn until something is reached: [goals](goal.md).
 
 `dae -w [name]` works in a git worktree: the last commit once more in a folder of its own, under the
@@ -44,6 +62,9 @@ worktree without changes is removed, and one with files changed or commits of it
 `dae -w` with the same name goes on in it.
 
 If the engine dies, the conversation goes on with your next message.
+
+Programs that stay after the conversation, prompts at a set time (`/schedule`) and prompts that repeat (`/loop`)
+are described in [In the background](background.md).
 
 ## Files and variables
 

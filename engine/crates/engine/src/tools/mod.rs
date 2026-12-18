@@ -6,6 +6,8 @@ mod client;
 pub mod dispatch;
 mod extension;
 pub mod form;
+pub mod history;
+pub mod questions;
 pub mod task;
 pub mod todo;
 
@@ -96,6 +98,20 @@ pub trait Hand: Send + Sync {
     async fn call(&self, call: Call) -> Outcome;
 }
 
+/// What only the main agent has: helpers of its own, the person to ask, a plan to show.
+const MAIN_ONLY: [&str; 5] = [
+    task::NAME,
+    ask::NAME,
+    todo::NAME,
+    questions::ASK,
+    questions::DROP,
+];
+
+/// Whether a subagent may have the tool, where its definition admits it.
+pub fn for_helpers(name: &str) -> bool {
+    !MAIN_ONLY.contains(&name)
+}
+
 /// The tools of one session, by name as the core sends them: they are the beginning of the prompt a
 /// provider caches, so their order must never change.
 #[derive(Clone, Default)]
@@ -131,7 +147,6 @@ impl Toolbox {
 
     /// The tools a subagent gets: no helpers of its own, nobody to ask, no plan to show.
     pub fn for_task(&self, agent: &AgentDefinition) -> Self {
-        const MAIN_ONLY: [&str; 3] = [task::NAME, ask::NAME, todo::NAME];
         // The two ways to the tools outside the list, for an agent that may use some of them.
         let reaches = agent.tools.as_ref().is_none_or(|tools| {
             let mut tools = tools.iter();
@@ -141,7 +156,7 @@ impl Toolbox {
             let name = hand.definition().name.as_str();
             match name {
                 call_tool::NAME | "ToolSearch" => reaches,
-                _ => !MAIN_ONLY.contains(&name) && agent.admits(name),
+                _ => for_helpers(name) && agent.admits(name),
             }
         });
         Self::new(hands.cloned().collect())

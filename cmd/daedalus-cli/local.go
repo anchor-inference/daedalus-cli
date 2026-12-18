@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -24,7 +25,9 @@ import (
 	"github.com/anchor-inference/daedalus-cli/internal/features"
 	"github.com/anchor-inference/daedalus-cli/internal/local"
 	"github.com/anchor-inference/daedalus-cli/internal/permission"
+	"github.com/anchor-inference/daedalus-cli/internal/schedules"
 	"github.com/anchor-inference/daedalus-cli/internal/secrets"
+	"github.com/anchor-inference/daedalus-cli/internal/service"
 	"github.com/anchor-inference/daedalus-cli/internal/settings"
 	"github.com/anchor-inference/daedalus-cli/internal/tether"
 	"github.com/anchor-inference/daedalus-cli/internal/tui"
@@ -37,6 +40,8 @@ type session struct {
 	// local is the same backend when the agent runs on this machine.
 	local *local.Backend
 	end   func()
+	// background is the service and the loops of an agent on this machine.
+	background *background
 	// tree is the worktree it runs in, nil without one.
 	tree *worktree
 	// remote is --remote-control with its name, nil without it; globals say where to connect.
@@ -254,6 +259,9 @@ func openLocal(ctx context.Context, c *chat, t terminal) (*session, error) {
 		}
 		o.Mode = &mode
 	}
+	// What the service says to a run of a schedule is not for the commands of the run.
+	o.Called, c.display = os.Getenv(schedules.EnvCalled), os.Getenv(schedules.EnvDisplay)
+	_, _ = os.Unsetenv(schedules.EnvCalled), os.Unsetenv(schedules.EnvDisplay)
 	o.AppendSystemPrompt = c.system
 	if c.systemFile != "" {
 		raw, err := os.ReadFile(c.systemFile)
@@ -316,7 +324,8 @@ func openLocal(ctx context.Context, c *chat, t terminal) (*session, error) {
 	if err != nil {
 		return failed(err)
 	}
-	s := &session{Backend: b, local: b, cwd: o.Cwd, guard: b.GuardName(), end: b.Close, tree: tree}
+	s := &session{Backend: b, local: b, cwd: o.Cwd, guard: b.GuardName(), end: b.Close, tree: tree,
+		background: newBackground(service.NewClient(o.ConfigDir, o.DataDir, version), o.Features, b)}
 	if err := firstRun(ctx, &t, b, o, c); err != nil {
 		b.Close()
 		return failed(err)
@@ -710,25 +719,29 @@ func openBackend() (*local.Backend, error) {
 	return local.New(o)
 }
 
-func localSessions(ctx context.Context, limit int, all bool, stdout, stderr io.Writer) int {
+func localSessions(ctx context.Context, limit int, all bool, search string, stdout, stderr io.Writer) int {
 	b, err := openBackend()
 	if err != nil {
 		return fail(stderr, err)
 	}
 	defer b.Close()
-	list := b.Sessions
-	if all {
-		list = b.AllSessions
-	}
-	rows, err := list(ctx, limit)
+	rows, err := b.SearchSessions(ctx, search, all, limit)
 	if err != nil {
 		return fail(stderr, err)
 	}
 	if len(rows) == 0 {
-		fmt.Fprintln(stdout, "There is no conversation yet.")
+		switch {
+		case search == "":
+			fmt.Fprintln(stdout, "There is no conversation yet.")
+		case all:
+			fmt.Fprintln(stdout, "No conversation has all these words.")
+		default:
+			fmt.Fprintln(stdout, "No conversation of this folder has all these words; --all looks in every folder.")
+		}
 		return 0
 	}
-	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+	var table bytes.Buffer
+	w := tabwriter.NewWriter(&table, 0, 0, 2, ' ', 0)
 	fmt.Fprint(w, "ID\tWHEN\tMESSAGES\tCOST\tTITLE")
 	if all {
 		fmt.Fprint(w, "\tFOLDER")
@@ -742,6 +755,13 @@ func localSessions(ctx context.Context, limit int, all bool, stdout, stderr io.W
 		fmt.Fprintln(w)
 	}
 	w.Flush()
+	// The place that fits goes under its row: in the table it would push the columns apart.
+	for i, line := range strings.Split(strings.TrimSuffix(table.String(), "\n"), "\n") {
+		fmt.Fprintln(stdout, line)
+		if i > 0 && rows[i-1].Said != "" {
+			fmt.Fprintln(stdout, "    "+rows[i-1].Said)
+		}
+	}
 	return 0
 }
 

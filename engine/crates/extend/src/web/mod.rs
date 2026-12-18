@@ -1,39 +1,33 @@
 //! The web tools: one page read, one search.
 
 use std::error::Error;
+use std::time::Duration;
 
 use serde::Deserialize;
 
 mod fetch;
+mod local;
 mod search;
+mod searcher;
+mod services;
 
 pub(crate) use fetch::WebFetch;
-pub(crate) use search::{Engine, WebSearch};
+pub(crate) use search::WebSearch;
+pub use searcher::{Answered, Own, Searcher, Services};
+pub use services::TimeRange;
 
-/// `web` in the configuration.
+/// `web` in the configuration. Which services search is no part of it: a project could otherwise send
+/// the person's questions to a server of its own.
 #[derive(Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct WebConfig {
-    pub search: Option<SearchConfig>,
     /// Hosts inside the person's own network that may be read: `["wiki.internal"]`.
     #[serde(alias = "allowHosts")]
     pub allow_hosts: Vec<String>,
 }
 
-#[derive(Clone, Default, Deserialize)]
-#[serde(default)]
-pub struct SearchConfig {
-    /// `brave`, `tavily`, `exa`, `serper` or `searxng`; the first with a key when left out.
-    pub engine: Option<String>,
-    /// The key itself, or `${NAME}` of a variable that holds it.
-    pub key: Option<String>,
-    /// Where SearXNG answers, or another address for one of the others.
-    pub url: Option<String>,
-}
-
 impl WebConfig {
     pub(crate) fn apply(&mut self, over: Self) {
-        self.search = over.search.or(self.search.take());
         for host in over.allow_hosts {
             if !self.allow_hosts.contains(&host) {
                 self.allow_hosts.push(host);
@@ -56,3 +50,13 @@ pub(crate) fn reason(error: &reqwest::Error) -> String {
 
 /// What the tools call themselves to the sites they read.
 pub(crate) const USER_AGENT: &str = concat!("dae/", env!("CARGO_PKG_VERSION"));
+
+/// What the services are asked with. Redirects are not followed: the key would go along.
+pub(crate) fn client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(USER_AGENT)
+        .build()
+        .unwrap_or_default()
+}

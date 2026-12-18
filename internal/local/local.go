@@ -4,10 +4,12 @@
 package local
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -66,6 +68,9 @@ type Options struct {
 	AnswerSchema *config.Object
 	// Title names the conversation.
 	Title string
+	// Called is what a run nobody sits at is called to another dae that wants its conversation; empty
+	// is dae.
+	Called string
 	// Headless is a run with nobody to ask.
 	Headless  bool
 	Ephemeral bool
@@ -129,6 +134,8 @@ type Backend struct {
 	// notes go to the model with the next prompt.
 	notes   []engine.ContextItem
 	denials []Denial
+	// awaited are the prompts of components by their client id.
+	awaited map[string]*awaited
 	nextID  int
 	// jobOf says in which session a background job was started: only that one hears of its end.
 	jobOf map[string]string
@@ -228,12 +235,17 @@ func New(opt Options) (*Backend, error) {
 		},
 	})
 	b.tools = newToolset(opt.Features, feature.Session{ID: b.SessionID, Cwd: opt.Cwd, ConfigDir: opt.ConfigDir, DataDir: opt.DataDir,
-		Outputs: outputs, Temp: b.temp, Env: b.settings.Env, Tether: opt.Tether, Headless: opt.Headless, Ephemeral: opt.Ephemeral, Tell: b.tell, Reload: b.reload, Log: opt.Log,
+		Outputs: outputs, Temp: b.temp, Env: b.settings.Env, Tether: opt.Tether, Headless: opt.Headless, Ephemeral: opt.Ephemeral, Tell: b.tell, Turn: b.turn, Reload: b.reload, Log: opt.Log,
 		Notice: func(text string) { b.emit(tui.Notice{Level: tui.NoticeInfo, Text: text}) }})
 	for _, n := range b.settings.Notices {
 		b.emit(tui.Notice{Level: tui.NoticeWarning, Text: n})
 	}
 	go b.keepSignedIn()
+	for _, f := range opt.Features {
+		if e, ok := f.(feature.Engined); ok {
+			e.Attach(b.global)
+		}
+	}
 	b.keeper = components.New(opt.Features, feature.Config{Dir: opt.ConfigDir}, opt.Installs)
 	if opt.Installs != nil && !opt.Headless {
 		go b.watchInstalls(opt.Installs.All())
@@ -348,6 +360,11 @@ func (b *Backend) credentials() map[string]string {
 		}
 		keys[id] = key
 	}
+	for _, f := range b.opt.Features {
+		if e, ok := f.(feature.Engined); ok {
+			maps.Copy(keys, e.Keys())
+		}
+	}
 	return keys
 }
 
@@ -390,7 +407,7 @@ func (b *Backend) engine(ctx context.Context) (*engine.Process, error) {
 		return nil, err
 	}
 	opt := engine.Options{Path: b.opt.EnginePath, Args: b.opt.EngineArgs, Handler: handler{b}, Initialize: engine.Initialize{
-		Client: engine.ClientInfo{Name: "dae", Version: b.opt.Version}, ConfigDir: b.opt.ConfigDir, DataDir: b.opt.DataDir,
+		Client: engine.ClientInfo{Name: cmp.Or(b.opt.Called, "dae"), Version: b.opt.Version, Pid: os.Getpid()}, ConfigDir: b.opt.ConfigDir, DataDir: b.opt.DataDir,
 		LogFile: filepath.Join(b.opt.DataDir, "engine.log"), Credentials: b.credentials(),
 	}}
 	if b.opt.Tether != nil {
@@ -424,6 +441,7 @@ func (b *Backend) watch(p *engine.Process) {
 	b.proc, b.live = nil, false
 	closed, run, id := b.closed, b.running, b.session.ID
 	b.running = ""
+	b.settleTurns(func(*awaited) bool { return true }, "failed")
 	b.mu.Unlock()
 	if closed {
 		return
@@ -578,6 +596,8 @@ func (b *Backend) adopt(p *engine.Process, opened engine.OpenedSession, offered 
 		}
 		// It may have died between its answer and here.
 		b.session, b.live = opened.Session, b.proc == p
+		// Who waits in a conversation that is left waits for nothing.
+		b.settleTurns(func(a *awaited) bool { return a.session != opened.Session.ID }, "interrupted")
 		b.running = ""
 		b.goal = opened.Goal
 		if opened.GoalLimits != nil {

@@ -7,7 +7,7 @@ use std::sync::Mutex;
 
 use common::Client;
 use serde_json::{Value, json};
-use wiremock::matchers::method;
+use wiremock::matchers::{header, method};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 struct Script(Mutex<VecDeque<ResponseTemplate>>);
@@ -306,4 +306,68 @@ fn pictures_reach_the_model_from_the_person_and_from_tools() {
     assert_eq!(client.event("turn.ended")["outcome"], "completed");
     let sent = api.bodies()[1]["messages"].to_string();
     assert!(sent.contains("Y2F0") && sent.contains("ZG9n"), "{sent}");
+}
+
+/// The screen of the settings asks an engine of its own, without a conversation.
+#[test]
+fn the_search_services_are_listed_and_tried_without_a_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let hit = json!({"results": [{"title": "T", "url": "https://a.example/x", "text": "x"}]});
+    let server = runtime.block_on(async {
+        let server = MockServer::start().await;
+        Mock::given(header("x-api-key", "good"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(hit))
+            .mount(&server)
+            .await;
+        server
+    });
+    let config = json!({"components": {"websearch": {"off": ["keenable"],
+        "addresses": {"exa": server.uri()}}}});
+    let mut client = Client::start_with(dir.path(), &mut json!({"replies": {}}), config);
+    let services = client.ask("web.services", json!({}))["services"].take();
+    let (first, second) = (&services[0], &services[1]);
+    assert_eq!(
+        (&first["id"], &second["id"]),
+        (&json!("model"), &json!("keenable"))
+    );
+    assert_eq!(
+        (&second["ready"], &second["on"]),
+        (&json!(true), &json!(false))
+    );
+    let search = |more: Value| {
+        let mut asked = json!({"query": "rust"});
+        asked
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        asked
+    };
+    let nothing = client.try_ask("web.search", search(json!({}))).unwrap_err();
+    assert!(
+        nothing["message"]
+            .as_str()
+            .unwrap()
+            .contains("no web search"),
+        "{nothing}"
+    );
+    let bad = search(json!({"service": "exa", "key": "bad"}));
+    assert!(client.try_ask("web.search", bad).is_err());
+    let good = search(json!({"service": "exa", "key": "good"}));
+    assert_eq!(client.ask("web.search", good)["results"][0]["title"], "T");
+    // A key that was kept counts at once and comes before what needed nothing.
+    client.ask(
+        "credentials.set",
+        json!({"provider": "search:exa", "key": "good"}),
+    );
+    let services = client.ask("web.services", json!({}))["services"].take();
+    assert_eq!(
+        (&services[0]["id"], &services[0]["from"]),
+        (&json!("exa"), &json!("stored"))
+    );
+    let answered = client.ask("web.search", search(json!({})));
+    assert_eq!(
+        (&answered["id"], &answered["passed"]),
+        (&json!("exa"), &json!([]))
+    );
 }
