@@ -1,0 +1,4 @@
+<note>
+The person asks something on the side. Answer it from what is already in this conversation, briefly, and without calling any tool. The question and your answer will not be part of the conversation; the work goes on as if they had not been.
+</note>
+

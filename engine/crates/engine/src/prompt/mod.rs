@@ -1,0 +1,127 @@
+//! Everything the engine says to a model, as text files, and the order they are put together in.
+//!
+//! The system prompt is fixed when the session opens: what never changes first, then the
+//! environment, then the project's instructions. A later change is told in the next message, never
+//! here, because one changed byte at the front makes a provider read the whole conversation anew.
+
+use std::path::Path;
+
+use crate::extensions::{AgentDefinition, Extensions, InstructionFile, Listed};
+
+pub const SYSTEM: &str = include_str!("system.txt");
+pub const TASK: &str = include_str!("task.txt");
+pub const COMPACT: &str = include_str!("compact.txt");
+pub const TITLE: &str = include_str!("title.txt");
+pub const PLAN: &str = include_str!("plan.txt");
+pub const SIDE: &str = include_str!("side.txt");
+pub const LAST_ANSWER: &str = include_str!("last_answer.txt");
+
+/// The system prompt in its parts, kept apart so `session.context` can weigh them.
+#[derive(Clone, Debug, Default)]
+pub struct SystemPrompt {
+    pub core: String,
+    pub instructions: String,
+    pub skills: String,
+}
+
+impl SystemPrompt {
+    pub fn main(environment: &str, extensions: &dyn Extensions, append: Option<&str>) -> Self {
+        let mut instructions = instructions(&extensions.instructions());
+        if let Some(append) = append.filter(|text| !text.trim().is_empty()) {
+            instructions.push_str("\n\n");
+            instructions.push_str(append.trim());
+        }
+        Self {
+            core: format!("{}\n# Environment\n{environment}", SYSTEM),
+            instructions,
+            skills: skills(&extensions.skills()),
+        }
+    }
+
+    /// The prompt of a subagent: its definition's own text, or the general one.
+    pub fn task(
+        environment: &str,
+        extensions: &dyn Extensions,
+        agent: Option<&AgentDefinition>,
+    ) -> Self {
+        let own = agent.map(|agent| format!("\n{}\n", agent.prompt.trim()));
+        Self {
+            core: format!(
+                "{TASK}{}\n# Environment\n{environment}",
+                own.unwrap_or_default()
+            ),
+            instructions: instructions(&extensions.instructions()),
+            skills: String::new(),
+        }
+    }
+
+    pub fn text(&self) -> String {
+        let mut text = self.core.clone();
+        for part in [&self.instructions, &self.skills] {
+            if !part.is_empty() {
+                text.push_str("\n\n");
+                text.push_str(part.trim());
+            }
+        }
+        text
+    }
+}
+
+fn instructions(files: &[InstructionFile]) -> String {
+    if files.is_empty() {
+        return String::new();
+    }
+    let mut text = String::from(
+        "# Instructions\nThe person wrote these for you. They go before your own habits; where two disagree, the later one counts.",
+    );
+    for file in files {
+        text.push_str(&format!("\n\n## {}\n\n{}", file.path, file.text.trim()));
+    }
+    text
+}
+
+fn skills(skills: &[Listed]) -> String {
+    if skills.is_empty() {
+        return String::new();
+    }
+    let mut text = String::from(
+        "# Skills\nInstructions for particular kinds of work. When one fits, read it with the Skill tool before you begin.",
+    );
+    for skill in skills {
+        text.push_str(&format!("\n- {}: {}", skill.name, skill.description.trim()));
+    }
+    text
+}
+
+/// What the machine looked like when the session was made. It is stored with the session, so a
+/// session taken up again tomorrow begins with the same bytes.
+pub fn environment(cwd: &str, branch: &str) -> String {
+    let shell = std::env::var("SHELL").unwrap_or_default();
+    let shell = Path::new(&shell).file_name().map_or_else(
+        || default_shell().to_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    let git = match branch {
+        "" => "not a git repository".to_owned(),
+        branch => format!("git repository, on branch {branch} when the session began"),
+    };
+    format!(
+        "- Working directory: {cwd} ({git})\n- System: {} {}, shell {shell}\n- Date when the session began: {}",
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        today(),
+    )
+}
+
+fn default_shell() -> &'static str {
+    if cfg!(windows) { "powershell" } else { "sh" }
+}
+
+pub fn today() -> String {
+    jiff::Zoned::now().date().to_string()
+}
+
+/// A fact from the engine, in the form the system prompt announces.
+pub fn note(text: &str) -> String {
+    format!("<note>\n{}\n</note>", text.trim())
+}

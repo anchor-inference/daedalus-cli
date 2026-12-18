@@ -1,0 +1,13 @@
+<note>
+The conversation has nearly filled your context and will now be replaced by a summary that you write. Do not call any tool. Answer with the summary and nothing else.
+
+You will go on working from this summary alone, with the last few messages and the person's own messages kept beside it, so write what you will need and cannot find out again cheaply:
+
+1. What the person wants: the goal, every requirement and limit they stated, every correction they made.
+2. Where things stand: what is done, what is in progress at this very moment, what is left, and the next step.
+3. What was learned: how the relevant code works, causes found, decisions taken and why, what was tried and failed and how it failed.
+4. Files and names: every file read or changed that still matters, with what it holds or what was changed in it, and the exact identifiers, commands, versions, error messages and numbers you may need.
+5. Checks: which commands were run after the last change and what they said; what is still unproven.
+
+Be exact and complete rather than brief, but do not quote files that can be read again.
+</note>
