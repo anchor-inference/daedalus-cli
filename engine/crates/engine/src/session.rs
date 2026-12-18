@@ -1087,6 +1087,9 @@ impl Session {
         };
         self.leave(reason).await;
         self.extensions.mcp().stop().await;
+        // What still finishes in the background, a title or the end of the turn, keeps the session
+        // itself alive for a moment, and who opens it next would be told that somebody has it.
+        self.state.lock().unwrap().journal.release();
     }
 
     /// The hooks of the end, once.

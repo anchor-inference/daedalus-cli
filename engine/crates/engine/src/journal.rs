@@ -58,6 +58,11 @@ impl Journal {
             .map_err(|error| failed(&self.path, &error))
     }
 
+    /// Let go of the file. Nothing is written to it from here any more.
+    pub fn release(&mut self) {
+        self.file = None;
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
