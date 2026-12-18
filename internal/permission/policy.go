@@ -24,7 +24,7 @@ const (
 	Ask
 	// AcceptEdits asks for commands and not for changes to files.
 	AcceptEdits
-	// Plan changes nothing.
+	// Plan changes no file, and asks for each command that may.
 	Plan
 	// Bypass asks nothing at all. Only a flag at the start turns it on.
 	Bypass
@@ -247,7 +247,11 @@ func (j *judgement) judge() Verdict {
 		return Verdict{}
 	}
 	reading := j.reading()
-	if j.mode == Plan && !reading {
+	// A plan often hangs on what the tests say, and no one can tell from its text what a command
+	// changes. So the person says, each time: a rule that lets commands run was not made for the mode
+	// that promises to change nothing.
+	planning := j.mode == Plan && !reading
+	if planning && (j.call.Command == "" || len(j.reach.writes) > 0 || j.onlyFiles()) {
 		return Verdict{Action: Refused, Reason: "Plan mode is on: nothing may be changed yet. Go on reading, then propose the plan with ExitPlanMode."}
 	}
 	if r := j.named(KindAsk); r != nil {
@@ -259,7 +263,7 @@ func (j *judgement) judge() Verdict {
 	if path, why := j.guarded(); path != "" {
 		return Verdict{Action: MustAsk, Reason: why + ": " + j.show(path), Elevated: true}
 	}
-	if j.call.Hook == "allow" || j.allowedByRule() {
+	if !planning && (j.call.Hook == "allow" || j.allowedByRule()) {
 		return Verdict{}
 	}
 	if out := j.outside(); len(out) > 0 {
@@ -278,6 +282,9 @@ func (j *judgement) judge() Verdict {
 	}
 	if j.reach.machine != "" {
 		return Verdict{Action: MustAsk, Elevated: true, Reason: j.reach.machine + " acts on the whole machine, not on this folder", Remember: j.rememberCommand()}
+	}
+	if planning {
+		return Verdict{Action: MustAsk, Reason: "plan mode is on, and this command may change something"}
 	}
 	if reading || j.mode == Auto {
 		return Verdict{}

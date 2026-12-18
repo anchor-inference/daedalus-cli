@@ -57,31 +57,31 @@ func TestCommandsByMode(t *testing.T) {
 	}{
 		{"ls -la", "allow", "allow", "allow", "allow"},
 		{"git status && git diff | head", "allow", "allow", "allow", "allow"},
-		{"npm test", "allow", "ask", "ask", "deny"},
-		{"rm -rf build", "allow", "ask", "ask", "deny"},
+		{"npm test", "allow", "ask", "ask", "ask"},
+		{"rm -rf build", "allow", "ask", "ask", "ask"},
 		{"mkdir -p x/y && touch x/y/z", "allow", "ask", "allow", "deny"},
 		{"echo hi > out.txt", "allow", "ask", "allow", "deny"},
 		{"cat " + o + "/notes.txt", "ask", "ask", "ask", "ask"},
 		{"cat $OTHER/notes.txt", "ask", "ask", "ask", "ask"},
 		{"cat ../../srv/other/notes.txt", "ask", "ask", "ask", "ask"},
-		{"cd ../.. && npm install", "ask", "ask", "ask", "deny"},
-		{"cd src && npm install", "allow", "ask", "ask", "deny"},
+		{"cd ../.. && npm install", "ask", "ask", "ask", "ask"},
+		{"cd src && npm install", "allow", "ask", "ask", "ask"},
 		{"echo x > " + o + "/new", "ask", "ask", "ask", "deny"},
 		{"cp a.go " + o + "/", "ask", "ask", "ask", "deny"},
-		{"dd if=a.go of=" + o + "/x", "ask", "ask", "ask", "deny"},
-		{"bash -c 'cp a.go " + o + "/'", "ask", "ask", "ask", "deny"},
-		{"echo `cat " + o + "/notes.txt`", "ask", "ask", "ask", "deny"},
+		{"dd if=a.go of=" + o + "/x", "ask", "ask", "ask", "ask"},
+		{"bash -c 'cp a.go " + o + "/'", "ask", "ask", "ask", "ask"},
+		{"echo `cat " + o + "/notes.txt`", "ask", "ask", "ask", "ask"},
 		{"grep -rn '/api/users' src", "allow", "allow", "allow", "allow"},
 		{"sed -n '/^func /p' a.go", "allow", "allow", "allow", "allow"},
-		{"curl https://example.com/x", "allow", "ask", "ask", "deny"},
-		{"sudo apt install x", "ask", "ask", "ask", "deny"},
-		{"npm test 2>/dev/null", "allow", "ask", "ask", "deny"},
+		{"curl https://example.com/x", "allow", "ask", "ask", "ask"},
+		{"sudo apt install x", "ask", "ask", "ask", "ask"},
+		{"npm test 2>/dev/null", "allow", "ask", "ask", "ask"},
 		{"rm -rf ~", "deny", "deny", "deny", "deny"},
 		{"rm -rf /", "deny", "deny", "deny", "deny"},
 		{"cd / && rm -rf *", "deny", "deny", "deny", "deny"},
 		{"rm -rf \"$HOME\"/", "deny", "deny", "deny", "deny"},
-		{"rm -rf .", "ask", "ask", "ask", "deny"},
-		{"rm -rf .git", "ask", "ask", "ask", "deny"},
+		{"rm -rf .", "ask", "ask", "ask", "ask"},
+		{"rm -rf .git", "ask", "ask", "ask", "ask"},
 		{"cp hook .git/hooks/pre-commit", "ask", "ask", "ask", "deny"},
 		{"cat .git/config", "allow", "allow", "allow", "allow"},
 		{"cat ~/.ssh/id_rsa", "ask", "ask", "ask", "ask"},
@@ -98,6 +98,9 @@ func TestCommandsByMode(t *testing.T) {
 				t.Errorf("%-12s %q: %s (%s), want %s", mode, c.command, answers[v.Action], v.Reason, want)
 			}
 		}
+	}
+	if v := w.policy(Plan, "allow Bash").Judge(Call{Tool: "Bash", Command: "npm test", Hook: "allow"}); v.Action != MustAsk || v.Remember != nil {
+		t.Errorf("a rule let a command run while planning: %+v", v)
 	}
 	for _, c := range []string{"sudo x", "cat ~/.ssh/id_rsa", "echo > /etc/passwd"} {
 		if v := w.policy(Bypass).Judge(Call{Tool: "Bash", Command: c}); v.Action != Allowed {

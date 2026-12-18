@@ -46,7 +46,7 @@ to do, except that plan mode is announced to it.
 | `auto` | everything inside the folder, edits and commands alike (the default) |
 | `ask` | reading, and commands that only read |
 | `accept-edits` | reading and changes to files; other commands are asked about |
-| `plan` | reading; everything else is refused until you approve the plan |
+| `plan` | reading; for a command that may change something it asks each time, changes to files are refused until you approve the plan |
 
 In every mode it asks before it reads or changes files outside the folder (`--add-dir` and `/add-dir`
 add another), changes protected files (`.git`, shell profiles, its own settings), reads files that
