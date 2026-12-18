@@ -241,7 +241,7 @@ func chooseComponents(ctx context.Context, t *terminal, k *components.Keeper, al
 
 // askService is whether the background service may run, with what is lost without it.
 func askService(t *terminal, k *components.Keeper, c components.Component) (bool, error) {
-	q := tui.StartQuestion{Title: "May dae work in the background?", Back: true, Body: []string{firstText(c.Description, c.Summary)},
+	q := tui.StartQuestion{Title: "May dae work in the background?", Back: true, Body: strings.Split(firstText(c.Description, c.Summary), "\n"),
 		Choices: []tui.Choice{{Label: "Yes", Note: "recommended"}, {Label: "No, only while it is open"}}}
 	if loss := k.Loss(c.ID, feature.Enabled, false); len(loss) > 0 {
 		q.Body = append(append(q.Body, "", "Without it you lose"), bullets(loss)...)
