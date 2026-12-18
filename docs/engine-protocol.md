@@ -125,7 +125,7 @@ payload}`; `seq` grows by one within a session while the engine runs.
 | Kind | Payload |
 |---|---|
 | `turn.started` | `{run_id, at}` |
-| `user.message` | `{id, client_id, text, display?, images, at}`: the moment the agent reads it. `display` is the line the person typed when `text` was expanded from a command |
+| `user.message` | `{id, client_id, text, display?, images: [{mime, name}], at}`: the moment the agent reads it. `display` is the line the person typed when `text` was expanded from a command |
 | `message.delta` | `{message_id, channel: "text" \| "thinking", text}` |
 | `message.done` | `{message_id, text}` |
 | `message.discarded` | `{message_id}`: a reply cut off and asked for again; the screen takes it back |
@@ -147,7 +147,8 @@ payload}`; `seq` grows by one within a session while the engine runs.
 
 `history` in a result is the same events, without deltas, as they would be replayed: `user.message`,
 `message.done` (with `channel: "thinking"` for reasoning), `tool.started`, `tool.finished`,
-`compaction`.
+`compaction`. After them `session.open` adds a `notice` for every entry of the configuration that was
+left out.
 
 A tool that is not in the model's list (an MCP server's, which may come at any time) is announced to
 it in the conversation and called through the engine's `CallTool`; its events carry its own name and

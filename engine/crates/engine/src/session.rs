@@ -193,7 +193,15 @@ impl Session {
             .or_else(|| described.default_effort.clone());
 
         let append = params.append_system_prompt.as_deref();
-        let system = SystemPrompt::main(&header.environment, extensions.as_ref(), append);
+        let system = SystemPrompt::main(
+            &header.environment,
+            extensions.as_ref(),
+            append,
+            params.headless,
+        );
+        let said = transcript.history.iter();
+        let said = said.filter(|message| message.role == MessageRole::User);
+        let guard_told = prompt::guard_told(said.map(|message| message.text())).to_owned();
         let choice = Choice { model, effort };
         let changed = transcript.model != choice.model || transcript.effort != choice.effort;
         let date = jiff::Timestamp::from_millisecond(header.created_at).unwrap_or_default();
@@ -225,7 +233,7 @@ impl Session {
                 turn: Usage::default(),
                 choice: choice.clone(),
                 guard: String::new(),
-                guard_told: String::new(),
+                guard_told,
                 date_told: date,
                 announced: BTreeSet::new(),
                 limits: Limits::new(&params),
@@ -722,14 +730,10 @@ impl Session {
             facts.push(format!("Today is {today}."));
             state.date_told = today;
         }
-        if state.guard != state.guard_told {
-            if state.guard == "plan" {
-                facts.push(prompt::PLAN.trim().to_owned());
-            } else if state.guard_told == "plan" {
-                facts.push("Plan mode is off: you may change things again.".to_owned());
-            }
-            state.guard_told = state.guard.clone();
+        if let Some(note) = prompt::guard_note(&state.guard, &state.guard_told) {
+            facts.push(note.to_owned());
         }
+        state.guard_told.clone_from(&state.guard);
         let new: Vec<Arc<dyn Hand>> = self
             .deferred()
             .into_iter()

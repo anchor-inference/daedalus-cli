@@ -279,3 +279,31 @@ fn a_refused_key_is_told_and_not_tried_again() {
     assert_eq!(ended["error"]["provider"], "anthropic");
     assert_eq!(api.bodies().len(), 1);
 }
+
+#[test]
+fn pictures_reach_the_model_from_the_person_and_from_tools() {
+    let api = Api::start(vec![
+        reply("", "", &[("t1", "Read", json!({"path": "a.png"}))]),
+        reply("", "A cat and a dog.", &[]),
+    ]);
+    let dir = tempfile::tempdir().unwrap();
+    let mut client = api.client(dir.path());
+    client.answer = false;
+    let opened = client.open(json!({"headless": true}));
+    let id = opened["session"]["id"].as_str().unwrap().to_owned();
+    client.ask(
+        "turn.send",
+        json!({"session_id": id, "text": "Compare", "client_id": "c",
+        "mode": "auto", "images": [{"mime": "image/png", "data_b64": "Y2F0", "name": "cat.png"}]}),
+    );
+    assert_eq!(
+        client.event("user.message")["images"],
+        json!([{"mime": "image/png", "name": "cat.png"}])
+    );
+    let call = client.until(|m| m["method"] == "tool.call");
+    client.reply(&call, json!({"is_error": false, "content": [
+        {"type": "text", "text": "a picture"}, {"type": "image", "mime": "image/png", "data_b64": "ZG9n"}]}));
+    assert_eq!(client.event("turn.ended")["outcome"], "completed");
+    let sent = api.bodies()[1]["messages"].to_string();
+    assert!(sent.contains("Y2F0") && sent.contains("ZG9n"), "{sent}");
+}
