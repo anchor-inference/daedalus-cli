@@ -400,6 +400,7 @@ dependencies = [
  "jiff 0.2.46",
  "jsonschema",
  "protocore",
+ "regex",
  "serde",
  "serde_json",
  "tempfile",

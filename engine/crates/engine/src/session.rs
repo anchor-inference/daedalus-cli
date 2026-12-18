@@ -34,6 +34,7 @@ use crate::shape::Shape;
 use crate::side;
 use crate::tools::ask::AskUser;
 use crate::tools::call_tool::CallTool;
+use crate::tools::history::{HistoryRead, HistorySearch};
 use crate::tools::questions::{DropSideQuestion, SideQuestion};
 use crate::tools::task::{self, Task};
 use crate::tools::todo::{self, TodoWrite};
@@ -221,7 +222,8 @@ impl Session {
         }
         hands.push(Arc::new(Task::new(&extensions.agents())));
         hands.push(Arc::new(CallTool::new()));
-        let mut own_aside: Vec<Arc<dyn Hand>> = Vec::new();
+        let mut own_aside: Vec<Arc<dyn Hand>> =
+            vec![Arc::new(HistorySearch::new()), Arc::new(HistoryRead::new())];
         if !params.headless {
             own_aside.push(Arc::new(SideQuestion::new()));
             own_aside.push(Arc::new(DropSideQuestion::new()));
@@ -559,6 +561,17 @@ impl Session {
         let mut state = self.state.lock().unwrap();
         self.emit("todos.changed", json!({"items": items}));
         self.keep(&mut state, Record::Todos { items });
+    }
+
+    /// The title and every message of a kept conversation; `this` is the present one, which has more
+    /// in it than the model is still sent.
+    pub fn log_of(&self, id: &str) -> Result<(String, Messages), Problem> {
+        if id == "this" || id == self.id {
+            let state = self.state.lock().unwrap();
+            return Ok((state.transcript.title.clone(), state.transcript.log.clone()));
+        }
+        let found = Journal::look(&self.engine.data_dir, id)?;
+        Ok((found.title, found.log))
     }
 
     /// Leave the person a question that does not stop the turn, and give back its name.

@@ -3,6 +3,7 @@
 mod agent;
 mod check;
 mod compact;
+mod history;
 mod host;
 mod journal;
 mod leg;
@@ -15,6 +16,7 @@ mod protocol;
 mod questions;
 mod rpc;
 mod script;
+mod secrets;
 mod server;
 mod session;
 mod shape;

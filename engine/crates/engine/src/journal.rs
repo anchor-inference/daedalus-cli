@@ -4,7 +4,7 @@
 //! whole line before anything is added, or the next line would be glued to the torn one.
 
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use serde::de::IgnoredAny;
@@ -133,8 +133,17 @@ impl Journal {
     }
 }
 
+/// The first line of a session file.
+pub fn header(file: &[u8]) -> Option<Header> {
+    let line = file.split(|byte| *byte == b'\n').next()?;
+    match serde_json::from_slice(line).ok()? {
+        Record::Session(header) => Some(header),
+        _ => None,
+    }
+}
+
 /// The conversation a file holds, and where its last whole line ends.
-fn transcript(file: &File, path: &Path) -> Result<(Transcript, u64), Problem> {
+pub fn transcript(file: impl Read, path: &Path) -> Result<(Transcript, u64), Problem> {
     let mut transcript = Transcript::default();
     let whole = read(file, path, |line| {
         match serde_json::from_slice::<Record>(line) {
@@ -152,23 +161,20 @@ fn transcript(file: &File, path: &Path) -> Result<(Transcript, u64), Problem> {
 }
 
 /// Call `take` with every whole line, and give back where the last one ends.
-fn read(file: &File, path: &Path, mut take: impl FnMut(&[u8])) -> Result<u64, Problem> {
+fn read(file: impl Read, path: &Path, mut take: impl FnMut(&[u8])) -> Result<u64, Problem> {
     let mut reader = BufReader::with_capacity(256 << 10, file);
     let mut whole = 0;
     let mut line = Vec::new();
-    let result = reader.seek(SeekFrom::Start(0)).and_then(|_| {
-        loop {
-            line.clear();
-            let length = reader.read_until(b'\n', &mut line)?;
-            if line.pop() != Some(b'\n') {
-                return Ok(());
-            }
-            whole += length as u64;
-            take(&line);
+    loop {
+        line.clear();
+        let length = reader.read_until(b'\n', &mut line);
+        let length = length.map_err(|error| failed(path, &error))?;
+        if line.pop() != Some(b'\n') {
+            return Ok(whole);
         }
-    });
-    result.map_err(|error| failed(path, &error))?;
-    Ok(whole)
+        whole += length as u64;
+        take(&line);
+    }
 }
 
 /// Open a session file to add to it, alone: two processes adding to one conversation would weave two
@@ -289,13 +295,13 @@ pub struct Entry {
     pub cost_usd: f64,
 }
 
-/// The sessions on disk, newest first; `limit` counts after the filters.
-pub fn list(data_dir: &Path, cwd: Option<&str>, query: &str, limit: usize) -> Vec<Entry> {
-    let mut files: Vec<(i64, PathBuf)> = Vec::new();
-    let places = match cwd {
-        Some(cwd) => vec![folder(data_dir, cwd)],
-        None => folders(data_dir),
-    };
+/// Every session file with the time it changed last, newest first.
+pub fn files(data_dir: &Path) -> Vec<(i64, PathBuf)> {
+    files_in(&folders(data_dir))
+}
+
+fn files_in(places: &[PathBuf]) -> Vec<(i64, PathBuf)> {
+    let mut files = Vec::new();
     for entry in places
         .iter()
         .flat_map(std::fs::read_dir)
@@ -312,6 +318,15 @@ pub fn list(data_dir: &Path, cwd: Option<&str>, query: &str, limit: usize) -> Ve
         }
     }
     files.sort_by(|a, b| b.cmp(a));
+    files
+}
+
+/// The sessions on disk, newest first; `limit` counts after the filters.
+pub fn list(data_dir: &Path, cwd: Option<&str>, query: &str, limit: usize) -> Vec<Entry> {
+    let places = match cwd {
+        Some(cwd) => vec![folder(data_dir, cwd)],
+        None => folders(data_dir),
+    };
     let query = query.to_lowercase();
     let wanted = |entry: &Entry| {
         cwd.is_none_or(|cwd| entry.cwd == cwd)
@@ -320,7 +335,7 @@ pub fn list(data_dir: &Path, cwd: Option<&str>, query: &str, limit: usize) -> Ve
                 || entry.last_prompt.to_lowercase().contains(&query)
                 || entry.cwd.to_lowercase().contains(&query))
     };
-    files
+    files_in(&places)
         .into_iter()
         .filter_map(|(updated_at, path)| glance(&path, updated_at))
         .filter(wanted)

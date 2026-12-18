@@ -68,6 +68,15 @@ pub const SUGGESTION_CHARS: usize = 120;
 /// Agents of one conversation that can still be written to. Each keeps all it has read in memory.
 pub const KEPT_HELPERS: usize = 20;
 
+/// Session files that are searched before it is asked for the first time whether that is enough.
+pub const SEARCH_FILES: usize = 32;
+/// What a search shows of one conversation.
+pub const SEARCH_PIECES: usize = 3;
+pub const SEARCH_PIECE_CHARS: usize = 240;
+/// What is read of a past conversation at once, and of one message among several.
+pub const READ_CHARS: usize = 24_000;
+pub const READ_MESSAGE_CHARS: usize = 3_000;
+
 /// Side questions one conversation may have waiting, and how long each part of one may be.
 pub const OPEN_QUESTIONS: usize = 6;
 pub const QUESTION_CHARS: usize = 600;

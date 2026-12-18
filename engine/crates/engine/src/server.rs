@@ -12,6 +12,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
+use crate::history::{self, Search, Words};
 use crate::journal::{self, Journal};
 use crate::models::{self, Catalogue};
 use crate::protocol::{OpenParams, PROTOCOL, Problem, Reason, SendParams, ToolSpec, params};
@@ -34,6 +35,11 @@ pub struct Engine {
 }
 
 impl Engine {
+    /// The keys this program knows of, which nothing brought back from a past conversation may show.
+    pub fn keys(&self) -> Vec<String> {
+        self.credentials.lock().unwrap().values().cloned().collect()
+    }
+
     /// Everything the person and the project add for the folder of a session.
     pub fn extensions(&self, asked: &OpenParams) -> Arc<Extensions> {
         let roots = Roots {
@@ -254,6 +260,22 @@ impl Server {
         Ok(json!({"sessions": journal::list(&engine.data_dir, cwd, query, limit)}))
     }
 
+    /// Past conversations by what was said in them, for the person.
+    async fn search(&self, asked: Value) -> Answer {
+        let engine = Arc::clone(self.engine()?);
+        let search = Search {
+            words: Words::new(asked["query"].as_str().unwrap_or_default()),
+            folder: asked["cwd"].as_str().map(str::to_owned),
+            limit: asked["limit"].as_u64().unwrap_or(100) as usize,
+            keys: engine.keys(),
+            ..Search::default()
+        };
+        let work = move || history::search(&engine.data_dir, &search);
+        let found = tokio::task::spawn_blocking(work).await;
+        let found = found.map_err(|error| Problem::internal(error.to_string()))?;
+        Ok(json!({"sessions": found}))
+    }
+
     fn set_credential(&self, engine: &Engine, provider: &str, key: Option<String>) {
         {
             let mut credentials = engine.credentials.lock().unwrap();
@@ -369,6 +391,7 @@ impl Server {
                 Ok(json!({"providers": engine.catalogue.providers()}))
             }
             "session.open" => self.open(params(value)?, false).await,
+            "session.search" => self.search(value).await,
             "session.history" => {
                 let asked: Named = params(value)?;
                 let found = Journal::look(&self.engine()?.data_dir, &asked.session_id)?;

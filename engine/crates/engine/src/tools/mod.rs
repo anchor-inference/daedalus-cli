@@ -6,6 +6,7 @@ mod client;
 pub mod dispatch;
 mod extension;
 pub mod form;
+pub mod history;
 pub mod questions;
 pub mod task;
 pub mod todo;
