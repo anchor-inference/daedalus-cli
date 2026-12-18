@@ -7,6 +7,7 @@
     "key_url": "https://platform.claude.com/settings/keys",
     "capabilities": {"eager_tools": true, "thinking_binding": true, "long_cache": true},
     "list_models": true,
+    "web_search": {"by": "anthropic", "price": 0.01},
     "default_model": "claude-opus-5-5",
     "small_model": "claude-haiku-5-5"
   },
@@ -16,6 +17,7 @@
     "base_url": "https://api.openai.com/v1",
     "api_key_env": "OPENAI_API_KEY",
     "key_url": "https://platform.openai.com/api-keys",
+    "web_search": {"by": "openai", "price": 0.01},
     "default_model": "gpt-6.3-astra",
     "small_model": "gpt-6-luna"
   },
@@ -40,6 +42,7 @@
     },
     "list_models": true,
     "check_path": "/key",
+    "web_search": {"by": "openrouter"},
     "default_model": "anthropic/claude-opus-5.5",
     "small_model": "anthropic/claude-haiku-5.5"
   },
