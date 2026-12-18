@@ -184,9 +184,12 @@ fn fits(row: &Value) -> bool {
         && has(&row["supported_features"], "tools")
         && has(&row["architecture"]["output_modalities"], "text")
         && has(&row["output_modalities"], "text")
-        && !words(&row["architecture"]["output_modalities"])
-            .iter()
-            .any(|kind| kind == "image")
+        // One that draws is made for that, unless the server names tools as a feature of it: Poe says
+        // of every GPT that it draws.
+        && (words(&row["supported_features"]).iter().any(|word| word == "tools")
+            || !words(&row["architecture"]["output_modalities"])
+                .iter()
+                .any(|kind| kind == "image"))
         && has(&row["modalities"]["output"], "text")
         && kind.is_none_or(|kind| matches!(kind, "chat" | "language" | "text" | "llm" | "model"))
         && row["visibility"].as_str().is_none_or(|seen| seen == "list")
@@ -296,9 +299,19 @@ fn row(row: &Value) -> Option<ModelEntry> {
             efforts.push("none".to_owned());
         }
     }
+    // Poe lists what a request may carry. Its Claude models take the effort under names of their own,
+    // which are not sent, so those are left out.
+    let knob = rows(row, "parameters").find(|knob| {
+        knob["name"] == "reasoning_effort"
+            || knob["name"] == "thinking_level" && reasoning["supports_reasoning_effort"] == true
+    });
+    if let Some(knob) = knob.filter(|_| efforts.is_empty()) {
+        efforts = words(&knob["schema"]["enum"]);
+    }
     let efforts = in_order(efforts);
     let default_effort = row["reasoning"]["default_effort"]
         .as_str()
+        .or(knob.and_then(|knob| knob["default_value"].as_str()))
         .or(row["default_reasoning_level"].as_str())
         .or(spec["capabilities"]["defaultReasoningEffort"].as_str())
         .or((reasoning["default_enabled"] == false).then_some("none"))

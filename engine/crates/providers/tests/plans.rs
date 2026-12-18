@@ -318,6 +318,38 @@ async fn a_list_with_slugs_is_read() {
     assert!(models[1].context_window > 100_000);
 }
 
+#[tokio::test]
+async fn a_list_of_parameters_is_read() {
+    let server = MockServer::start().await;
+    let model = |id: &str, name: &str, levels: serde_json::Value, reasoning: serde_json::Value| {
+        json!({"id": id, "context_length": 200_000, "supported_features": ["tools"], "reasoning": reasoning,
+            "architecture": {"output_modalities": ["text", "image"]},
+            "parameters": [{"name": "web_search", "schema": {"type": "boolean"}},
+                {"name": name, "schema": {"enum": levels}, "default_value": "high"}]})
+    };
+    let list = json!({"data": [
+        model("gpt", "reasoning_effort", json!(["none", "low", "high"]), json!({"supports_reasoning_effort": true})),
+        model("gemini", "thinking_level", json!(["low", "high"]), json!({"supports_reasoning_effort": true})),
+        model("claude", "output_effort", json!(["max", "high"]), json!({"supports_reasoning_effort": false})),
+    ]});
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(list))
+        .mount(&server)
+        .await;
+    let catalogue = catalogue("poe", &server.uri(), json!({}));
+    catalogue.refresh().await;
+    let efforts = |id: &str| {
+        let model = catalogue.model(&format!("poe/{id}")).unwrap();
+        (model.efforts.join(" "), model.default_effort)
+    };
+    assert_eq!(
+        efforts("gpt"),
+        ("none low high".into(), Some("high".into()))
+    );
+    assert_eq!(efforts("gemini"), ("low high".into(), Some("high".into())));
+    assert_eq!(efforts("claude"), (String::new(), None));
+}
+
 /// Whether a model must think, may, or takes levels is three different things in OpenRouter's list.
 #[tokio::test]
 async fn a_model_that_must_think_is_not_told_to_stop() {
