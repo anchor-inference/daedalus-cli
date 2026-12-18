@@ -9,7 +9,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use dae_providers::{Opened, Price, ProviderInfo, ProviderProblem, Reason, TokenUsage, Wire};
+use dae_providers::{
+    Opened, Price, ProviderInfo, ProviderProblem, Reason, SearchReport, SearchRequest, TokenUsage,
+    Wire,
+};
 use protocore::contracts::llm::{
     FinishReason, LLMRequest, LLMResponse, LlmError, LlmErrorKind, ProviderDelta,
     ProviderDeltaKind, ProviderFailure, ProviderFailureReason,
@@ -17,25 +20,22 @@ use protocore::contracts::llm::{
 use protocore::contracts::types::{Message, MessageRole, StopReason, ToolDefinition, ToolResult};
 use protocore::ports::contract::ToolContext;
 use protocore::ports::drive::{CallCx, PortStream};
-use protocore::ports::hooks::HookManager;
 use protocore::ports::llm::{LlmProvider, ProviderStream, StreamItem};
 use protocore::ports::tools::Tool;
 use protocore::ports::{PortError, PortFuture, Raised, native};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::extensions::{AgentDefinition, Bare, Extensions, InstructionFile, Listed};
 use crate::host::error;
 use crate::models::{Callbacks, Catalogue, Model};
 use crate::protocol::Problem;
-use crate::rpc::Answer;
 use crate::tools::definition;
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Script {
     models: Option<Vec<ScriptedModel>>,
-    /// Replies by purpose: `main`, `task`, `compact`, `side`, `title`.
+    /// Replies by purpose: `main`, `task`, `compact`, `side`, `title`, `ask`, `search`.
     replies: HashMap<String, VecDeque<Reply>>,
     /// A file every request is added to, as one line of JSON.
     record: Option<String>,
@@ -55,6 +55,8 @@ struct ScriptedModel {
     default_effort: Option<String>,
     #[serde(default)]
     images: bool,
+    #[serde(default)]
+    search: bool,
     price: Option<Price>,
 }
 
@@ -69,6 +71,7 @@ impl From<ScriptedModel> for Model {
             efforts: model.efforts,
             default_effort: model.default_effort,
             images: model.images,
+            search: model.search,
             price: model.price,
         }
     }
@@ -162,6 +165,13 @@ struct Shared {
     seen: Mutex<HashMap<String, Vec<String>>>,
 }
 
+impl Shared {
+    fn next(&self, purpose: &str) -> Option<Reply> {
+        let mut replies = self.replies.lock().unwrap();
+        replies.get_mut(purpose).and_then(VecDeque::pop_front)
+    }
+}
+
 impl Scripted {
     pub fn read(path: &Path) -> Result<Self, Problem> {
         let failed = |error: String| Problem::invalid(format!("{}: {error}", path.display()));
@@ -192,6 +202,19 @@ impl Scripted {
     }
 }
 
+impl Scripted {
+    /// The script's tools that are there by now.
+    pub fn tools(&self) -> impl Iterator<Item = Arc<dyn Tool>> {
+        let passed = self.shared.requests.load(Ordering::Relaxed);
+        let there = self.tools.iter().filter(move |tool| passed >= tool.after);
+        there.map(|tool| Arc::new(tool.clone()) as Arc<dyn Tool>)
+    }
+
+    pub fn has_tools(&self) -> bool {
+        !self.tools.is_empty()
+    }
+}
+
 /// Two models of different families and prices.
 fn models() -> Vec<Model> {
     let model = |id: &str, label: &str, window: i64, price: f64| Model {
@@ -203,6 +226,7 @@ fn models() -> Vec<Model> {
         efforts: vec!["low".into(), "medium".into(), "high".into()],
         default_effort: Some("medium".into()),
         images: true,
+        search: false,
         price: Some(Price {
             input: price,
             output: 5.0 * price,
@@ -250,6 +274,20 @@ impl Catalogue for Scripted {
             model,
         })
     }
+    async fn search(
+        &self,
+        _: &str,
+        request: &SearchRequest,
+    ) -> Result<SearchReport, ProviderProblem> {
+        let reply = self.shared.next("search").unwrap_or_default();
+        Ok(SearchReport {
+            text: format!("{}\n(asked: {})", reply.text, request.prompt),
+            usage: TokenUsage {
+                reported_cost: Some(0.01),
+                ..TokenUsage::default()
+            },
+        })
+    }
     fn providers(&self) -> Vec<ProviderInfo> {
         vec![ProviderInfo {
             id: "script".into(),
@@ -268,36 +306,6 @@ impl Catalogue for Scripted {
         &[]
     }
     async fn refresh(&self) {}
-}
-
-/// The extensions of a scripted session: tools that appear when the script says, and nothing else.
-#[async_trait]
-impl Extensions for Scripted {
-    fn instructions(&self) -> Vec<InstructionFile> {
-        Bare.instructions()
-    }
-    fn skills(&self) -> Vec<Listed> {
-        Bare.skills()
-    }
-    fn agents(&self) -> Vec<AgentDefinition> {
-        Bare.agents()
-    }
-    fn tools(&self) -> Vec<Arc<dyn Tool>> {
-        let passed = self.shared.requests.load(Ordering::Relaxed);
-        let there = self.tools.iter().filter(|tool| passed >= tool.after);
-        there
-            .map(|tool| Arc::new(tool.clone()) as Arc<dyn Tool>)
-            .collect()
-    }
-    fn hooks(&self) -> Arc<dyn HookManager> {
-        Bare.hooks()
-    }
-    async fn expand(&self, name: &str, args: &str) -> Result<String, Problem> {
-        Bare.expand(name, args).await
-    }
-    async fn call(&self, method: &str, params: Value) -> Answer {
-        Bare.call(method, params).await
-    }
 }
 
 impl Tool for ScriptedTool {
@@ -331,7 +339,7 @@ impl Voice {
             .as_ref()
             .and_then(|about| about.call_purpose.clone());
         match about.as_deref() {
-            Some(purpose @ ("compact" | "side" | "title")) => purpose.to_owned(),
+            Some(purpose @ ("compact" | "side" | "title" | "ask")) => purpose.to_owned(),
             // A helper's key is its session's with one more id behind it.
             _ if self.key.len() > 40 => "task".to_owned(),
             _ => "main".to_owned(),
@@ -389,11 +397,7 @@ impl Voice {
         let purpose = self.purpose(&request);
         self.write(&purpose, &request);
         self.shared.requests.fetch_add(1, Ordering::Relaxed);
-        let next = {
-            let mut replies = self.shared.replies.lock().unwrap();
-            replies.get_mut(&purpose).and_then(VecDeque::pop_front)
-        };
-        let reply = next.unwrap_or_else(|| Reply {
+        let reply = self.shared.next(&purpose).unwrap_or_else(|| Reply {
             text: "(the script has no more replies)".into(),
             ..Reply::default()
         });

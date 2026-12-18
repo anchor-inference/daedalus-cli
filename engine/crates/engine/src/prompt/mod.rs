@@ -6,7 +6,9 @@
 
 use std::path::Path;
 
-use crate::extensions::{AgentDefinition, Extensions, InstructionFile, Listed};
+use dae_extend::{AgentDefinition, Extensions};
+
+use crate::tuning;
 
 pub const SYSTEM: &str = include_str!("system.txt");
 pub const TASK: &str = include_str!("task.txt");
@@ -17,6 +19,7 @@ pub const SIDE: &str = include_str!("side.txt");
 pub const LAST_ANSWER: &str = include_str!("last_answer.txt");
 
 const ALONE: &str = "\n- Nobody is at the terminal, so there is no one to ask and no AskUser. Decide yourself, and say in your answer what you assumed.";
+const REACHES: &str = "\n# Tools outside your list\nCallTool reaches tools that are not in your list, and ToolSearch finds them by what they do. Their names are announced in the conversation as they come.\n";
 const PLAN_OFF: &str = "Plan mode is off: you may change things again.";
 
 /// The note that tells of another guard, when there is something to tell.
@@ -48,41 +51,48 @@ pub struct SystemPrompt {
 }
 
 impl SystemPrompt {
+    /// `reaches` says that there may be tools outside the list.
     pub fn main(
         environment: &str,
-        extensions: &dyn Extensions,
+        extensions: &Extensions,
         append: Option<&str>,
         headless: bool,
+        reaches: bool,
     ) -> Self {
-        let mut instructions = instructions(&extensions.instructions());
+        let mut instructions = instructions(&extensions.instructions_text());
         if let Some(append) = append.filter(|text| !text.trim().is_empty()) {
             instructions.push_str("\n\n");
             instructions.push_str(append.trim());
         }
         Self {
             core: format!(
-                "{SYSTEM}\n# Environment\n{environment}{}",
+                "{SYSTEM}{}\n# Environment\n{environment}{}",
+                if reaches { REACHES } else { "" },
                 if headless { ALONE } else { "" }
             ),
             instructions,
-            skills: skills(&extensions.skills()),
+            skills: skills(extensions),
         }
     }
 
-    /// The prompt of a subagent: its definition's own text, or the general one.
-    pub fn task(
-        environment: &str,
-        extensions: &dyn Extensions,
-        agent: Option<&AgentDefinition>,
-    ) -> Self {
-        let own = agent.map(|agent| format!("\n{}\n", agent.prompt.trim()));
+    /// The prompt of a subagent: what holds for all of them, and its definition's own text.
+    pub fn task(environment: &str, extensions: &Extensions, agent: &AgentDefinition) -> Self {
+        let own = match agent.prompt.trim() {
+            "" => String::new(),
+            own => format!("\n{own}\n"),
+        };
         Self {
-            core: format!(
-                "{TASK}{}\n# Environment\n{environment}",
-                own.unwrap_or_default()
-            ),
-            instructions: instructions(&extensions.instructions()),
-            skills: String::new(),
+            core: format!("{TASK}{own}\n# Environment\n{environment}"),
+            instructions: if agent.omit_instructions {
+                String::new()
+            } else {
+                instructions(&extensions.instructions_text())
+            },
+            skills: if agent.admits("Skill") {
+                skills(extensions)
+            } else {
+                String::new()
+            },
         }
     }
 
@@ -98,30 +108,22 @@ impl SystemPrompt {
     }
 }
 
-fn instructions(files: &[InstructionFile]) -> String {
+fn instructions(files: &str) -> String {
     if files.is_empty() {
         return String::new();
     }
-    let mut text = String::from(
-        "# Instructions\nThe person wrote these for you. They go before your own habits; where two disagree, the later one counts.",
-    );
-    for file in files {
-        text.push_str(&format!("\n\n## {}\n\n{}", file.path, file.text.trim()));
-    }
-    text
+    format!(
+        "# Instructions\nThe person wrote these for you. They go before your own habits; where two disagree, the later one counts.\n\n{files}"
+    )
 }
 
-fn skills(skills: &[Listed]) -> String {
-    if skills.is_empty() {
+fn skills(extensions: &Extensions) -> String {
+    let Some(index) = extensions.skill_index(tuning::SKILL_INDEX_CHARS) else {
         return String::new();
-    }
-    let mut text = String::from(
-        "# Skills\nInstructions for particular kinds of work. When one fits, read it with the Skill tool before you begin.",
-    );
-    for skill in skills {
-        text.push_str(&format!("\n- {}: {}", skill.name, skill.description.trim()));
-    }
-    text
+    };
+    format!(
+        "# Skills\nInstructions for particular kinds of work. When one fits, load it with the Skill tool before you begin.\n{index}"
+    )
 }
 
 /// What the machine looked like when the session was made. It is stored with the session, so a
@@ -150,6 +152,13 @@ fn default_shell() -> &'static str {
 
 pub fn today() -> String {
     jiff::Zoned::now().date().to_string()
+}
+
+/// The question to a model whose provider searches for it.
+pub fn search(query: &str) -> String {
+    format!(
+        "Search the web for this and report what you find:\n\n{query}\n\nThe report goes to another agent at work, not to a person. Give the facts the pages state, with names, versions, dates and numbers, and quote short passages where the wording matters. Say which page each fact is from, and where pages disagree. Say so when nothing answers the question. Ask nothing back."
+    )
 }
 
 /// A fact from the engine, in the form the system prompt announces.

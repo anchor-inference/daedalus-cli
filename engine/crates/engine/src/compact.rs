@@ -34,7 +34,7 @@ pub async fn make_room(agent: &Arc<Agent>, model: &Model) -> Result<(), Problem>
     let history = agent.stage.history();
     if let Some(batch) = evictable(&history, model.context_window) {
         evict(agent, &history, &batch);
-        let offered = definitions(&agent.toolbox, &model.id);
+        let offered = definitions(&agent.toolbox, model);
         let history = agent.stage.history();
         let used = weight::used(
             &agent.memory.lock().unwrap(),
@@ -42,7 +42,7 @@ pub async fn make_room(agent: &Arc<Agent>, model: &Model) -> Result<(), Problem>
             &offered,
             &history,
         );
-        if used <= tuning::compact_at(model.context_window) {
+        if used <= agent.session.compact_at(model.context_window) {
             return Ok(());
         }
     }
@@ -51,9 +51,9 @@ pub async fn make_room(agent: &Arc<Agent>, model: &Model) -> Result<(), Problem>
 
 pub fn definitions(
     toolbox: &Toolbox,
-    model_id: &str,
+    model: &Model,
 ) -> Vec<protocore::contracts::types::ToolDefinition> {
-    let offered = toolbox.offered(models::family(model_id));
+    let offered = toolbox.offered(model);
     offered.map(|hand| hand.definition().clone()).collect()
 }
 
@@ -139,7 +139,18 @@ pub async fn summarise(
             Problem::invalid("there is nothing to summarise yet")
         });
     }
-    let offered = definitions(&agent.toolbox, &model.id);
+    let focus = match agent.before_summary(reason, focus).await {
+        Ok(focus) => focus,
+        Err(why) => {
+            let text = format!("A hook does not allow a summary: {why}");
+            let failed = json!({"state": "failed", "reason": reason, "error": text});
+            agent.stage.event("compaction", failed);
+            // The provider will say when there is no room at all.
+            agent.memory.lock().unwrap().roomy = true;
+            return Ok(());
+        }
+    };
+    let offered = definitions(&agent.toolbox, model);
     let before = weight::used(
         &agent.memory.lock().unwrap(),
         &agent.system,
@@ -148,7 +159,7 @@ pub async fn summarise(
     );
     let started = json!({"state": "started", "reason": reason, "before": before});
     agent.stage.event("compaction", started);
-    let summary = match write(agent, model, focus, &history, before).await {
+    let summary = match write(agent, model, &focus, &history, before).await {
         Ok(summary) => summary,
         Err(problem) => {
             let failed = json!({"state": "failed", "reason": reason, "error": problem.message});
@@ -174,9 +185,14 @@ pub async fn summarise(
             "summary": summary,
         }),
     });
-    let mut memory = agent.memory.lock().unwrap();
-    memory.changed("compaction");
-    memory.roomy = true;
+    {
+        let mut memory = agent.memory.lock().unwrap();
+        memory.changed("compaction");
+        memory.roomy = true;
+    }
+    if agent.stage.parent().is_none() {
+        agent.session.began("compact").await;
+    }
     Ok(())
 }
 
@@ -245,7 +261,7 @@ pub fn beside(agent: &Agent, opened: &Opened, history: &[Arc<Message>]) -> LLMRe
         _ => {
             let system = Message::text_message(MessageRole::System, agent.system.clone());
             let mut request = LLMRequest::new(name, vec![system]);
-            request.tools = definitions(&agent.toolbox, &opened.model.id);
+            request.tools = definitions(&agent.toolbox, &opened.model);
             request
         }
     };
@@ -280,20 +296,7 @@ fn head(agent: &Agent, cut: &[Arc<Message>], summary: &str) -> Message {
         words.extend(listed(WORDS));
         files.extend(listed(FILES));
         for call in calls(message) {
-            let input = arguments(call);
-            let named = ["file_path", "path", "notebook_path"].iter();
-            files.extend(named.filter_map(|key| input.get(*key)?.as_str().map(str::to_owned)));
-            let patch = input
-                .get("input")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let touched = patch.lines().filter_map(|line| {
-                let (verb, path) = line.strip_prefix("*** ")?.split_once(" File: ")?;
-                ["Add", "Update", "Delete"]
-                    .contains(&verb)
-                    .then(|| path.trim().to_owned())
-            });
-            files.extend(touched);
+            files.extend(crate::tools::files(&arguments(call), None));
         }
     }
     // What was named last matters most; a name keeps its last place.

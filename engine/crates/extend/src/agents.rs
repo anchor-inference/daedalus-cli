@@ -68,9 +68,11 @@ impl AgentDefinition {
     }
 }
 
+/// Whether an entry of a list of tools means `tool`.
+///
 /// `Bash`, `Bash(git *)` (the whole tool: an agent's list chooses tools, rules choose calls),
 /// `mcp__server`, `mcp__server__*`, `mcp__*` and `*`.
-fn covers(name: &str, tool: &str) -> bool {
+pub fn covers(name: &str, tool: &str) -> bool {
     let name = name.split('(').next().unwrap_or(name).trim();
     name == "*"
         || crate::rules::same_tool(name, tool)

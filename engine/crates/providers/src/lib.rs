@@ -12,6 +12,7 @@ mod price;
 mod problem;
 mod responses;
 mod retry;
+mod search;
 mod wire;
 
 pub use catalogue::{Catalogue, Environment, Model, Opened, ProviderInfo, Wire};
@@ -19,3 +20,4 @@ pub use price::{Price, PriceTier, TokenUsage, cost};
 pub use problem::{ProviderProblem, Reason};
 pub use protocore_openai::wire::ImageLoader;
 pub use retry::{Callbacks, Retries, Retry};
+pub use search::{SearchReport, SearchRequest};

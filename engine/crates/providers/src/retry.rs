@@ -56,7 +56,7 @@ impl Default for Retries {
 impl Retries {
     /// Half of the wait is left to chance, so that the sessions of one machine, refused together,
     /// do not come back together.
-    fn wait(&self, attempt: u32, asked: Option<Duration>) -> Duration {
+    pub(crate) fn wait(&self, attempt: u32, asked: Option<Duration>) -> Duration {
         let doubled = self
             .first_wait
             .saturating_mul(1 << attempt.saturating_sub(1).min(16))

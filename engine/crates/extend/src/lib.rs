@@ -24,13 +24,13 @@ mod skills;
 mod testing;
 mod web;
 
-pub use agents::AgentDefinition;
+pub use agents::{AgentDefinition, covers};
 pub use config::{Compaction, Config, Permissions};
 pub use hooks::{
     Event, HookEvent, HookInfo, HookTable, Hooks, Moment, Outcome, Permission, Report, Went,
 };
-pub use host::{Ask, Fork, Gate, Host, Verdict};
-pub use instructions::InstructionFile;
+pub use host::{Ask, Fork, Gate, Host, Search, Verdict};
+pub use instructions::{Beside, InstructionFile};
 pub use mcp::{McpHub, ServerConfig, ServerInfo, ServerState, Toolbox, Transport};
 pub use roots::{CommandLine, Env, Notice, Roots, Scope};
 pub use skills::{Expand, Expanded, Kind, SKILL_METADATA_KEY, Skill};
@@ -96,11 +96,7 @@ impl Extensions {
         let mcp = McpHub::new(&config, &roots, &project_dir);
         let search = web::Engine::choose(&config, &roots).unwrap_or_else(|why| {
             let path = roots.config_dir.join("config.json");
-            notices.push(Notice::new(
-                &path,
-                None,
-                format!("{why}: there is no WebSearch"),
-            ));
+            notices.push(Notice::new(&path, None, format!("{why}: not used")));
             None
         });
         Arc::new(Self {
@@ -157,12 +153,7 @@ impl Extensions {
         held(&self.notices).extend(notices);
         let mut parts = Vec::new();
         if !files.is_empty() {
-            parts.push(format!(
-                "These instructions apply to {} and the files around it. Follow them from now \
-                 on.\n\n{}",
-                path.display(),
-                instructions::rendered(&files)
-            ));
+            parts.push(instructions::told(&path, &files));
         }
         if !skills.is_empty() {
             let lines: Vec<String> = skills
@@ -175,6 +166,11 @@ impl Extensions {
             ));
         }
         (!parts.is_empty()).then(|| parts.join("\n\n"))
+    }
+
+    /// The same for a subagent's conversation, which begins without any.
+    pub fn beside(&self) -> Beside {
+        held(&self.instructions).beside()
     }
 
     /// After a compaction the messages of [`Extensions::touched`] are gone: the next touch gives
@@ -233,6 +229,16 @@ impl Extensions {
         }
     }
 
+    /// The whole text of a skill, whoever may start it: what an agent's definition names under
+    /// `skills` is in its conversation from the beginning.
+    pub async fn skill_text(&self, request: Expand<'_>) -> Result<String, String> {
+        let skill = held(&self.skills).get(request.name).cloned();
+        match skill {
+            Some(skill) => self.expand_skill(&skill, &request).await,
+            None => Err(format!("There is no skill `{}`.", request.name)),
+        }
+    }
+
     pub fn agents(&self) -> Vec<AgentDefinition> {
         self.agents.clone()
     }
@@ -257,8 +263,13 @@ impl Extensions {
         self.mcp.clone()
     }
 
-    /// `Skill` when there is one the model may start, `WebFetch`, and `WebSearch` when a service is
-    /// set up.
+    /// Whether the person set up a search service. Otherwise `WebSearch` asks the host, and is of
+    /// use only with a model whose provider searches.
+    pub fn searches(&self) -> bool {
+        self.search.is_some()
+    }
+
+    /// `Skill` when there is one the model may start, `WebFetch` and `WebSearch`.
     pub fn tools(self: &Arc<Self>, host: Arc<dyn Host>) -> Vec<Arc<dyn Tool>> {
         let mut tools: Vec<Arc<dyn Tool>> = Vec::new();
         if held(&self.skills)
@@ -277,9 +288,7 @@ impl Extensions {
             allowed,
             &self.roots.env,
         )));
-        if let Some(engine) = &self.search {
-            tools.push(Arc::new(web::WebSearch::new(host, engine.clone())));
-        }
+        tools.push(Arc::new(web::WebSearch::new(host, self.search.clone())));
         tools
     }
 

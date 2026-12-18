@@ -16,13 +16,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::hub::{McpHub, Server, clipped};
-use crate::host::{Call, Host, arguments, definition, set_aside};
-
-/// What of a result goes into the conversation; the rest waits in a file.
-const MOST_CHARACTERS: usize = 50_000;
-/// As far as a server can raise that for a tool of its own.
-const CEILING: usize = 500_000;
-const PREVIEW: usize = 4_000;
+use crate::host::{Call, Host, arguments, definition};
 
 /// A tool a server offers.
 pub(super) struct Offered {
@@ -33,7 +27,6 @@ pub(super) struct Offered {
     pub read_only: bool,
     pub destructive: bool,
     pub always_load: bool,
-    pub most: usize,
 }
 
 impl Offered {
@@ -44,7 +37,6 @@ impl Offered {
     ) -> Self {
         let hints = tool.annotations.as_ref();
         let extra = |key: &str| tool.meta.as_ref().and_then(|meta| meta.get(key));
-        let most = extra("anthropic/maxResultSizeChars").and_then(Value::as_u64);
         let description = clipped(tool.description.as_deref().unwrap_or_default());
         let title = tool
             .title
@@ -61,7 +53,6 @@ impl Offered {
             always_load: extra("anthropic/alwaysLoad")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
-            most: most.map_or(MOST_CHARACTERS, |most| (most as usize).min(CEILING)),
             own_name: tool.name.into_owned(),
             definition: ToolDefinition::new(name, description, parameters),
         }
@@ -71,7 +62,6 @@ impl Offered {
 /// One of them, with the way to its server. It keeps its definition for good: the one the model
 /// was given at the start of the conversation is the one it goes on seeing.
 pub(super) struct McpTool {
-    pub hub: Arc<McpHub>,
     pub server: Arc<Server>,
     pub offered: Arc<Offered>,
     pub host: Arc<dyn Host>,
@@ -147,32 +137,10 @@ impl McpTool {
         if text.is_empty() && images.is_empty() {
             text = "(no output)".to_owned();
         }
-        let mut answer = call.answer(within(&self.hub, call, text, self.offered.most));
+        let mut answer = call.answer(text);
         answer.is_error = result.is_error.unwrap_or(false);
         answer.images = images;
         answer
-    }
-}
-
-/// A text that is too long goes to a file, and its beginning with the file's name to the model.
-fn within(hub: &McpHub, call: &Call, text: String, most: usize) -> String {
-    let length = text.chars().count();
-    if length <= most {
-        return text;
-    }
-    let start = |count: usize| text.chars().take(count).collect::<String>();
-    match set_aside(hub.data_dir(), call, &text) {
-        Ok(path) => format!(
-            "{}\n\n[Cut: {length} characters are too many for the conversation. All of it is in \
-             {}: search it with Grep or read parts with Read.]",
-            start(PREVIEW),
-            path.display()
-        ),
-        Err(error) => format!(
-            "{}\n\n[Cut: the first {most} of {length} characters; the rest could not be kept: \
-             {error}]",
-            start(most)
-        ),
     }
 }
 
@@ -336,7 +304,7 @@ impl ResourceTool {
                 if lines.is_empty() {
                     lines.push("There are no resources.".to_owned());
                 }
-                call.answer(within(&self.hub, &call, lines.join("\n"), MOST_CHARACTERS))
+                call.answer(lines.join("\n"))
             }
         }
     }
@@ -357,7 +325,7 @@ impl ResourceTool {
                     .map(contents)
                     .collect::<Vec<_>>()
                     .join("\n\n");
-                call.answer(within(&self.hub, call, text, MOST_CHARACTERS))
+                call.answer(text)
             }
             Err(error) => {
                 server.judge(&error, connection);

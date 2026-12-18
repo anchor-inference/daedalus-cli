@@ -414,10 +414,6 @@ impl McpHub {
         &self.servers
     }
 
-    pub(super) fn data_dir(&self) -> &Path {
-        &self.data_dir
-    }
-
     fn server(&self, name: &str) -> Result<&Arc<Server>, String> {
         let found = self
             .servers

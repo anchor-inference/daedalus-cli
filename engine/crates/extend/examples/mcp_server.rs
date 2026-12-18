@@ -124,7 +124,12 @@ pub fn main() {
             std::process::exit(3);
         }
         Some("--wait") => {
-            while !std::path::Path::new(&given[1]).exists() {
+            let file = std::path::Path::new(&given[1]);
+            while !file.exists() {
+                // The test is over, and whoever started this may have been killed.
+                if !file.parent().is_some_and(std::path::Path::exists) {
+                    return;
+                }
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
         }

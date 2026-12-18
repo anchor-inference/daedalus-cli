@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 
-use crate::host::{Ask, Fork, Gate, Host, Verdict};
+use crate::host::{Ask, Fork, Gate, Host, Search, Verdict};
 use crate::roots::{Env, Roots};
 
 /// A home folder of its own with files in it. `repo` is a repository.
@@ -53,6 +53,7 @@ pub(crate) enum Asked {
     Small(String),
     Shell(String, Vec<String>),
     Read(PathBuf),
+    Search(Search),
     Fork(Fork),
 }
 
@@ -125,6 +126,11 @@ impl Host for ScriptedHost {
     async fn read(&self, _: &str, path: &Path) -> Result<String, String> {
         self.note(Asked::Read(path.to_owned()));
         std::fs::read_to_string(path).map_err(|error| error.to_string())
+    }
+
+    async fn search(&self, _: &str, search: Search) -> Result<String, String> {
+        self.note(Asked::Search(search));
+        Ok("found".into())
     }
 
     async fn fork(&self, fork: Fork) -> Result<String, String> {

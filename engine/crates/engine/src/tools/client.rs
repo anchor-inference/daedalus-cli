@@ -8,6 +8,8 @@ use protocore::contracts::types::{ToolDefinition, ToolResultImage};
 use serde_json::{Value, json};
 
 use super::{Call, Hand, Outcome, definition};
+use crate::lender::rights;
+use crate::models::{self, Model};
 use crate::protocol::{Problem, Reason, ToolSpec};
 use crate::tuning;
 
@@ -37,22 +39,28 @@ impl Hand for ClientTool {
     fn ceiling(&self) -> usize {
         tuning::CLIENT_RESULT_CHARS
     }
-    fn families(&self) -> Option<&[String]> {
-        self.spec.families.as_deref()
+    fn fits(&self, model: &Model) -> bool {
+        let family = models::family(&model.id);
+        let families = self.spec.families.as_ref();
+        families.is_none_or(|families| families.iter().any(|name| name == family))
+    }
+    fn touches_files(&self) -> bool {
+        true
     }
 
     async fn call(&self, call: Call) -> Outcome {
         let mut params = json!({
-            "session_id": call.session.id,
+            "session_id": call.agent.session.id,
             "call_id": call.id,
             "name": self.spec.name,
             "input": call.input,
         });
-        if let Some(parent) = &call.parent {
+        if let Some(parent) = call.agent.stage.parent() {
             params["parent"] = json!(parent);
         }
+        rights(&mut params, call.hook, &call.granted);
         // Dropping this request, by the timeout or by an interruption, cancels it in the client.
-        let asked = call.session.engine.peer.request("tool.call", params);
+        let asked = call.agent.session.engine.peer.request("tool.call", params);
         let answer = match self.spec.timeout_ms {
             None => asked.await,
             Some(limit) => match tokio::time::timeout(Duration::from_millis(limit), asked).await {

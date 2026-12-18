@@ -17,7 +17,30 @@ pub struct InstructionFile {
     pub text: String,
 }
 
+/// The instructions that come with touched files, for a conversation beside the main one: what the
+/// one was given the other has not read.
+pub struct Beside(Instructions);
+
+impl Beside {
+    /// What applies in this conversation from now on because it touched `path`, each file once.
+    pub fn touched(&mut self, path: &Path) -> Option<String> {
+        // The main conversation's look at the same files has told the person what is wrong there.
+        let files = self.0.touched(path, &mut Vec::new());
+        (!files.is_empty()).then(|| told(path, &files))
+    }
+}
+
+/// How the files that came with `path` are put before the model.
+pub(crate) fn told(path: &Path, files: &[InstructionFile]) -> String {
+    format!(
+        "These instructions apply to {} and the files around it. Follow them from now on.\n\n{}",
+        path.display(),
+        rendered(files)
+    )
+}
+
 /// A rule that counts only for files its globs fit.
+#[derive(Clone)]
 struct Rule {
     file: InstructionFile,
     globs: GlobSet,
@@ -42,6 +65,7 @@ const IMPORT_DEPTH: usize = 4;
 /// and the model can read the rest when it needs it.
 const MOST_CHARACTERS: usize = 40_000;
 
+#[derive(Clone)]
 pub(crate) struct Instructions {
     startup: Vec<InstructionFile>,
     /// Came with the files that were touched.
@@ -119,6 +143,12 @@ impl Instructions {
 
     pub(crate) fn startup(&self) -> &[InstructionFile] {
         &self.startup
+    }
+
+    pub(crate) fn beside(&self) -> Beside {
+        let mut other = self.clone();
+        other.forget_touched();
+        Beside(other)
     }
 
     /// Every file the conversation holds.

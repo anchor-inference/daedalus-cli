@@ -61,6 +61,10 @@ impl Journal {
             .map_err(|error| failed(&self.path, &error))
     }
 
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// Open the file of session `id` and read it through.
     pub fn resume(data_dir: &Path, id: &str) -> Result<(Self, Transcript), Problem> {
         let path = find(data_dir, id)?;
@@ -327,12 +331,17 @@ fn glance(path: &Path, updated_at: i64) -> Option<Entry> {
             title: String,
         },
         Spent(Spent),
+        Rewound {
+            prompt_id: String,
+        },
         #[serde(other)]
         Other,
     }
 
     let file = File::open(path).ok()?;
     let mut entry: Option<Entry> = None;
+    // Going back takes the prompts after that point out of the conversation again.
+    let mut prompts: Vec<(String, String)> = Vec::new();
     read(&file, path, |line| {
         match (serde_json::from_slice(line), &mut entry) {
             (Ok(Glimpse::Session(header)), _) => {
@@ -353,10 +362,11 @@ fn glance(path: &Path, updated_at: i64) -> Option<Entry> {
                     prompt: Some(prompt),
                     ..
                 }),
-                Some(entry),
-            ) => {
-                entry.messages += 1;
-                entry.last_prompt = prompt.display.unwrap_or(prompt.text);
+                _,
+            ) => prompts.push((prompt.id, prompt.display.unwrap_or(prompt.text))),
+            (Ok(Glimpse::Rewound { prompt_id }), _) => {
+                let at = prompts.iter().rposition(|(id, _)| *id == prompt_id);
+                prompts.truncate(at.unwrap_or(prompts.len()));
             }
             (Ok(Glimpse::Title { title }), Some(entry)) => entry.title = title,
             (Ok(Glimpse::Spent(spent)), Some(entry)) => {
@@ -366,5 +376,8 @@ fn glance(path: &Path, updated_at: i64) -> Option<Entry> {
         }
     })
     .ok()?;
-    entry
+    let mut entry = entry?;
+    entry.messages = prompts.len();
+    entry.last_prompt = prompts.pop().map(|(_, text)| text).unwrap_or_default();
+    Some(entry)
 }

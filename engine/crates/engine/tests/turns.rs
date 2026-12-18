@@ -347,6 +347,11 @@ fn sessions_are_listed_renamed_forked_rewound_and_cleared() {
         sent.contains("first question") && !sent.contains("The second question"),
         "{sent}"
     );
+    let listed = client.ask("session.list", json!({"cwd": "/work/project"}))["sessions"].clone();
+    let listed = listed.as_array().unwrap().iter();
+    let row = listed.clone().find(|row| row["id"] == *id).unwrap();
+    assert_eq!(row["messages"], 2, "{row}");
+    assert_eq!(row["last_prompt"], "Another second question");
     let messages = client.ask("session.messages", json!({"session_id": id, "after": 2}));
     assert_eq!(
         (

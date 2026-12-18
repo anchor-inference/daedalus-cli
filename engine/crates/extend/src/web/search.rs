@@ -1,8 +1,9 @@
 //! `WebSearch`, over whichever search service the person has.
 //!
-//! There is no search without a key or an address: the pages of the known engines answer programs
-//! with a check for humans, and the free endpoints that exist run into their limit after a few
-//! questions. A tool that fails every other time costs more than one that is not there.
+//! Without a key or an address the provider of the model is asked, where it searches by itself.
+//! Otherwise there is no search: the pages of the known engines answer programs with a check for
+//! humans, and the free endpoints that exist run into their limit after a few questions. A tool that
+//! fails every other time costs more than one that is not there.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,11 +13,10 @@ use protocore::contracts::types::records::{ToolDefinition, ToolResult};
 use protocore::ports::tools::Tool;
 use protocore::ports::{CallCx, PortError, PortFuture};
 use reqwest::{RequestBuilder, Url};
-use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::config::Config;
-use crate::host::{Call, Host, arguments, definition};
+use crate::host::{Call, Host, Search, arguments, definition};
 use crate::roots::Roots;
 use crate::web::{USER_AGENT, reason};
 
@@ -151,7 +151,7 @@ impl Engine {
         Ok(Some(Self { kind, key, url }))
     }
 
-    async fn search(&self, client: &reqwest::Client, ask: &Input) -> Result<Vec<Found>, String> {
+    async fn search(&self, client: &reqwest::Client, ask: &Search) -> Result<Vec<Found>, String> {
         let mut last = String::new();
         // One more try for what passes by itself. The wait is short: the model is waiting too.
         for pause in [0, 1000] {
@@ -195,7 +195,7 @@ impl Engine {
         }
     }
 
-    fn request(&self, client: &reqwest::Client, ask: &Input) -> Result<RequestBuilder, String> {
+    fn request(&self, client: &reqwest::Client, ask: &Search) -> Result<RequestBuilder, String> {
         let query = self.query(ask);
         let post = |body: Value| client.post(&self.url).json(&body);
         let get = |url: &str, pairs: &[(&str, &str)]| {
@@ -240,7 +240,7 @@ impl Engine {
     }
 
     /// The words, with the sites written into them for a service that has no field for those.
-    fn query(&self, ask: &Input) -> String {
+    fn query(&self, ask: &Search) -> String {
         if matches!(self.kind, Service::Tavily | Service::Exa) {
             return ask.query.clone();
         }
@@ -307,7 +307,7 @@ impl Engine {
     }
 }
 
-fn with_domains(mut body: Value, ask: &Input, include: &str, exclude: &str) -> Value {
+fn with_domains(mut body: Value, ask: &Search, include: &str, exclude: &str) -> Value {
     if !ask.allowed_domains.is_empty() {
         body[include] = json!(ask.allowed_domains);
     }
@@ -356,18 +356,10 @@ struct Found {
     date: String,
 }
 
-#[derive(Deserialize)]
-struct Input {
-    query: String,
-    #[serde(default)]
-    allowed_domains: Vec<String>,
-    #[serde(default)]
-    blocked_domains: Vec<String>,
-}
-
 pub(crate) struct WebSearch {
     host: Arc<dyn Host>,
-    engine: Engine,
+    /// `None`: the model's provider is asked.
+    engine: Option<Engine>,
     client: reqwest::Client,
 }
 
@@ -378,7 +370,7 @@ messages. Write the query as you would for a search engine. Read a result with W
 rely on it. Name the sources you used in your answer.";
 
 impl WebSearch {
-    pub(crate) fn new(host: Arc<dyn Host>, engine: Engine) -> Self {
+    pub(crate) fn new(host: Arc<dyn Host>, engine: Option<Engine>) -> Self {
         let client = reqwest::Client::builder()
             .timeout(TIMEOUT)
             .user_agent(USER_AGENT)
@@ -391,7 +383,7 @@ impl WebSearch {
     }
 
     async fn run(&self, call: Call, input: Map<String, Value>) -> ToolResult {
-        let ask: Input = match arguments(&input) {
+        let ask: Search = match arguments(&input) {
             Ok(ask) => ask,
             Err(why) => return call.fail(why),
         };
@@ -408,7 +400,13 @@ impl WebSearch {
         {
             return *refused;
         }
-        let mut found = match self.engine.search(&self.client, &ask).await {
+        let Some(engine) = &self.engine else {
+            return match self.host.search(&call.session_id, ask).await {
+                Ok(text) => call.answer(text),
+                Err(why) => call.fail(format!("The search failed: {why}.")),
+            };
+        };
+        let mut found = match engine.search(&self.client, &ask).await {
             Ok(found) => found,
             Err(why) => return call.fail(format!("The search failed: {why}.")),
         };
@@ -516,7 +514,7 @@ mod tests {
             key: "key".into(),
             url: url.to_owned(),
         };
-        let tool = WebSearch::new(ScriptedHost::allowing(), engine);
+        let tool = WebSearch::new(ScriptedHost::allowing(), Some(engine));
         let call = Call {
             session_id: "s".into(),
             call_id: "c".into(),
@@ -652,5 +650,23 @@ mod tests {
             let said = Engine::choose(&config, &roots).err().unwrap();
             assert!(said.contains(says), "{said}");
         }
+    }
+
+    /// Nobody set up a service: the host is asked, after the person was.
+    #[tokio::test]
+    async fn without_a_service_the_host_searches() {
+        let host = ScriptedHost::allowing();
+        let tool = WebSearch::new(host.clone(), None);
+        let call = Call {
+            session_id: "s".into(),
+            call_id: "c".into(),
+        };
+        let input = json!({"query": "rust", "allowed_domains": ["doc.rust-lang.org"]});
+        let result = tool.run(call, input.as_object().cloned().unwrap()).await;
+        assert_eq!(result.model_content(), "found");
+        let asked = host.asked();
+        assert!(matches!(&asked[0], crate::testing::Asked::Permit(ask) if ask.name == "WebSearch"));
+        assert!(matches!(&asked[1], crate::testing::Asked::Search(search)
+            if search.allowed_domains == ["doc.rust-lang.org"]));
     }
 }

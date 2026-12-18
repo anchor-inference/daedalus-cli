@@ -43,7 +43,7 @@ Errors use JSON-RPC's `error` with a `code`, a `message` a person can read, and 
 | `credentials.set` | `{provider, key}` (`key: null` forgets it) → `{}` |
 | `providers.list` | → `{providers: [{id, label, wire, configured, env, key_url}]}`: every provider that could be used, and whether it has a credential |
 | `providers.check` | `{provider, key?}` → `{ok, models?, error?}`: one cheap authenticated request; `models` is how many the provider lists, where it says |
-| `models.list` | → `{default, small, models: [Model]}`: the models of configured providers. Those that list their own are asked again when their list is old, for at most a second and a half |
+| `models.list` | `{session_id?}` → `{default, small, models: [Model]}`: the models of configured providers; with a session, of those its folder configures too. Those that list their own are asked again when their list is old, for at most a second and a half |
 | `session.open` | `{cwd, trusted, resume?: <id>, continue?: bool, fork?: bool, model?, effort?, tools: [ToolSpec], append_system_prompt?, headless?, ephemeral?, max_turns?, max_cost_usd?, deadline_ms?, settings?, mcp_servers?}` → `{session: SessionInfo, history: [Event], queue, todos, usage, context}` |
 | `session.close` | `{session_id}` → `{}`: what still runs is interrupted |
 | `session.list` | `{cwd?, query?, limit?}` → `{sessions: [{id, title, cwd, branch, created_at, updated_at, messages, last_prompt, cost_usd}]}`, newest first |
@@ -62,7 +62,7 @@ Errors use JSON-RPC's `error` with a `code`, a `message` a person can read, and 
 | `session.context` | `{session_id}` → `Context`: what fills the window, by part |
 | `session.usage` | `{session_id}` → `Usage` |
 | `commands.list` | `{session_id}` → `{commands: [{name, description, args, source: "command" \| "skill" \| "mcp", scope: "user" \| "project"}]}` |
-| `command.run` | `{session_id, name, args, client_id}` → `{}`: expands a custom command or a skill into a prompt and sends it |
+| `command.run` | `{session_id, name, args, client_id}` → `{}`: expands a custom command or a skill into a prompt and sends it. Commands it holds run as `Bash` calls of the client before it answers. A skill that asks for a conversation of its own runs as a subagent at the start of the turn |
 | `hook.run` | `{session_id, event: "PermissionRequest" \| "Notification", tool_name?, tool_input?, message?, title?, notification_type?}` → `{decision?: "allow" \| "deny", message?, input?}`: the hooks of a moment only the client sees, a question put to the person. It asks before it draws the question |
 | `agents.list`, `hooks.list`, `memory.files` | `{session_id}` → what is loaded and from which file |
 | `mcp.list` | `{session_id}` → `{servers: [{name, scope, state, tools, error?, needs_auth}]}` |
@@ -86,6 +86,12 @@ name. Both come from the command line (`--settings`, `--mcp-config`), which is t
 they count whether or not the folder is `trusted`, for this session and the ones `session.clear`
 makes of it.
 
+Hooks of the settings files, of skills in use and of agents run in the engine, each reported by an
+event `hook`. A hook that refuses a message (`UserPromptSubmit`) takes it out of the conversation: there
+is no `user.message` for it, a `notice` says why, and a turn begun for it ends at once as `completed`. A
+hook that ends the turn (`continue: false`) makes its outcome `interrupted`, with a `notice`. A `Stop`
+hook that asks for more work is heard eight times in a row and then no longer.
+
 `max_turns` counts the model requests of one turn, without the subagents'. `max_cost_usd` is for the
 session, subagents included. `deadline_ms` is a moment, in milliseconds since the epoch. Of the two
 the model is told at 50, 25 and 10 % remaining. Shortly before any of the three is reached the
@@ -104,8 +110,10 @@ the schema leaves one reading: a number in a string, a JSON text where an object
 single item where a list belongs.
 
 `Model` is `{id, label, provider, context_window, max_output_tokens, efforts: [string],
-default_effort, images, price: {input, output, cache_read, cache_write} | null}`, prices in dollars
-per million tokens. `id` is `<provider>/<model>`.
+default_effort, images, search, price: {input, output, cache_read, cache_write} | null}`, prices in dollars
+per million tokens. `id` is `<provider>/<model>`. `search` says that the
+provider can search the web itself: `WebSearch` is offered to such a model without a search service in
+the settings, and the search is a request of its own in `usage`.
 
 `SessionInfo` is `{id, title, cwd, branch, model, effort, created_at}`.
 
@@ -139,7 +147,7 @@ payload}`; `seq` grows by one within a session while the engine runs.
 | `message.discarded` | `{message_id}`: a reply cut off and asked for again; the screen takes it back |
 | `tool.started` | `{id, name, input, parent?, at}`: the arguments are complete |
 | `tool.output` | `{id, text}`: output of a tool the engine runs, as it comes |
-| `tool.finished` | `{id, name, output, is_error, meta?, parent?, at, duration_ms}` |
+| `tool.finished` | `{id, name, output, is_error, meta?, input?, parent?, at, duration_ms}`. `input` is there when the call was run with other arguments than `tool.started` named: a hook changed them, or a slip in their form was corrected |
 | `todos.changed` | `{items: [{text, active_text, status: "pending" \| "active" \| "done"}]}` |
 | `queue.changed` | `{items: [{id, client_id, text, mode: "steer" \| "queue"}]}`: `steer` is read at the next model request, `queue` after the turn |
 | `usage.changed` | `{usage: Usage, context_used, context_window, cache_miss}`: after every model request. `cache_miss` is null when the request began with the exact bytes of the one before it, or was the first; else `{part: "system" \| "tools" \| "message" \| "model" \| "expired", index?, cause?}`: the first thing that differed (`index` of the message), `cause` being `compaction`, `eviction` or `rewind` where the engine did it on purpose. `expired` is a request that differed in nothing and still was not read from the cache |

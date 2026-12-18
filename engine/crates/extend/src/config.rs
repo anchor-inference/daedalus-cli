@@ -54,6 +54,13 @@ pub struct Config {
     pub instruction_excludes: Vec<String>,
 }
 
+impl Config {
+    /// What the person's own files say, whatever the folder: for what the sessions share.
+    pub fn personal(roots: &Roots) -> Self {
+        load(roots, false).config
+    }
+}
+
 /// The rules in Claude Code's syntax, `Bash(git *)`. The client decides by them; they are read here
 /// because they lie in the same files.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

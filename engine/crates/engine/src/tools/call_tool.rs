@@ -11,6 +11,8 @@ use protocore::contracts::types::ToolDefinition;
 use serde_json::{Map, Value, json};
 
 use super::{Call, Hand, Outcome, definition, form};
+use crate::agent::Agent;
+use crate::tuning;
 
 pub const NAME: &str = "CallTool";
 
@@ -52,48 +54,58 @@ pub fn describe(definition: &ToolDefinition) -> String {
     )
 }
 
+/// The tool a call through `CallTool` means, with its own arguments: it is run under its own name, so
+/// that hooks, rules and the screen see what is really done. An outcome is the answer to a call that
+/// reaches no tool.
+pub fn reach(agent: &Agent, input: &mut Map<String, Value>) -> Result<Arc<dyn Hand>, Box<Outcome>> {
+    let name = input.get("name").and_then(Value::as_str);
+    let name = name.unwrap_or_default().to_owned();
+    let Some(tool) = agent.reach(&name) else {
+        let others = agent.deferred();
+        let names = others.iter().map(|tool| tool.definition().name.as_str());
+        let names: Vec<&str> = names.take(tuning::NAMED_TOOLS).collect();
+        let known = match others.len() {
+            0 => "There are none at the moment.".to_owned(),
+            all if all > names.len() => {
+                format!("Some of the {all} there are: {}.", names.join(", "))
+            }
+            _ => format!("There are: {}.", names.join(", ")),
+        };
+        let text = format!("There is no such tool to call this way. {known}");
+        return Err(Box::new(Outcome::error(text)));
+    };
+    let definition = tool.definition();
+    let Some(Value::Object(mut arguments)) = input.remove("arguments") else {
+        return Err(Box::new(Outcome::text(describe(definition))));
+    };
+    form::correct(&definition.parameters.properties, &mut arguments);
+    let missing: Vec<&str> = definition
+        .parameters
+        .required
+        .iter()
+        .filter(|name| !arguments.contains_key(*name))
+        .map(String::as_str)
+        .collect();
+    if !missing.is_empty() {
+        let missing = missing.join(", ");
+        let text = format!("Missing: {missing}.\n{}", describe(definition));
+        return Err(Box::new(Outcome::error(text)));
+    }
+    *input = arguments;
+    Ok(tool)
+}
+
 #[async_trait]
 impl Hand for CallTool {
     fn definition(&self) -> &ToolDefinition {
         &self.0
     }
 
+    /// A turn looks for the tool itself (see [`reach`]), so that the hooks are asked about that one.
     async fn call(&self, mut call: Call) -> Outcome {
-        let name = call
-            .input
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let others = call.session.deferred();
-        let Some(tool) = others.iter().find(|tool| tool.definition().name == name) else {
-            let names: Vec<&str> = others
-                .iter()
-                .map(|tool| tool.definition().name.as_str())
-                .collect();
-            let known = match names.as_slice() {
-                [] => "There are none at the moment.".to_owned(),
-                names => format!("There are: {}.", names.join(", ")),
-            };
-            return Outcome::error(format!("There is no such tool to call this way. {known}"));
-        };
-        let tool: Arc<dyn Hand> = Arc::clone(tool);
-        let definition = tool.definition();
-        let Some(Value::Object(mut arguments)) = call.input.remove("arguments") else {
-            return Outcome::text(describe(definition));
-        };
-        form::correct(&definition.parameters.properties, &mut arguments);
-        let missing: Vec<&str> = definition
-            .parameters
-            .required
-            .iter()
-            .filter(|name| !arguments.contains_key(*name))
-            .map(String::as_str)
-            .collect();
-        if !missing.is_empty() {
-            let missing = missing.join(", ");
-            return Outcome::error(format!("Missing: {missing}.\n{}", describe(definition)));
+        match reach(&call.agent, &mut call.input) {
+            Ok(tool) => tool.call(call).await,
+            Err(outcome) => *outcome,
         }
-        call.input = arguments;
-        tool.call(call).await
     }
 }

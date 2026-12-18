@@ -28,10 +28,11 @@ use serde_json::{Map, Value};
 use crate::anthropic::{Anthropic, AnthropicCapabilities};
 use crate::chat::{Quirk, QuirkTransport};
 use crate::live::{self, Asker, Local, UNKNOWN_WINDOW};
-use crate::price::Price;
+use crate::price::{Price, TokenUsage, cost};
 use crate::problem::{ProviderProblem, Reason};
 use crate::responses::{Responses, ResponsesCapabilities};
 use crate::retry::{Callbacks, Guard, Guarded, Retries, no_key, read_again};
+use crate::search::{self, By, OwnSearch, SearchReport, SearchRequest};
 use crate::wire::{Dialect, Endpoint, Native};
 
 const PROVIDERS: &str = include_str!("providers.json");
@@ -41,6 +42,9 @@ const USUAL_REPLY: i64 = 32_768;
 const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
 /// Enough of a list of models to count them.
 const LIST_LIMIT: usize = 8 << 20;
+const ANSWER_LIMIT: usize = 16 << 20;
+/// A model waits for the answer, and can ask again itself.
+const SEARCH_ATTEMPTS: u32 = 3;
 
 /// The API a provider speaks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +86,8 @@ pub struct Model {
     pub default_effort: Option<String>,
     /// Whether it sees images.
     pub images: bool,
+    /// Whether its provider can search the web for it.
+    pub search: bool,
     /// What it costs, when that is known.
     pub price: Option<Price>,
 }
@@ -139,7 +145,7 @@ impl<'de> Deserialize<'de> for ModelEntry {
 }
 
 impl ModelEntry {
-    fn offer(&self, provider: &str) -> Model {
+    fn offer(&self, provider: &str, search: bool) -> Model {
         let context_window = self.context_window.unwrap_or(UNKNOWN_WINDOW);
         Model {
             id: format!("{provider}/{}", self.id),
@@ -154,6 +160,7 @@ impl ModelEntry {
             efforts: self.efforts.clone(),
             default_effort: self.default_effort.clone(),
             images: self.images,
+            search,
             price: self.price.clone(),
         }
     }
@@ -214,6 +221,8 @@ struct Definition {
     local: Option<Local>,
     /// Look for it without being told that it is there.
     probe: bool,
+    /// The search tool of its own that it has.
+    web_search: Option<OwnSearch>,
     /// The longest silence of a reply, in seconds.
     timeout_seconds: Option<f64>,
 }
@@ -507,6 +516,133 @@ impl Catalogue {
         })
     }
 
+    /// Has the provider of the model `id` search the web with its own tool and answer. A model whose
+    /// [`Model::search`] is false has none.
+    pub async fn search(
+        &self,
+        id: &str,
+        request: &SearchRequest,
+    ) -> Result<SearchReport, ProviderProblem> {
+        let opened = self.split(id).zip(self.model(id));
+        let Some(((provider, name), model)) = opened else {
+            let of = id.split('/').next().unwrap_or_default();
+            let message = format!("there is no model {id:?}");
+            return Err(ProviderProblem::new(Reason::UnknownModel, of, message));
+        };
+        let failed = |message: &str| {
+            let message = format!("{}: {message}", provider.label());
+            ProviderProblem::new(Reason::Invalid, &*provider.id, message)
+        };
+        let Some(own) = provider.definition.web_search else {
+            return Err(failed("it has no web search of its own"));
+        };
+        let key = self.key_of(provider);
+        if key.is_none() && provider.needs_key() {
+            let env = &provider.definition.api_key_env.0;
+            return Err(no_key(&provider.id, provider.label(), env));
+        }
+        let mut route = provider.route(name);
+        if own.by == By::OpenRouter {
+            // One address for the models of every maker.
+            (route.wire, route.auth) = (Wire::Responses, Auth::Bearer);
+        }
+        let headers = provider.headers(&route, key.as_deref());
+        let mut messages = own.by.opening(request);
+        let mut usage = TokenUsage::default();
+        let (mut spent, mut pages) = (0.0, Vec::new());
+        for _ in 0..search::ROUNDS {
+            let longest = model.max_output_tokens;
+            let body = own
+                .by
+                .body(name, &model.efforts, longest, &messages, request);
+            let answer = self.post(provider, own.by.path(), &headers, &body).await?;
+            let reply = own.by.read(&answer, &messages);
+            let tokens = model.price.as_ref().map(|price| cost(price, &reply.usage));
+            spent += reply
+                .usage
+                .reported_cost
+                .unwrap_or_else(|| tokens.unwrap_or_default() + reply.searches as f64 * own.price);
+            usage.input += reply.usage.input;
+            usage.output += reply.usage.output;
+            usage.cache_read += reply.usage.cache_read;
+            usage.cache_write += reply.usage.cache_write;
+            usage.reasoning += reply.usage.reasoning;
+            usage.reported_cost = Some(spent);
+            pages.extend(reply.pages);
+            if let Some(more) = reply.go_on {
+                messages = more;
+                continue;
+            }
+            let mut text = reply.text.trim().to_owned();
+            if text.is_empty() {
+                let why = reply
+                    .failed
+                    .as_deref()
+                    .unwrap_or("the search found no answer");
+                return Err(failed(why));
+            }
+            if !pages.is_empty() {
+                text.push_str("\n\nSources:");
+            }
+            for (title, url) in pages {
+                text.push_str(&format!("\n- {title}: {url}"));
+            }
+            return Ok(SearchReport { text, usage });
+        }
+        Err(failed("the search did not come to an end"))
+    }
+
+    /// One request whose answer comes whole, sent again when it was not taken.
+    async fn post(
+        &self,
+        provider: &Provider,
+        path: &str,
+        headers: &[(String, String)],
+        body: &Value,
+    ) -> Result<Value, ProviderProblem> {
+        let id = provider.id.as_str();
+        let headers = request_header_map(headers)
+            .map_err(|error| ProviderProblem::new(Reason::Invalid, id, error))?;
+        let url = format!(
+            "{}{path}",
+            provider.definition.base_url.trim_end_matches('/')
+        );
+        let client = provider.client()?;
+        let mut attempt = 1;
+        loop {
+            let request = with_headers(client.post(&url), &headers).json(body);
+            let mut error = match request.timeout(search::TIMEOUT).send().await {
+                Err(error) => transport_error(id, &error),
+                Ok(response) => {
+                    let status = i64::from(response.status().as_u16());
+                    let headers = header_map(response.headers());
+                    match read_head(response, ANSWER_LIMIT).await {
+                        Err(error) => transport_error(id, &error),
+                        Ok(answer) if status < 300 => {
+                            return serde_json::from_slice(&answer).map_err(|error| {
+                                let message = format!("{id}: the answer is no JSON: {error}");
+                                ProviderProblem::new(Reason::Internal, id, message)
+                            });
+                        }
+                        Ok(answer) => {
+                            let text = String::from_utf8_lossy(&answer);
+                            error_for_response(id, status, &text, &headers, false)
+                        }
+                    }
+                }
+            };
+            read_again(&mut error);
+            let problem = ProviderProblem::from_llm(id, &error);
+            let asked = problem.retry_after;
+            let patient = asked.unwrap_or_default() <= self.retries.patience;
+            if !error.retryable || attempt >= SEARCH_ATTEMPTS || !patient {
+                return Err(problem);
+            }
+            tokio::time::sleep(self.retries.wait(attempt, asked)).await;
+            attempt += 1;
+        }
+    }
+
     /// Asks the providers that list their own models, unless their list is less than a day old;
     /// local servers every time. One that does not answer keeps the list it had.
     ///
@@ -643,7 +779,7 @@ impl Catalogue {
         }
         entries
             .into_iter()
-            .map(|entry| entry.offer(&provider.id))
+            .map(|entry| entry.offer(&provider.id, provider.definition.web_search.is_some()))
             .collect()
     }
 

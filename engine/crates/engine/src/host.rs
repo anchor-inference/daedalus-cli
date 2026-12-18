@@ -28,17 +28,13 @@ fn absent<'a, T: Send + 'a>() -> PortFuture<'a, T> {
     ready(Err(error("this engine keeps none")))
 }
 
-/// The ports of one engine of the core: the given model, tools and hooks, and nothing else.
-pub fn ports(
-    llm: Arc<dyn LlmProvider>,
-    tools: Arc<dyn Registry>,
-    hooks: Arc<dyn HookManager>,
-) -> Ports {
+/// The ports of one engine of the core: the given model and tools, and nothing else.
+pub fn ports(llm: Arc<dyn LlmProvider>, tools: Arc<dyn Registry>) -> Ports {
     let mut ports = Ports::new(
         llm,
         tools,
         Arc::new(NoEvents),
-        hooks,
+        Arc::new(NoHooks),
         Arc::new(NoSkills),
         Arc::new(NoBlobs),
     );
@@ -51,7 +47,7 @@ pub fn ports(
 /// A call context outside any turn.
 pub fn outside() -> CallCx {
     let tools = Arc::new(ToolRegistry::new(LexiconChoice::Off, None));
-    let ports = ports(Arc::new(Nobody), tools, Arc::new(NoHooks));
+    let ports = ports(Arc::new(Nobody), tools);
     let config = QueryEngineConfig::new("outside", "local", "outside", "outside");
     let engine = QueryEngine::new(config, ports).expect("a valid configuration");
     let (scope, _events) = NativeDrive::open();
@@ -106,7 +102,9 @@ impl EventStream for NoEvents {
     }
 }
 
-pub struct NoHooks;
+/// The hooks of the person run where a tool is dispatched (`tools/dispatch.rs`), under the tool's own
+/// name and with the answer of the client's guard.
+struct NoHooks;
 
 impl HookManager for NoHooks {
     fn invoke<'a>(

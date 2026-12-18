@@ -3,52 +3,8 @@
 
 mod common;
 
-use std::collections::HashMap;
-
-use common::Client;
+use common::{Client, assert_begins_with, check};
 use serde_json::{Value, json};
-
-/// The parts of a request in the order a provider reads them.
-fn parts(request: &Value) -> Vec<String> {
-    let mut parts = vec![request["model"].to_string(), request["tools"].to_string()];
-    for message in request["messages"].as_array().unwrap() {
-        let mut message = message.clone();
-        message.as_object_mut().unwrap().remove("created_at");
-        parts.push(message.to_string());
-    }
-    parts
-}
-
-fn assert_begins_with(before: &Value, request: &Value, what: &str) {
-    let (before, request) = (parts(before), parts(request));
-    for (index, part) in before.iter().enumerate() {
-        let now = request.get(index);
-        assert_eq!(
-            now,
-            Some(part),
-            "{what}: part {index} of {} changed",
-            before.len()
-        );
-    }
-}
-
-/// Check every conversation on its own, and give back how many requests were looked at.
-fn check(client: &Client) -> usize {
-    let mut last: HashMap<String, Value> = HashMap::new();
-    let requests = client.requests("");
-    for request in &requests {
-        let key = request["session_key"].as_str().unwrap().to_owned();
-        let purpose = request["purpose"].as_str().unwrap();
-        if let Some(before) = last.get(&key) {
-            assert_begins_with(before, request, &format!("{purpose} of {key}"));
-        }
-        // What is asked beside the conversation is not part of what comes next.
-        if ["main", "task"].contains(&purpose) {
-            last.insert(key, request.clone());
-        }
-    }
-    requests.len()
-}
 
 fn misses(client: &Client) -> Vec<Value> {
     let usage = client
@@ -236,7 +192,7 @@ fn the_beginning_of_every_conversation_is_small() {
     let tools = request["tools"].to_string().len() / 4;
     let messages = request["messages"].to_string().len() / 4;
     println!("{names:?}: about {tools} tokens; system prompt and first message: about {messages}");
-    assert_eq!(names, ["AskUser", "CallTool", "Task", "TodoWrite"]);
+    assert_eq!(names, ["AskUser", "Task", "TodoWrite", "WebFetch"]);
     assert!(
         tools < 1_600,
         "the engine's tools take about {tools} tokens"

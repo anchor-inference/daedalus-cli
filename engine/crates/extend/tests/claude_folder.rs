@@ -9,7 +9,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use dae_extend::{
     Ask, Env, Event, Expand, Extensions, Fork, Gate, HookEvent, Host, Moment, Permission, Roots,
-    Scope, ServerState, Verdict,
+    Scope, Search, ServerState, Verdict,
 };
 use serde_json::{Value, json};
 
@@ -39,6 +39,10 @@ impl Host for Engine {
 
     async fn read(&self, _: &str, path: &Path) -> Result<String, String> {
         std::fs::read_to_string(path).map_err(|error| error.to_string())
+    }
+
+    async fn search(&self, _: &str, _: Search) -> Result<String, String> {
+        Err("no search".to_owned())
     }
 
     async fn fork(&self, _: Fork) -> Result<String, String> {
