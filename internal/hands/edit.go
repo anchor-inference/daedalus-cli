@@ -73,7 +73,7 @@ func (c Change) clipped() Change {
 // the files may have changed in between.
 func (h *Hands) changes(paths []string, text string, plan func() ([]*pending, error), done func([]*pending) string) *Prepared {
 	return &Prepared{
-		Call: permission.Call{Writes: paths},
+		Call: permission.Call{Writes: paths, Claims: claims(paths, plan)},
 		Text: text,
 		Preview: func() ([]Change, error) {
 			files, err := plan()
@@ -106,6 +106,29 @@ func (h *Hands) changes(paths []string, text string, plan func() ([]*pending, er
 			return r
 		},
 	}
+}
+
+// claims finds the file that the changes turn into a skill, a command or an agent with rights or hooks
+// it did not have: the person is asked about that one.
+func claims(paths []string, plan func() ([]*pending, error)) string {
+	if !slices.ContainsFunc(paths, permission.Carries) {
+		return ""
+	}
+	files, err := plan()
+	if err != nil {
+		return "" // the call will fail with this
+	}
+	for _, f := range files {
+		at := f.path
+		if f.moveTo != "" {
+			at = f.moveTo
+		}
+		had := f.old != nil && at == f.path && permission.Head(f.old.text) == permission.Head(f.text)
+		if permission.Carries(at) && !f.remove && !had && permission.Claims(f.text) {
+			return at
+		}
+	}
+	return ""
 }
 
 // apply writes all files or none: what was written before one that fails is put back.

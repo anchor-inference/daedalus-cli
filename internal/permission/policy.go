@@ -66,6 +66,8 @@ type Call struct {
 	Input map[string]any
 	// Reads and Writes are the files a file tool touches, absolute.
 	Reads, Writes []string
+	// Claims is a skill, a command or an agent among the Writes that the call gives rights or hooks.
+	Claims string
 	// Command is set for a shell call and judged by its text.
 	Command string
 	// ReadOnly says the tool changes nothing, for a tool that is neither of the above.
@@ -208,6 +210,23 @@ func (p *Policy) Forbids(call Call) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.open(call).forbidden()
+}
+
+// Unread reports the files a rule keeps from being read, for a search that goes through a whole
+// folder; nil when there is no such rule.
+func (p *Policy) Unread() func(path string) bool {
+	j := judgement{Policy: p}
+	for _, r := range p.Rules() {
+		if r.Kind == KindDeny && class(r.tool) == "Read" && r.spec != "" {
+			j.rules = append(j.rules, r)
+		}
+	}
+	if len(j.rules) == 0 {
+		return nil
+	}
+	return func(path string) bool {
+		return slices.ContainsFunc(j.rules, func(r Rule) bool { return j.anyPath(r, []string{path}) })
+	}
 }
 
 func (p *Policy) open(call Call) *judgement {
@@ -371,6 +390,11 @@ func (j *judgement) guarded() (path, why string) {
 	for _, f := range slices.Concat(j.call.Writes, j.reach.writes, j.reach.uses) {
 		if j.special(f) {
 			return f, "changes a protected file"
+		}
+	}
+	for _, f := range append(j.reach.carried, j.call.Claims) {
+		if f != "" {
+			return f, "may bring rights and hooks of its own, which count without a further question"
 		}
 	}
 	for _, f := range j.touched() {

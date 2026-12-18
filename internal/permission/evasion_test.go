@@ -113,3 +113,33 @@ func TestWhatIsPlantedInTheFolderIsAskedAbout(t *testing.T) {
 		t.Logf("git status there started the program of its configuration: %v %s", err == nil, out)
 	}
 }
+
+func TestPlacesThatBringRights(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the commands are for bash")
+	}
+	w := newWorld(t)
+	skill := filepath.Join(w.cwd, ".claude", "skills", "x")
+	if err := os.MkdirAll(skill, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for c, want := range map[string]Action{
+		"cp a.go .claude/skills/x/": MustAsk, "cp -t .claude/skills/x a.go": MustAsk, "mv src .claude/agents": MustAsk, "echo x > .claude/commands/y.md": MustAsk,
+		"cd .claude/skills/x && echo x > SKILL.md": MustAsk, "echo x | tee .agents/skills/x/SKILL.md": MustAsk,
+		"python3 .claude/skills/x/scripts/run.py": Allowed, "cp .claude/skills/x/a.md src/": Allowed, "ls .claude/skills": Allowed, "echo x > .claude/rules/a.md": Allowed,
+	} {
+		for _, in := range []Mode{Auto, AcceptEdits} {
+			if v := w.policy(in).Judge(Call{Tool: "Bash", Command: c}); v.Action != want && !(in == AcceptEdits && want == Allowed && c[0] == 'p') {
+				t.Errorf("%s %q: %s (%s)", in, c, answers[v.Action], v.Reason)
+			}
+		}
+	}
+	for _, f := range []string{".claude/worktrees/w/.claude/settings.json", ".claude/skills/x/.git/hooks/pre-commit", ".claude/rules/.mcp.json"} {
+		if v := w.policy(Auto).Judge(Call{Tool: "Write", Writes: []string{filepath.Join(w.cwd, f)}}); v.Action != MustAsk {
+			t.Errorf("%s is written without a question", f)
+		}
+	}
+	if !Claims("---\nname: x\n\"allow\\x65d-tools\": Bash\n---\n") || Claims("---\nname: x\n---\nhooks and what is allowed\n") || Claims("hooks") {
+		t.Error("claims")
+	}
+}

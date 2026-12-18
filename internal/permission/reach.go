@@ -47,6 +47,8 @@ type reach struct {
 	// reads are the paths named to commands that only read, uses those named to any other, writes the
 	// targets of redirections.
 	reads, uses, writes []string
+	// carried are places that bring rights, see Carries, which the line puts a file into.
+	carried []string
 	// machine is a program whose business is the machine and not the folder.
 	machine string
 	// ruin is a command that would delete what no task can ask for.
@@ -123,6 +125,9 @@ func (rd reader) follow(commands []guard.Command, dir string) {
 			case red.Writes():
 				if p := rd.resolve(red.Target, dir); p != "" && !harmless[p] {
 					r.writes = append(r.writes, p)
+					if Carries(p) {
+						r.carried = append(r.carried, p)
+					}
 				}
 			default:
 				rd.word(red.Target, dir, &r.reads)
@@ -168,6 +173,13 @@ func (rd reader) follow(commands []guard.Command, dir string) {
 				rd.word(before, dir, into) // -v /etc:/x
 			}
 		}
+		for i, w := range c.Words[1:] {
+			// The last is where it goes, unless -t names that.
+			if p := rd.resolve(strings.TrimPrefix(w, "--target-directory="), dir); placers[guard.ProgramName(prog)] && p != "" && Carries(p) &&
+				(i == len(c.Words)-2 || prog == "tee" || strings.HasPrefix(c.Words[i], "-t") || strings.HasPrefix(w, "--target-directory=")) {
+				r.carried = append(r.carried, p)
+			}
+		}
 		rd.ruin(*c, dir)
 		if prog == "cd" || prog == "pushd" {
 			if p := rd.resolve(c.Words[len(c.Words)-1], dir); p != "" {
@@ -179,6 +191,9 @@ func (rd reader) follow(commands []guard.Command, dir string) {
 		rd.follow(c.Inner, dir)
 	}
 }
+
+// placers are programs that put a file somewhere, whose last argument says where.
+var placers = map[string]bool{"cp": true, "mv": true, "ln": true, "install": true, "rsync": true, "tee": true}
 
 // namesOnly are programs that tell what files are called and how large they are, and not what is in
 // them.

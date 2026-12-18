@@ -266,6 +266,10 @@ func (h *Hands) grep(ctx context.Context, root string, match filter, s search, l
 	}
 	var files []found
 	cut, keys := false, 0
+	var unread func(string) bool
+	if h.opt.Unread != nil {
+		unread = h.opt.Unread()
+	}
 	if !st.IsDir() {
 		if !st.Mode().IsRegular() {
 			return fail("%s is %s, not a file", h.show(root), kindOf(st.Mode()))
@@ -273,8 +277,9 @@ func (h *Hands) grep(ctx context.Context, root string, match filter, s search, l
 		files = []found{{root, fs.FileInfoToDirEntry(st)}}
 	} else if cut, err = glob.Walk(ctx, root, func(p, rel string, e fs.DirEntry) bool {
 		if e.Type().IsRegular() && match.match(rel) {
-			if permission.HoldsKeys(p) {
-				// Reading one of these asks the person. A search of the folder must not be the way around.
+			if permission.HoldsKeys(p) || unread != nil && unread(p) {
+				// Reading one of these asks the person, or is refused. A search of the folder must not be
+				// the way around.
 				keys++
 				return true
 			}
@@ -384,7 +389,7 @@ func keysNote(n int) string {
 	if n == 0 {
 		return ""
 	}
-	return fmt.Sprintf("\n[%d files that usually hold keys were not searched; name one as path to search it]", n)
+	return fmt.Sprintf("\n[%d files that usually hold keys, or that a rule hides, were not searched; name one as path to search it]", n)
 }
 
 func (s search) file(path string) hits {

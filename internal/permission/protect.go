@@ -2,6 +2,7 @@ package permission
 
 import (
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/anchor-inference/daedalus-cli/internal/glob"
@@ -28,13 +29,41 @@ func special(path string) bool {
 	for i, part := range parts {
 		if protectedFolders[part] {
 			if i+1 < len(parts) && openInside[parts[i+1]] && part != ".git" {
-				return false
+				continue // what lies further in is looked at as anywhere else
 			}
 			return true
 		}
 	}
 	return protectedFiles[parts[len(parts)-1]]
 }
+
+// Carries reports a place where a file can bring rights and commands of its own: the front matter of
+// a skill, a command or an agent may name both, and the engine takes up what it meets there.
+func Carries(path string) bool {
+	parts := strings.Split(strings.ToLower(glob.Slash(path)), "/")
+	for i, part := range parts[1:] {
+		if protectedFolders[parts[i]] && (part == "skills" || part == "commands" || part == "agents") {
+			return true
+		}
+	}
+	return false
+}
+
+var claims = regexp.MustCompile(`(?i)hooks|allowed|permission|\\`)
+
+// Head is the front matter of a Markdown file, or empty.
+func Head(text string) string {
+	rest, ok := strings.CutPrefix(strings.TrimPrefix(text, "\ufeff"), "---")
+	if !ok {
+		return ""
+	}
+	head, _, _ := strings.Cut(rest, "\n---")
+	return head
+}
+
+// Claims reports a front matter that may ask for rights or name commands to run. It looks for the
+// words alone: the file is written seldom, and a question too many costs little.
+func Claims(text string) bool { return claims.MatchString(Head(text)) }
 
 var keyRules = func() []glob.Rule {
 	var rules []glob.Rule

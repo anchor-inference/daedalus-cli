@@ -445,7 +445,7 @@ func TestGrepAndGlob(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(r.dir, ".git"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	keys := "\n[1 files that usually hold keys were not searched; name one as path to search it]"
+	keys := "\n[1 files that usually hold keys, or that a rule hides, were not searched; name one as path to search it]"
 	cases := []struct {
 		tool  string
 		input map[string]any
