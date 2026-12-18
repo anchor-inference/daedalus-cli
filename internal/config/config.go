@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 )
@@ -22,6 +23,7 @@ const DefaultProfile = "default"
 // script points one binary at a server without writing a profile first.
 const (
 	EnvConfigDir = "DAEDALUS_CLI_CONFIG_DIR"
+	EnvDataDir   = "DAEDALUS_CLI_DATA_DIR"
 	EnvProfile   = "DAEDALUS_PROFILE"
 	EnvServer    = "DAEDALUS_SERVER"
 )
@@ -42,8 +44,40 @@ type Profile struct {
 type File struct {
 	DefaultProfile string             `json:"default_profile,omitempty"`
 	Profiles       map[string]Profile `json:"profiles"`
+	// Start is what a bare `dae` opens: "server" is the profile's server, anything else the agent on
+	// this machine.
+	Start string `json:"start,omitempty"`
 
 	path string
+}
+
+// DataDir is where sessions, snapshots and the full outputs of commands are kept: what a person does
+// not edit and would not want in a copy of their settings.
+func DataDir() (string, error) {
+	if dir := os.Getenv(EnvDataDir); dir != "" {
+		return dir, nil
+	}
+	if dir := os.Getenv(EnvConfigDir); dir != "" {
+		// Somebody who moves the configuration aside, for a test or a second setup, means all of it.
+		return filepath.Join(dir, "data"), nil
+	}
+	if dir := os.Getenv("XDG_DATA_HOME"); filepath.IsAbs(dir) {
+		return filepath.Join(dir, "daedalus-cli"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("locate the data directory: %w", err)
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		return filepath.Join(home, "Library", "Application Support", "daedalus-cli", "data"), nil
+	case "windows":
+		if dir := os.Getenv("LOCALAPPDATA"); dir != "" {
+			return filepath.Join(dir, "daedalus-cli"), nil
+		}
+		return filepath.Join(home, "AppData", "Local", "daedalus-cli"), nil
+	}
+	return filepath.Join(home, ".local", "share", "daedalus-cli"), nil
 }
 
 // Dir is the directory the configuration and the credential fallback live in.
@@ -89,32 +123,28 @@ func (f *File) Path() string { return f.path }
 
 // Save writes the file atomically, readable by its owner only: it names servers and devices, which
 // is nothing secret, but nothing another user of the machine needs either.
+//
+// The file is shared with the engine, which keeps models, providers and servers in it: only the keys
+// of this struct are replaced, in the file as it is now.
 func (f *File) Save() error {
-	if err := os.MkdirAll(filepath.Dir(f.path), 0o700); err != nil {
-		return fmt.Errorf("create %s: %w", filepath.Dir(f.path), err)
-	}
-	body, err := json.MarshalIndent(f, "", "  ")
+	o, err := ReadObject(f.path)
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(f.path), ".config-*")
-	if err != nil {
+	if f.DefaultProfile == "" {
+		o.Delete("default_profile")
+	} else if err := o.Set("default_profile", f.DefaultProfile); err != nil {
 		return err
 	}
-	name := tmp.Name()
-	defer func() { _ = os.Remove(name) }()
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
+	if f.Start == "" {
+		o.Delete("start")
+	} else if err := o.Set("start", f.Start); err != nil {
 		return err
 	}
-	if _, err := tmp.Write(append(body, '\n')); err != nil {
-		_ = tmp.Close()
+	if err := o.Set("profiles", f.Profiles); err != nil {
 		return err
 	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(name, f.path)
+	return o.Write(f.path, 0o600)
 }
 
 var profileName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
