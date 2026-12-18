@@ -315,8 +315,11 @@ mod tests {
                 roots.env = [(tone, "loud")].into_iter().collect();
             }
             let extensions = Extensions::load(roots, true);
-            let told = stopped(&extensions).await;
-            assert_eq!(told, [Some("loud abc".to_owned())], "{from_config}");
+            // The hook is written for a POSIX shell, and this environment says nothing of one on Windows.
+            if cfg!(unix) {
+                let told = stopped(&extensions).await;
+                assert_eq!(told, [Some("loud abc".to_owned())], "{from_config}");
+            }
             let servers = &extensions.config().mcp_servers;
             let Transport::Stdio { args, env, .. } = &servers[0].transport else {
                 panic!("not a program");
