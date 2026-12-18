@@ -10,8 +10,10 @@ type Command struct {
 	// Words are the program and its arguments with their quotes taken off. Empty for a bare
 	// assignment or redirection.
 	Words []string
-	// Text is the command as it was written, without the assignments before it and without its
-	// redirections, one space between words: what a permission rule is compared with.
+	// Raw are the same words as they were written.
+	Raw []string
+	// Text is Raw with one space between words: what a permission rule is compared with. The
+	// assignments before the program and the redirections are left out.
 	Text        string
 	Assignments []string
 	Redirects   []Redirect
@@ -126,12 +128,11 @@ func simpleCommand(src []rune, toks []token, depth int) (Command, bool) {
 		}
 		words = words[1:]
 	}
-	written := make([]string, len(words))
-	for i, w := range words {
+	for _, w := range words {
 		c.Words = append(c.Words, w.text)
-		written[i] = string(src[w.start:w.end])
+		c.Raw = append(c.Raw, string(src[w.start:w.end]))
 	}
-	c.Text = strings.Join(written, " ")
+	c.Text = strings.Join(c.Raw, " ")
 	if len(words) == 0 {
 		return c, true
 	}
@@ -151,7 +152,7 @@ func simpleCommand(src []rune, toks []token, depth int) (Command, bool) {
 // innerOf is what a shell given its script as an argument runs; nil when it is not one, or the
 // script cannot be followed.
 func innerOf(words []string, depth int) []Command {
-	switch programName(words[0]) {
+	switch ProgramName(words[0]) {
 	case "bash", "sh", "zsh", "dash":
 	default:
 		return nil
@@ -165,7 +166,8 @@ func innerOf(words []string, depth int) []Command {
 	return nil
 }
 
-func programName(p string) string {
+// ProgramName is what a program is called whatever path it was named by.
+func ProgramName(p string) string {
 	p = p[strings.LastIndexAny(p, `/\`)+1:]
 	return strings.TrimSuffix(strings.ToLower(p), ".exe")
 }
