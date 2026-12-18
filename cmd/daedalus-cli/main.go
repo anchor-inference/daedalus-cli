@@ -70,6 +70,14 @@ func name() string {
 var commandNames = []string{"login", "logout", "status", "sessions", "resume", "doctor", "mcp", "config", "update", "version", "help"}
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) > 1 && (args[1] == "-h" || args[1] == "--help") {
+		switch args[0] {
+		case "login", "logout", "status", "sessions", "resume", "doctor", "version":
+			// These have no page of their own; mcp, config and update do.
+			usage(stdout)
+			return 0
+		}
+	}
 	if len(args) > 0 {
 		switch args[0] {
 		case "login":
