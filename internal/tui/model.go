@@ -72,7 +72,7 @@ func Run(ctx context.Context, backend Backend, options Options) error {
 		return nil
 	}
 	if err == nil && options.Command != "" && m.session.ID != "" && m.hasPrompted() {
-		fmt.Printf("Resume this session with:\n%s --resume %s\n", options.Command, m.session.ID)
+		fmt.Printf("Go on with this conversation:\n  %s --resume %s\n", options.Command, m.session.ID)
 	}
 	return err
 }

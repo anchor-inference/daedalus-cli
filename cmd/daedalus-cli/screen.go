@@ -28,6 +28,9 @@ func (s *session) show(ctx context.Context, request tui.StartRequest, plain bool
 		// The interface's prefs and prompt history live beside the configuration.
 		dir, _ := config.Dir()
 		options := tui.Options{Cwd: s.cwd, AgentName: "Daedalus", Version: version, Start: request, Guard: s.guard, Store: &tui.FileStore{Dir: dir}}
+		if s.local == nil {
+			options.Command = name()
+		}
 		if err := tui.Run(ctx, shown, options); err != nil {
 			return err
 		}
