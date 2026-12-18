@@ -50,6 +50,8 @@ with your next message.
   a question takes it away.
 - `dae -p` has nobody to ask, so the agent has no such questions there. Subagents do not ask either; they
   put what is open into their report.
+- They are answered in the terminal. The app, when it follows a conversation of this machine, does not show
+  them yet.
 
 On the side of the agent these are the tools `SideQuestion` and `DropSideQuestion`, which cost one line each at
 the beginning of a conversation until one is used. [How the engine keeps them](engine-design.md).

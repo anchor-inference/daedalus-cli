@@ -69,8 +69,10 @@ between.
 **Past conversations are searched without an index** (`history.rs`). The files are read whole by up to eight
 threads, newest first, and only one in whose bytes every word occurs is read as a conversation; that also
 leaves out what the person went back on. Of 2,000 generated conversations, 800 MB together, a release build on
-16 cores finds a rare word in 0.05 seconds with the files in memory, and one that stands in all of them in
-@COMMON@. An index would have to be built, kept true and repaired for that.
+16 cores finds a rare word in 0.05 seconds with the files in memory and in half a second to one second from
+the disk. A word that stands in many of them takes 0.05 seconds either way, since the search ends with enough
+hits. The worst is a word of the file format itself, which makes it read all of them as conversations: one
+second. An index would have to be built, kept true and repaired for that.
 
 **A long wait does not lose the cache** (`warm.rs`). The conversation itself is cached for five minutes
 from the start of the last request that read it, and a build or a subagent may take longer. While a turn
