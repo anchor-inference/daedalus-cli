@@ -13,8 +13,6 @@
 # everything inside and where the source of the agent core is, which its licence (MPL-2.0) asks for. A
 # tarball, not a zip, for Linux and macOS: it keeps the executables' mode. Every file carries the
 # commit's time and no owner, so the same engines and commit pack into the same bytes.
-#
-# EXTRA_LDFLAGS is added to the client's: scripts/test-install.sh links in a release key of its own.
 set -eu
 
 [ $# -ge 2 ] || { echo "usage: $0 <engines folder> <out folder> [<os>/<arch>...]" >&2; exit 2; }
@@ -45,7 +43,7 @@ for target in "$@"; do
   # An engine left over from another commit would be refused by the client of this one, on every
   # machine it is installed on.
   grep -aq "$version" "$stage/dae-engine$exe" || { echo "package.sh: the engine for $target is not version $version" >&2; exit 1; }
-  (cd "$here" && CGO_ENABLED=0 GOOS=${target%/*} GOARCH=${target#*/} go build -trimpath -ldflags "-s -w -X main.version=$version${EXTRA_LDFLAGS:+ $EXTRA_LDFLAGS}" \
+  (cd "$here" && CGO_ENABLED=0 GOOS=${target%/*} GOARCH=${target#*/} go build -trimpath -ldflags "-s -w -X main.version=$version" \
     -o "$stage/daedalus-cli$exe" ./cmd/daedalus-cli)
   cp "$here/LICENSE" "$work/THIRD_PARTY_LICENSES" "$stage/"
   chmod 0755 "$stage/daedalus-cli$exe" "$stage/dae-engine$exe"
