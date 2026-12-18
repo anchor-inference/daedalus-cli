@@ -275,10 +275,10 @@ func (k *Keeper) start(a *Agent, task Task) error {
 	return err
 }
 
-// folder is where an agent is started: for one with a worktree the folder that was made from, since the
-// name of the worktree is among its flags and finds it again.
+// folder is where an agent is started: the folder its worktree was made from if the name of that is among
+// its flags, which finds it again. One that was opened in its worktree in between has no such flag any more.
 func (a *Agent) folder() string {
-	if a.Origin != "" {
+	if a.Origin != "" && slices.ContainsFunc(a.Args, func(arg string) bool { return strings.HasPrefix(arg, "--worktree=") }) {
 		return a.Origin
 	}
 	return a.Folder
@@ -455,6 +455,10 @@ func (k *Keeper) begin(ctx context.Context, n New) (Row, error) {
 	}
 	if l := n.Last; l.Session != "" {
 		a.Model, a.Effort, a.AgentGrants, a.Prompt, a.Said, a.CostUSD, a.CostUnknown, a.Goal = l.Model, l.Effort, l.AgentGrants, l.Prompt, l.Said, l.CostUSD, l.CostUnknown, l.Goal
+		a.Branch, a.Origin = l.Branch, l.Origin
+		if l.Folder != "" {
+			a.Folder = l.Folder
+		}
 		if l.State != Works && !l.State.Waits() {
 			a.State = l.State
 		}
@@ -462,7 +466,16 @@ func (k *Keeper) begin(ctx context.Context, n New) (Row, error) {
 	k.mu.Lock()
 	if n.Session != "" {
 		// It was in the background before, and went to a terminal from there.
-		k.agents = slices.DeleteFunc(slices.Clone(k.agents), func(old *Agent) bool { return old.Session == n.Session && old.Run.Pid == 0 })
+		k.agents = slices.DeleteFunc(slices.Clone(k.agents), func(old *Agent) bool {
+			if old.Session != n.Session || old.Run.Pid != 0 {
+				return false
+			}
+			if a.Origin == "" {
+				// The worktree is still its own, and goes when it is deleted.
+				a.Branch, a.Origin = old.Branch, old.Origin
+			}
+			return true
+		})
 	}
 	k.agents = append(k.agents, a)
 	if n.Task.Empty() {
@@ -594,6 +607,9 @@ func (k *Keeper) report(r Row, peer *service.Peer) bool {
 	}
 	if r.Title == "" {
 		r.Title = before.Title
+	}
+	if r.Origin == "" {
+		r.Branch, r.Origin = before.Branch, before.Origin
 	}
 	if r.Prompt == "" {
 		r.Prompt = before.Prompt

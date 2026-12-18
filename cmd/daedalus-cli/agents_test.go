@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/anchor-inference/daedalus-cli/internal/agents"
+	"github.com/anchor-inference/daedalus-cli/internal/local"
 	"github.com/anchor-inference/daedalus-cli/internal/service"
 	"github.com/anchor-inference/daedalus-cli/internal/tui"
 )
@@ -205,6 +206,76 @@ func TestTheModeGoesWithTheConversation(t *testing.T) {
 				t.Errorf("in a terminal the command ran: %v", err == nil)
 			}
 		})
+	}
+}
+
+// An agent in a worktree that a terminal takes, by opening the conversation in its folder, and gives back
+// still has the worktree to itself: deleted, it takes that along.
+func TestAWorktreeComesBackFromATerminal(t *testing.T) {
+	root := alone(t, says("Looked."))
+	repository(t, root)
+	c := served(t)
+	if code, _, errOut := dae(t, "", "--bg", "-w=look", "look"); code != 0 {
+		t.Fatal(errOut)
+	}
+	was := becomes(t, c, agents.Done)
+	if err := agents.Stop(t.Context(), c, was.ID); err != nil {
+		t.Fatal(err)
+	}
+	for r := was; r.Address != ""; time.Sleep(20 * time.Millisecond) {
+		r, _ = agents.Holder(t.Context(), c, was.Session)
+	}
+	s := &session{cwd: was.Folder, behind: &behind{prompt: "once more", row: tui.AgentRow{Session: was.Session, Folder: was.Folder, State: agents.Idle}}}
+	if err := s.handOver(nil, &strings.Builder{}); err != nil {
+		t.Fatal(err)
+	}
+	r := becomes(t, c, agents.Done)
+	if r.ID == was.ID || r.Origin != root || r.Branch != "worktree-look" || r.Folder != was.Folder {
+		t.Errorf("it came back as %+v", r)
+	}
+	if note, err := (&allAgents{client: c}).Remove(t.Context(), r); err != nil || !strings.Contains(note, "was removed") || worktrees(t, root) != 1 {
+		t.Errorf("deleted, it says %q, %v", note, err)
+	}
+}
+
+// Between two passes of a loop nothing happens, for up to a day, and the process has to be there for the
+// next one.
+func TestALoopIsNotQuiet(t *testing.T) {
+	alone(t, says("Nothing new."))
+	o, err := localOptions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := local.New(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	s := &session{local: b, background: newBackground(service.NewClient(o.ConfigDir, o.DataDir, version), o.Features, b), hub: agents.NewHub(b, b.Grants, false)}
+	if _, err := s.hub.Start(t.Context(), tui.StartRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.quiet() {
+		t.Error("a conversation that was just opened is not quiet")
+	}
+	if _, err := s.background.Loop("1h anything new?"); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(30 * time.Second); s.hub.Row().State != agents.Done || !s.hub.Quiet(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("the first pass is not over: %+v", s.hub.Row())
+		}
+	}
+	if s.quiet() {
+		t.Error("a loop that waits for its next pass is quiet")
+	}
+	if _, err := s.background.Loop("stop"); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(10 * time.Second); !s.quiet(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("without the loop it is not quiet")
+		}
 	}
 }
 
