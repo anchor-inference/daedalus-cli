@@ -106,6 +106,11 @@ func (s *Service) Settings(context.Context) []feature.Setting {
 		Help: "Whether dae may go on working in the background."}}
 }
 
+// Tools is one tool, so that a conversation always has a way to tools outside its list.
+func (s *Service) Tools(feature.Session) (feature.Toolbox, error) {
+	return tool{"Schedule", "Does something at a later time."}, nil
+}
+
 func (s *Service) Set(_ context.Context, key string, value any) error {
 	return s.Config.Set(feature.Service, key, value)
 }
@@ -172,24 +177,27 @@ func (b *Browser) Remove(context.Context) error {
 	return errors.Join(os.RemoveAll(b.Dir), os.RemoveAll(b.Dir+".zip"), os.RemoveAll(b.Dir+".zip.part"))
 }
 
-// Tools is one tool, which says that the page is there.
-func (b *Browser) Tools(feature.Session) (feature.Toolbox, error) { return page{}, nil }
-
-type page struct{}
-
-func (page) Specs() []engine.ToolSpec {
-	return []engine.ToolSpec{{Name: "OpenPage", Description: "Opens a page in the browser.", ReadOnly: true, Deferred: true,
-		InputSchema: map[string]any{"type": "object", "properties": map[string]any{"url": map[string]any{"type": "string"}}, "required": []string{"url"}}}}
+// Tools is one tool.
+func (b *Browser) Tools(feature.Session) (feature.Toolbox, error) {
+	return tool{"OpenPage", "Opens a page in the browser."}, nil
 }
 
-func (page) Prepare(_, _ string, input map[string]any) (*hands.Prepared, error) {
-	url, _ := input["url"].(string)
-	p := &hands.Prepared{Text: url, Run: func(context.Context) hands.Result { return hands.Result{Text: "The page " + url + " is open."} }}
+// tool is a tool that says that it was used.
+type tool struct{ name, about string }
+
+func (t tool) Specs() []engine.ToolSpec {
+	return []engine.ToolSpec{{Name: t.name, Description: t.about, ReadOnly: true, Deferred: true,
+		InputSchema: map[string]any{"type": "object", "properties": map[string]any{"what": map[string]any{"type": "string"}}, "required": []string{"what"}}}}
+}
+
+func (t tool) Prepare(_, _ string, input map[string]any) (*hands.Prepared, error) {
+	what, _ := input["what"].(string)
+	p := &hands.Prepared{Text: what, Run: func(context.Context) hands.Result { return hands.Result{Text: t.name + " has done " + what + "."} }}
 	p.Call.ReadOnly = true
 	return p, nil
 }
 
-func (page) Close() {}
+func (tool) Close() {}
 
 // Speech has every kind of setting and is a part of the program.
 type Speech struct {
