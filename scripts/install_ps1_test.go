@@ -194,6 +194,9 @@ func userPath(t *testing.T) string {
 }
 
 func TestInstallPS1(t *testing.T) {
+	if runtime.GOOS == "darwin" {
+		t.Skip("the script is for Windows; on Linux PowerShell at least has a folder for programs, here it has another")
+	}
 	shell := powerShell(t)
 	body, err := os.ReadFile("install.ps1")
 	if err != nil {

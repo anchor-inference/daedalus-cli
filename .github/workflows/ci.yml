@@ -50,8 +50,10 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Rust tests
         working-directory: engine
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
+      # From here on a failure above does not hide what the client's tests say.
       - name: The engine for the client's tests
+        if: ${{ !cancelled() }}
         working-directory: engine
         run: cargo build --locked -p dae-engine
 
@@ -59,6 +61,7 @@ jobs:
         if: runner.os == 'Linux'
         run: test -z "$(gofmt -l .)"
       - run: go vet ./...
+        if: ${{ !cancelled() }}
       # The installer's tests use every shell and every awk they find; original-awk is the one of macOS.
       - name: Shells for the installer's tests
         if: runner.os == 'Linux'
@@ -67,10 +70,10 @@ jobs:
       # here: there its absence is a failure (internal/engine/enginetest). The race detector needs cgo,
       # which the Windows runner's toolchain is not set up for.
       - name: Go tests with the race detector
-        if: runner.os != 'Windows'
+        if: ${{ !cancelled() && runner.os != 'Windows' }}
         run: go test -race ./...
       - name: Go tests
-        if: runner.os == 'Windows'
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
         run: go test ./...
 
       - name: Shell scripts

@@ -80,9 +80,13 @@ impl Client {
         // The hooks, skills and keys of whoever runs the tests stay out of them.
         let home = dir.join("home");
         std::fs::create_dir_all(&home).unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_dae-engine"))
-            .args(arguments)
-            .env_clear()
+        let mut command = Command::new(env!("CARGO_BIN_EXE_dae-engine"));
+        command.args(arguments).env_clear();
+        // Windows finds its sockets through this one: without it no connection can be made.
+        if let Some(root) = std::env::var_os("SystemRoot") {
+            command.env("SystemRoot", root);
+        }
+        let mut child = command
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", home)
             .env("SHELL", "/bin/sh")
@@ -173,10 +177,10 @@ impl Client {
     }
 
     fn receive(&mut self) -> Value {
-        let message = self.lines.recv_timeout(PATIENCE).unwrap_or_else(|_| {
-            let tail = &self.seen[self.seen.len().saturating_sub(12)..];
-            panic!("nothing more came; the last messages were {tail:#?}")
-        });
+        let message = self
+            .lines
+            .recv_timeout(PATIENCE)
+            .unwrap_or_else(|_| self.give_up("nothing more came"));
         self.seen.push(message.clone());
         if message["method"] == "tool.call" {
             self.calls.push(message.clone());
@@ -204,7 +208,12 @@ impl Client {
             }
             self.waiting.push_back(message);
         }
-        panic!("it did not come in time");
+        self.give_up("it did not come in time")
+    }
+
+    fn give_up(&self, what: &str) -> ! {
+        let tail = &self.seen[self.seen.len().saturating_sub(12)..];
+        panic!("{what}; the last messages were {tail:#?}")
     }
 
     pub fn event(&mut self, kind: &str) -> Value {
