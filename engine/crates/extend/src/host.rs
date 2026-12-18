@@ -1,6 +1,6 @@
 //! What the engine does for the tools of this crate, and what every one of those tools shares.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use async_trait::async_trait;
 use protocore::contracts::tools::ToolContext;
@@ -158,34 +158,6 @@ pub(crate) fn definition(name: &str, description: &str, schema: Value) -> ToolDe
         serde_json::from_value(serde_json::json!({})).expect("every field has a default")
     });
     ToolDefinition::new(name, description, parameters)
-}
-
-/// Writes a text too long for the conversation to a file of the data folder, and says where.
-pub(crate) fn set_aside(data_dir: &Path, call: &Call, text: &str) -> std::io::Result<PathBuf> {
-    let folder = data_dir.join("outputs").join(safe_name(&call.session_id));
-    std::fs::create_dir_all(&folder)?;
-    let path = folder.join(format!("{}.txt", safe_name(&call.call_id)));
-    write_private(&path, text.as_bytes())?;
-    Ok(path)
-}
-
-fn safe_name(text: &str) -> String {
-    let name: String = text
-        .chars()
-        .map(|it| {
-            if it.is_ascii_alphanumeric() || it == '-' || it == '_' {
-                it
-            } else {
-                '_'
-            }
-        })
-        .take(80)
-        .collect();
-    if name.is_empty() {
-        "unnamed".to_owned()
-    } else {
-        name
-    }
 }
 
 /// Writes a file only its owner can read, whole or not at all: another process may be reading it.

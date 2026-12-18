@@ -1535,6 +1535,13 @@ impl Stage for Session {
         state.queue = later;
         let steered = !now.is_empty();
         prompts.extend(now);
+        let role = state.transcript.history.last().map(|message| message.role);
+        let answered = matches!(role, None | Some(MessageRole::Assistant));
+        if prompts.is_empty() && answered && !state.notes.iter().any(|note| note.wakes) {
+            // The message was refused. The facts wait for the next one: told alone, they would be
+            // the question of a turn nobody asked for.
+            return;
+        }
         let mut facts = self.facts(&mut state, begins);
         for prompt in prompts {
             self.place_prompt(&mut state, prompt, std::mem::take(&mut facts));
@@ -1592,6 +1599,9 @@ pub fn finished_event(finished: &Finished<'_>, parent: Option<&str>, output: &st
     });
     if let Some(meta) = &finished.outcome.meta {
         payload["meta"] = meta.clone();
+    }
+    if let Some(input) = &finished.input {
+        payload["input"] = input.clone();
     }
     if let Some(parent) = parent {
         payload["parent"] = json!(parent);

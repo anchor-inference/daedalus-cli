@@ -200,7 +200,6 @@ impl Toolbox {
 
     fn tool(&self, server: Arc<Server>, offered: Arc<Offered>, listed: bool) -> McpTool {
         McpTool {
-            hub: self.hub.clone(),
             server,
             offered,
             host: self.host.clone(),

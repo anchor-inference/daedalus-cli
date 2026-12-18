@@ -4,7 +4,7 @@
 // Each test file is a program of its own and uses its own part of this.
 #![allow(dead_code)]
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -27,6 +27,8 @@ pub struct Client {
     pub dir: PathBuf,
     /// Whether `tool.call` is answered as soon as it arrives.
     pub answer: bool,
+    /// Whether `permission.request` is allowed as soon as it arrives.
+    pub allow: bool,
     pub calls: Vec<Value>,
 }
 
@@ -103,6 +105,7 @@ impl Client {
             waiting: VecDeque::new(),
             dir: dir.to_owned(),
             answer: true,
+            allow: false,
             calls: Vec::new(),
         };
         let answer = client.ask(
@@ -176,6 +179,9 @@ impl Client {
                 let result = hands(&message["params"]);
                 self.reply(&message, result);
             }
+        }
+        if message["method"] == "permission.request" && self.allow {
+            self.reply(&message, json!({"decision": "allow"}));
         }
         message
     }
@@ -262,6 +268,48 @@ impl Drop for Client {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// The parts of a request in the order a provider reads them.
+pub fn parts(request: &Value) -> Vec<String> {
+    let mut parts = vec![request["model"].to_string(), request["tools"].to_string()];
+    for message in request["messages"].as_array().unwrap() {
+        let mut message = message.clone();
+        message.as_object_mut().unwrap().remove("created_at");
+        parts.push(message.to_string());
+    }
+    parts
+}
+
+pub fn assert_begins_with(before: &Value, request: &Value, what: &str) {
+    let (before, request) = (parts(before), parts(request));
+    for (index, part) in before.iter().enumerate() {
+        let now = request.get(index);
+        assert_eq!(
+            now,
+            Some(part),
+            "{what}: part {index} of {} changed",
+            before.len()
+        );
+    }
+}
+
+/// Check every conversation on its own, and give back how many requests were looked at.
+pub fn check(client: &Client) -> usize {
+    let mut last: HashMap<String, Value> = HashMap::new();
+    let requests = client.requests("");
+    for request in &requests {
+        let key = request["session_key"].as_str().unwrap().to_owned();
+        let purpose = request["purpose"].as_str().unwrap();
+        if let Some(before) = last.get(&key) {
+            assert_begins_with(before, request, &format!("{purpose} of {key}"));
+        }
+        // What is asked beside the conversation is not part of what comes next.
+        if ["main", "task"].contains(&purpose) {
+            last.insert(key, request.clone());
+        }
+    }
+    requests.len()
 }
 
 /// What the client's tools do in these tests.
