@@ -1,0 +1,4 @@
+# The C runtime inside the program: the DLL of Visual C++ is not on every Windows, and a program that
+# misses it does not even say so in a terminal.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

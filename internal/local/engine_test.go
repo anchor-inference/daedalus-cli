@@ -14,31 +14,13 @@ import (
 
 	"github.com/anchor-inference/daedalus-cli/internal/auth"
 	"github.com/anchor-inference/daedalus-cli/internal/engine"
+	"github.com/anchor-inference/daedalus-cli/internal/engine/enginetest"
 	"github.com/anchor-inference/daedalus-cli/internal/permission"
 	"github.com/anchor-inference/daedalus-cli/internal/settings"
 	"github.com/anchor-inference/daedalus-cli/internal/tui"
 )
 
-// These tests run the real engine with models that follow a script. They are skipped where it has
-// not been built: `cargo build -p dae-engine` in engine/, or DAE_ENGINE with its path.
-func enginePath(t *testing.T) string {
-	t.Helper()
-	if p := os.Getenv("DAE_ENGINE"); p != "" {
-		return p
-	}
-	name := "dae-engine"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	p, err := filepath.Abs(filepath.Join("..", "..", "engine", "target", "debug", name))
-	if err == nil {
-		if _, err = os.Stat(p); err == nil {
-			return p
-		}
-	}
-	t.Skip("the engine is not built")
-	return ""
-}
+// These tests run the real engine with models that follow a script.
 
 type m = map[string]any
 
@@ -59,7 +41,7 @@ type person struct {
 func home(t *testing.T) Options {
 	t.Helper()
 	root := permission.Real(t.TempDir())
-	o := Options{Cwd: filepath.Join(root, "project"), ConfigDir: filepath.Join(root, "config"), DataDir: filepath.Join(root, "data"), Home: filepath.Join(root, "home"), Version: "test", Trusted: true, EnginePath: enginePath(t)}
+	o := Options{Cwd: filepath.Join(root, "project"), ConfigDir: filepath.Join(root, "config"), DataDir: filepath.Join(root, "data"), Home: filepath.Join(root, "home"), Version: engine.Development, Trusted: true, EnginePath: enginetest.Path(t)}
 	for _, d := range []string{o.Cwd, o.ConfigDir, o.DataDir, o.Home} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)

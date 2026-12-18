@@ -1,4 +1,5 @@
-# What scripts/package.sh and a plain `go build` leave behind.
+# What the scripts of a release and a plain `go build` leave behind.
 dist/
+engines/
 /daedalus-cli
 /daedalus-cli.exe

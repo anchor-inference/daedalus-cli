@@ -358,7 +358,7 @@ dependencies = [
 
 [[package]]
 name = "dae-engine"
-version = "0.1.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -381,7 +381,7 @@ dependencies = [
 
 [[package]]
 name = "dae-extend"
-version = "0.1.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -406,7 +406,7 @@ dependencies = [
 
 [[package]]
 name = "dae-providers"
-version = "0.1.0"
+version = "0.26.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",

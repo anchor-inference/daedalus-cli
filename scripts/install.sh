@@ -1,41 +1,36 @@
 #!/bin/sh
-# Installs daedalus-cli and its short name, dae, into a folder on PATH. The short name is a link to
-# the same binary, not a second build: whatever name it is started under, it is one program.
+# Installs dae: the client daedalus-cli, its engine dae-engine beside it, and the name dae, a link to
+# the client.
 #
-#   install.sh                          the newest desktop release's build for this machine
-#   install.sh --tag desktop-v0.23.0    that release's build instead
-#   install.sh --from-source            build from the checkout this script is in (needs Go)
-#   install.sh ./daedalus-cli           a binary already built or downloaded
+#   install.sh                          the newest release
+#   install.sh --tag v0.26.0            that release
+#   install.sh --from-source            build the checkout this script is in
+#   install.sh <folder or .tar.gz>      programs already built or downloaded
 #   PREFIX=/usr/local/bin install.sh    another folder than ~/.local/bin
 #
-# The desktop releases desktop-v0.23.0 to desktop-v0.25.0 of the Daedalus repository carry
-# daedalus-cli-<os>-<arch>.tar.gz for Linux and macOS (and a .zip for Windows, which install.ps1
-# takes), listed in the release's SHA256SUMS; later ones do not (README.md, "Installing"). This picks the newest such release exactly as the
-# desktop installer does, checks the release's signature over its tag and SHA256SUMS by the
-# project's release key, then the archive against SHA256SUMS, and only then unpacks and installs.
-# The signature proves who published the release; the checksum catches a broken download.
+# A release is installed only if SHA256SUMS.sig is the project's signature over its tag and
+# SHA256SUMS, and the archive matches SHA256SUMS. The signature proves who published the release,
+# wherever the files came from; the checksum catches a broken download. `dae update` checks the same.
 #
-# DAEDALUS_RELEASES_API and DAEDALUS_DOWNLOAD_BASE point it at another release source (a local
-# fixture); it says so when they are set.
+# DAE_RELEASES names another place to take releases from; it says so when it is set.
 set -eu
 
-# The release keys this installer trusts: signify public keys (the base64 line), one per line, the
-# same as the Daedalus repository's desktop/install.sh and launcher (desktop/SIGNING.md there): the
-# project's release key, id df535393fa2485a1 (minisign shows it as A18524FA935353DF). This script, arriving by
-# `curl | sh` over TLS unsigned, cannot vouch for itself: compare the key fingerprint it prints with
-# the one published outside GitHub (SIGNING.md).
+# The project's release key: the base64 line of a minisign public key, id A18524FA935353DF, the same
+# one the Daedalus desktop application trusts (desktop/SIGNING.md in its repository) and the one in
+# internal/update/release.go. This script comes over TLS and unsigned, so it cannot vouch for itself:
+# compare the fingerprint it prints with the one in the README.
 release_keys="RWTfU1OT+iSFoaxGzNfGzkwHdVs2o8WmnCzBUo/LBUw2L4ssGN4xYx/2"
 
-repo="${DAEDALUS_REPO:-anchor-inference/daedalus}"
-api="${DAEDALUS_RELEASES_API:-https://api.github.com/repos/$repo}"
-downloads="${DAEDALUS_DOWNLOAD_BASE:-https://github.com/$repo/releases/download}"
+repo="anchor-inference/daedalus-cli"
+releases="${DAE_RELEASES:-https://github.com/$repo/releases}"
 dest=${PREFIX:-"$HOME/.local/bin"}
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
+have() { command -v "$1" >/dev/null 2>&1; }
 
 usage() {
-  say "usage: install.sh [--tag desktop-vX.Y.Z | --from-source | <built binary>]" >&2
+  say "usage: install.sh [--tag vX.Y.Z | --from-source | <folder or .tar.gz with both programs>]" >&2
   exit 2
 }
 
@@ -50,36 +45,66 @@ while [ $# -gt 0 ]; do
       tag=$2
       shift
       ;;
-    -h | --help) usage ;;
     -*) usage ;;
     *)
       [ -z "$src" ] || usage
       src=$1
-      mode=binary
+      mode=files
       ;;
   esac
   shift
 done
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT INT TERM
+trap 'rm -rf "$work"' EXIT
+trap 'exit 130' INT TERM
 
-# place <binary>: the one step every way in ends with.
+# place <folder>: the one step every way in ends with. Each program is copied beside the old one and
+# renamed over it, so one that is running keeps its own file. The client goes last: it is what people
+# start, and it refuses an engine that is not its own.
 place() {
+  for program in dae-engine daedalus-cli; do
+    if [ ! -f "$1/$program" ] || [ -L "$1/$program" ]; then
+      fail "there is no $program in $2; nothing was installed"
+    fi
+  done
+  # A build for another system fails here and not after it has replaced one that works.
+  chmod 0755 "$1/dae-engine" "$1/daedalus-cli" 2>/dev/null || true
+  engine=$("$1/dae-engine" --version) || fail "dae-engine does not start on this machine; nothing was installed"
+  client=$("$1/daedalus-cli" --version) || fail "daedalus-cli does not start on this machine; nothing was installed"
+  [ "${engine#dae-engine }" = "${client#dae }" ] || fail "the two programs are of different versions ($engine, $client); nothing was installed"
   mkdir -p "$dest"
-  install -m 0755 "$1" "$dest/daedalus-cli"
+  for program in dae-engine daedalus-cli; do
+    cp "$1/$program" "$dest/.$program.new"
+    chmod 0755 "$dest/.$program.new"
+    mv -f "$dest/.$program.new" "$dest/$program"
+  done
   ln -sf daedalus-cli "$dest/dae"
-  say "installed $dest/daedalus-cli and $dest/dae"
-  "$dest/daedalus-cli" version 2>/dev/null || true
+  say "Installed $client: dae, daedalus-cli and dae-engine in $dest"
   case ":$PATH:" in
     *":$dest:"*) ;;
-    *) say "note: $dest is not on PATH" ;;
+    *) say "$dest is not on your PATH yet. Add this line to your shell's profile:"
+       say "  export PATH=\"$dest:\$PATH\"" ;;
   esac
 }
 
-if [ "$mode" = binary ]; then
-  [ -f "$src" ] || fail "$src is not a file"
-  place "$src"
+# unpack <archive>: into $work/unpacked.
+unpack() {
+  mkdir "$work/unpacked"
+  tar -xzf "$1" -C "$work/unpacked" || fail "$1 could not be unpacked; nothing was installed"
+}
+
+if [ "$mode" = files ]; then
+  if [ -d "$src" ]; then
+    # Copied first: what is checked for starting is not changed where it lies.
+    mkdir "$work/given"
+    cp "$src/dae-engine" "$src/daedalus-cli" "$work/given/" || fail "$src does not hold both programs"
+    place "$work/given" "$src"
+  else
+    [ -f "$src" ] || fail "$src is neither a folder nor a file"
+    unpack "$src"
+    place "$work/unpacked" "$src"
+  fi
   exit 0
 fi
 
@@ -90,136 +115,180 @@ if [ "$mode" = source ]; then
     */*) here=$(cd "$(dirname "$0")/.." && pwd) ;;
     *) fail "--from-source builds the checkout this script is in; run it as scripts/install.sh from a clone" ;;
   esac
-  [ -f "$here/cmd/daedalus-cli/main.go" ] || fail "$here is not daedalus-cli's source folder"
-  command -v go >/dev/null 2>&1 || fail "Go is needed to build from source (https://go.dev/dl); or install a release without --from-source"
-  version=$(git -C "$here" describe --tags --match 'desktop-v*' 2>/dev/null | sed 's/^desktop-v//' || true)
-  [ -n "$version" ] || version="0.1.0-dev+$(git -C "$here" rev-parse --short HEAD 2>/dev/null || echo local)"
-  (cd "$here" && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$work/daedalus-cli" ./cmd/daedalus-cli)
-  place "$work/daedalus-cli"
+  [ -f "$here/engine/Cargo.toml" ] || fail "$here is not the source folder of dae"
+  missing=""
+  have go || missing="$missing
+  Go, for the client: https://go.dev/dl"
+  have cargo || missing="$missing
+  Rust, for the engine: https://rustup.rs"
+  have cc || have gcc || have clang || missing="$missing
+  a C compiler, for the engine's TLS library: on Debian and Ubuntu apt install build-essential, on macOS xcode-select --install"
+  [ -z "$missing" ] || fail "building from source needs what is not here:$missing
+Or install a release, without --from-source."
+  version=$("$here/scripts/version.sh")
+  say "Building the engine; the first time takes some minutes..."
+  (cd "$here/engine" && cargo build --release --locked -p dae-engine) || fail "the engine was not built"
+  mkdir "$work/built"
+  cp "${CARGO_TARGET_DIR:-$here/engine/target}/release/dae-engine" "$work/built/"
+  say "Building the client..."
+  (cd "$here" && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$work/built/daedalus-cli" ./cmd/daedalus-cli) ||
+    fail "the client was not built"
+  place "$work/built" "the build"
   exit 0
 fi
 
-command -v curl >/dev/null 2>&1 || fail "curl is needed to download the release"
-if [ -n "${DAEDALUS_RELEASES_API:-}${DAEDALUS_DOWNLOAD_BASE:-}" ]; then
-  say "Using a release source other than GitHub's: ${api} / ${downloads}"
-fi
+have curl || fail "curl is needed to download the release"
+[ -z "${DAE_RELEASES:-}" ] || say "Using a release source other than GitHub's: $releases"
 
 case "$(uname -s)" in
   Linux) os=linux ;;
   Darwin) os=darwin ;;
-  *) fail "this script covers Linux and macOS; on Windows run install.ps1 (see README.md)" ;;
+  *) fail "this script is for Linux and macOS; on Windows run install.ps1 (see the README)" ;;
 esac
 case "$(uname -m)" in
   x86_64 | amd64) arch=amd64 ;;
   arm64 | aarch64) arch=arm64 ;;
   *) fail "there is no build for $(uname -m); build it with --from-source" ;;
 esac
+# A shell under Rosetta calls an Apple processor x86_64.
+if [ "$os" = darwin ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ]; then arch=arm64; fi
 asset="daedalus-cli-$os-$arch.tar.gz"
 
-if [ -n "$tag" ]; then
-  printf '%s\n' "$tag" | grep -Eq '^desktop-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' ||
-    fail "$tag is not a desktop-vX.Y.Z tag"
-else
-  # The newest release whose tag names a desktop version, chosen exactly as desktop/install.sh and
-  # the launcher choose: a plain desktop-vX.Y.Z tag, not a draft, not a prerelease, the highest
-  # version rather than the first in the listing (which is ordered by date). The listing is JSON
-  # and this has no JSON parser: it is cut at commas and braces, and tag_name, draft and prerelease
-  # are read from the stretch between two braces, where a release object keeps them.
-  say "Looking for the newest release of ${repo}..."
-  listing="$(curl -fsSL "$api/releases?per_page=30")" || fail "could not read the list of releases of $repo"
-  tag="$(printf '%s\n' "$listing" | tr ',' '\n' | awk '
-    function value(text) { sub(/^[^:]*:[[:space:]]*"/, "", text); sub(/".*$/, "", text); return text }
-    function flush() {
-      if (tag ~ /^desktop-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/ && draft != "true" && pre != "true") {
-        split(substr(tag, 10), v, ".")
-        print v[1], v[2], v[3], tag
-      }
-      tag = ""; draft = ""; pre = ""
-    }
-    function field(text) {
-      if (text ~ /^[[:space:]]*"tag_name"[[:space:]]*:/) tag = value(text)
-      else if (text ~ /^[[:space:]]*"draft"[[:space:]]*:/) draft = (text ~ /true/) ? "true" : "false"
-      else if (text ~ /^[[:space:]]*"prerelease"[[:space:]]*:/) pre = (text ~ /true/) ? "true" : "false"
-    }
-    { n = split($0, parts, /[{}]/); for (i = 1; i <= n; i++) { if (i > 1) flush(); field(parts[i]) } }
-    END { flush() }
-  ' | sort -k1,1n -k2,2n -k3,3n | tail -n 1 | awk '{ print $4 }')"
-  [ -n "$tag" ] || fail "no desktop-v* release found in $repo"
-fi
-base="$downloads/$tag"
-
-# fetch <url> <file> <what>: retries on any error, then says whether the file is missing or the
-# network failed.
-fetch() {
-  err="$(curl -fL --retry 4 --retry-delay 2 --retry-all-errors --progress-bar -o "$2" "$1" 2>&1 >/dev/null)" && return 0
-  case "$err" in
-    *"error: 404"*) fail "$tag has no $3 (see https://github.com/$repo/releases/tag/$tag)" ;;
-    *) fail "could not download $3 (${err##*curl: }); check the network and run the installer again" ;;
+if [ -z "$tag" ]; then
+  # GitHub answers releases/latest with a redirect to the newest release's page, whose last part is
+  # the tag. The API would say the same in JSON, sixty times an hour for everyone behind one address.
+  location=$(curl -sSI --retry 4 --retry-delay 2 -o /dev/null -w '%{http_code} %{redirect_url}' "$releases/latest") ||
+    fail "could not reach $releases"
+  case "$location" in
+    *" "*/tag/*) tag=${location##*/} ;;
+    *) fail "found no release at $releases (it answered ${location%% *})" ;;
   esac
+fi
+printf '%s\n' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || fail "$tag is not a tag such as v0.26.0"
+base="$releases/download/$tag"
+
+# fetch <name>: into $work. It says whether the file is missing or the network failed.
+fetch() {
+  code=$(curl -sSL --retry 4 --retry-delay 2 -o "$work/$1" -w '%{http_code}' "$base/$1") ||
+    fail "could not download $1; check the network and run the installer again"
+  [ "$code" = 200 ] || fail "$tag has no $1 (the server answered $code); nothing was installed"
 }
 
-say "Downloading $asset from ${tag}..."
-fetch "$base/$asset" "$work/$asset" "$asset"
-fetch "$base/SHA256SUMS" "$work/SHA256SUMS" "SHA256SUMS"
-sig_err="$(curl -fsSL --retry 4 --retry-delay 2 -o "$work/SHA256SUMS.sig" "$base/SHA256SUMS.sig" 2>&1)" || {
-  rm -f "$work/SHA256SUMS.sig"
-  case "$sig_err" in
-    *"error: 404"*) ;;
-    *) fail "could not download SHA256SUMS.sig (${sig_err##*curl: }); not installing an unverified release" ;;
-  esac
+# verify_openssl: OpenSSL 3 does the Ed25519 check. Older ones, and the LibreSSL of macOS, cannot.
+verify_openssl() {
+  openssl base64 -d -A -in "$work/sig.b64" -out "$work/sig.raw" 2>/dev/null || return 1
+  [ "$(wc -c <"$work/sig.raw" | tr -d ' ')" = 74 ] || return 1
+  printf '%s' "$1" | openssl base64 -d -A -out "$work/key.raw" 2>/dev/null || return 1
+  [ "$(wc -c <"$work/key.raw" | tr -d ' ')" = 42 ] || return 1
+  # "Ed" and the key's id come first in both.
+  [ "$(dd if="$work/sig.raw" bs=1 count=10 2>/dev/null | od -An -tx1)" = "$(dd if="$work/key.raw" bs=1 count=10 2>/dev/null | od -An -tx1)" ] || return 1
+  dd if="$work/sig.raw" bs=1 skip=10 of="$work/sig.bin" 2>/dev/null
+  # The DER prefix of an Ed25519 public key, then its 32 bytes.
+  printf '\060\052\060\005\006\003\053\145\160\003\041\000' >"$work/key.der"
+  dd if="$work/key.raw" bs=1 skip=10 2>/dev/null >>"$work/key.der"
+  openssl pkeyutl -verify -pubin -keyform DER -inkey "$work/key.der" -rawin -in "$work/message" -sigfile "$work/sig.bin" >/dev/null 2>&1
+}
+
+# verify_perl: the same check (RFC 8032, section 5.1.7) in plain arithmetic, for macOS, which ships
+# Perl but no program that verifies Ed25519, and for distributions still on OpenSSL 1.1. Nothing here
+# is secret, so it need not run in constant time. It takes a few seconds.
+verify_perl() {
+  perl - "$1" "$work/sig.b64" "$work/message" <<'PERL'
+use strict;
+use warnings;
+use Math::BigInt;
+use Digest::SHA qw(sha512);
+use MIME::Base64;
+sub slurp { open my $f, '<:raw', $_[0] or exit 1; local $/; return <$f> }
+sub big { Math::BigInt->new(@_) }
+sub little { Math::BigInt->from_hex(unpack 'H*', reverse $_[0]) }
+my ($key, $sig) = (decode_base64($ARGV[0]), decode_base64(slurp($ARGV[1])));
+exit 1 unless length $key == 42 && length $sig == 74 && substr($key, 0, 10) eq substr($sig, 0, 10) && substr($key, 0, 2) eq 'Ed';
+($key, $sig) = (substr($key, 10), substr($sig, 10));
+my $p = big(2)->bpow(255)->bsub(19);
+my $order = big(2)->bpow(252)->badd('27742317777372353535851937790883648493');
+sub mul { ($_[0] * $_[1]) % $p }
+sub inverse { $_[0]->copy->bmodpow($p - 2, $p) }
+my $d = mul($p - 121665, inverse(big(121666)));
+# A point from its 32 bytes, as x, y, z, t with x = X/Z, y = Y/Z, x*y = T/Z; nothing if it is none.
+sub point {
+  my $y = little($_[0]);
+  my $odd = $y >= big(2)->bpow(255) ? 1 : 0;
+  $y -= big(2)->bpow(255) if $odd;
+  return if $y >= $p;
+  my $square = mul(mul($y, $y) - 1, inverse(mul($d, mul($y, $y)) + 1));
+  my $x = $square->copy->bmodpow(($p + 3) / 8, $p);
+  $x = mul($x, big(2)->bmodpow(($p - 1) / 4, $p)) if mul($x, $x) != $square;
+  return if mul($x, $x) != $square || $x->is_zero && $odd;
+  $x = $p - $x if ($x->is_odd ? 1 : 0) != $odd;
+  return [$x, $y, big(1), mul($x, $y)];
+}
+sub add {
+  my ($q, $r) = @_;
+  my $a = mul($q->[1] - $q->[0], $r->[1] - $r->[0]);
+  my $b = mul($q->[1] + $q->[0], $r->[1] + $r->[0]);
+  my $c = mul(2 * $d, mul($q->[3], $r->[3]));
+  my $e = mul(2 * $q->[2], $r->[2]);
+  my ($f, $g, $h, $i) = ($b - $a, $e - $c, $e + $c, $b + $a);
+  return [mul($f, $g), mul($h, $i), mul($g, $h), mul($f, $i)];
+}
+sub multiple {
+  my ($bits, $q) = (substr($_[0]->as_bin, 2), $_[1]);
+  my $sum = [big(0), big(1), big(1), big(0)];
+  for my $bit (split //, $bits) {
+    $sum = add($sum, $sum);
+    $sum = add($sum, $q) if $bit;
+  }
+  return $sum;
+}
+my ($r, $s) = (substr($sig, 0, 32), little(substr($sig, 32)));
+my ($a, $big_r) = (point($key), point($r));
+my $base = point(pack 'H*', '58' . '66' x 31);
+exit 1 unless $a && $big_r && $s < $order;
+my $left = multiple($s, $base);
+my $right = add($big_r, multiple(little(sha512($r . $key . slurp($ARGV[2]))) % $order, $a));
+exit 1 if mul($left->[0], $right->[2]) != mul($right->[0], $left->[2]);
+exit 1 if mul($left->[1], $right->[2]) != mul($right->[1], $left->[2]);
+exit 0;
+PERL
 }
 
 # verify_release: SHA256SUMS.sig must be a signature by one of release_keys over
-# "daedalus-release <tag>\n" + SHA256SUMS, the message desktop/sign-release.sh signs. OpenSSL 3 does
-# the Ed25519 check; the key id in the signature picks the key. The same steps as desktop/install.sh.
+# "daedalus-release <tag>\n" and SHA256SUMS.
 verify_release() {
-  [ -f "$work/SHA256SUMS.sig" ] || fail "$tag has no SHA256SUMS.sig, and this installer only installs signed releases; nothing was installed"
-  command -v openssl >/dev/null 2>&1 || fail "checking the release's signature needs OpenSSL 3, which is not here; nothing was installed (desktop/SIGNING.md shows the check by hand)"
   printf 'daedalus-release %s\n' "$tag" >"$work/message"
   cat "$work/SHA256SUMS" >>"$work/message"
   # The first line that is not the untrusted comment, and only that one: minisign follows it with a
   # trusted comment and a second signature, which are not this signature.
   awk '!/^untrusted comment:/ && NF { print; exit }' "$work/SHA256SUMS.sig" | tr -d ' \r\n' >"$work/sig.b64"
-  openssl base64 -d -A -in "$work/sig.b64" -out "$work/sig.raw" 2>/dev/null || fail "SHA256SUMS.sig is not a signature; nothing was installed"
-  [ "$(wc -c <"$work/sig.raw" | tr -d ' ')" = 74 ] || fail "SHA256SUMS.sig is not an Ed25519 signature; nothing was installed"
-  [ "$(dd if="$work/sig.raw" bs=1 count=2 2>/dev/null)" = "Ed" ] || fail "SHA256SUMS.sig is a prehashed signature; releases are signed with minisign -S -l (desktop/SIGNING.md); nothing was installed"
-  sig_id="$(dd if="$work/sig.raw" bs=1 skip=2 count=8 2>/dev/null | od -An -tx1 | tr -d ' \n')"
-  dd if="$work/sig.raw" bs=1 skip=10 count=64 of="$work/sig.bin" 2>/dev/null
-  printf '%s\n' "$release_keys" | while IFS= read -r key; do
-    [ -n "$key" ] || continue
-    printf '%s' "$key" | openssl base64 -d -A -out "$work/key.raw" 2>/dev/null || continue
-    [ "$(wc -c <"$work/key.raw" | tr -d ' ')" = 42 ] || continue
-    [ "$(dd if="$work/key.raw" bs=1 skip=2 count=8 2>/dev/null | od -An -tx1 | tr -d ' \n')" = "$sig_id" ] || continue
-    # The DER prefix of an Ed25519 SubjectPublicKeyInfo, then the 32 key bytes.
-    printf '\060\052\060\005\006\003\053\145\160\003\041\000' >"$work/key.der"
-    dd if="$work/key.raw" bs=1 skip=10 count=32 2>/dev/null >>"$work/key.der"
-    if openssl pkeyutl -verify -pubin -keyform DER -inkey "$work/key.der" -rawin -in "$work/message" -sigfile "$work/sig.bin" >/dev/null 2>&1; then
-      echo verified >"$work/verified"
+  case "$(openssl version 2>/dev/null || true)" in
+    "OpenSSL "[3-9].*) with=verify_openssl ;;
+    *)
+      perl -MMath::BigInt -MDigest::SHA -MMIME::Base64 -e 'Math::BigInt->new(2)->as_bin eq "0b10" or exit 1' >/dev/null 2>&1 ||
+        fail "checking the release's signature needs OpenSSL 3 or Perl with its standard modules. Install one and run this again: the package openssl (apt, dnf or apk), or where that is still 1.x, perl (apt) or perl-core (dnf or yum). Nothing was installed"
+      with=verify_perl
+      ;;
+  esac
+  for key in $release_keys; do
+    if "$with" "$key"; then
+      say "The signature is the project's, for $tag."
+      return 0
     fi
-    break
   done
-  [ -f "$work/verified" ] || fail "SHA256SUMS.sig does not verify with this installer's release key for $tag; nothing was installed"
-  say "The release's signature verifies (key $sig_id), for $tag."
+  fail "SHA256SUMS.sig is not the project's signature for $tag; nothing was installed"
 }
 
-say "Release key fingerprint (SHA-256 of the key line): $(printf '%s' "$release_keys" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -d' ' -f1)"
+if have sha256sum; then sha256() { sha256sum "$@" | cut -d' ' -f1; }; else sha256() { shasum -a 256 "$@" | cut -d' ' -f1; }; fi
+
+say "Downloading $asset of $tag..."
+fetch SHA256SUMS
+fetch SHA256SUMS.sig
+fetch "$asset"
+say "Release key fingerprint (SHA-256 of the key line): $(printf '%s' "$release_keys" | sha256)"
 verify_release
+expected=$(awk -v name="$asset" '$2 == name || $2 == "*" name { print $1; exit }' "$work/SHA256SUMS")
+[ -n "$expected" ] || fail "SHA256SUMS does not name $asset; nothing was installed"
+[ "$(sha256 "$work/$asset")" = "$expected" ] || fail "the download does not match its checksum; nothing was installed"
 
-if command -v sha256sum >/dev/null 2>&1; then
-  actual="$(sha256sum "$work/$asset" | cut -d' ' -f1)"
-elif command -v shasum >/dev/null 2>&1; then
-  actual="$(shasum -a 256 "$work/$asset" | cut -d' ' -f1)"
-else
-  fail "neither sha256sum nor shasum is available to check the download"
-fi
-expected="$(grep "  $asset\$" "$work/SHA256SUMS" | cut -d' ' -f1)"
-[ -n "$expected" ] || fail "SHA256SUMS does not mention $asset; nothing was installed"
-[ "$actual" = "$expected" ] || fail "the download does not match its checksum; nothing was installed"
-say "Checksum matches."
-
-mkdir "$work/unpacked"
-tar -xzf "$work/$asset" -C "$work/unpacked"
-if [ ! -f "$work/unpacked/daedalus-cli" ] || [ -L "$work/unpacked/daedalus-cli" ]; then
-  fail "$asset holds no daedalus-cli; nothing was installed"
-fi
-place "$work/unpacked/daedalus-cli"
+unpack "$work/$asset"
+place "$work/unpacked" "$asset"

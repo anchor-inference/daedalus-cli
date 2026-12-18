@@ -24,6 +24,10 @@ func startRequest(resume string, cont bool, prompt string) tui.StartRequest {
 // conversation of this machine says how to come back to it.
 func (s *session) show(ctx context.Context, request tui.StartRequest, plain bool, in io.Reader, out io.Writer) error {
 	shown := tui.Backend(s.Backend)
+	var newer <-chan string
+	if isTerminalWriter(out) {
+		newer = newRelease(ctx)
+	}
 	if plain {
 		p := &app.Plain{Backend: shown, Cwd: s.cwd, In: in, Out: out}
 		if err := p.Run(ctx, request); err != nil {
@@ -49,6 +53,16 @@ func (s *session) show(ctx context.Context, request tui.StartRequest, plain bool
 	}
 	if s.local != nil && s.local.Resumable() {
 		fmt.Fprintf(out, "Go on with this conversation:\n  %s --resume %s\n", name(), s.local.SessionID())
+	}
+	// Said on leaving, and only if the answer is there: an update is never worth a wait, nor a line
+	// in the conversation.
+	select {
+	case v, ok := <-newer:
+		if !ok {
+			break
+		}
+		fmt.Fprintf(out, "dae %s is out; `%s update` installs it.\n", v, name())
+	default:
 	}
 	return nil
 }

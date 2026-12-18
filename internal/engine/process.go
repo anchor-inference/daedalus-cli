@@ -17,6 +17,10 @@ import (
 // Variable names another engine binary than the one beside dae: a development build.
 const Variable = "DAE_ENGINE"
 
+// Development is the version of a dae that was built by hand, which takes any engine: the two are
+// built one at a time while they are worked on.
+const Development = "dev"
+
 // Holder ties a process to this one's life, as tether.Tether does.
 type Holder interface {
 	Hold(pid int) (release func())
@@ -123,11 +127,15 @@ func Start(ctx context.Context, opt Options) (*Process, error) {
 		}
 		return nil, fmt.Errorf("the agent engine refused to start: %w", err)
 	}
+	p.Version = hello.Engine.Version
+	if client := opt.Initialize.Client.Version; client != Development && p.Version != client {
+		p.Close()
+		return nil, fmt.Errorf("the engine %s is version %s and this dae is %s: they work only together. If dae was updated while this one ran, start it again; otherwise `dae update` or the install script puts them right", path, p.Version, client)
+	}
 	if hello.Protocol != Protocol {
 		p.Close()
 		return nil, fmt.Errorf("%s speaks version %d of the engine protocol, this dae version %d: they must come from one release", path, hello.Protocol, Protocol)
 	}
-	p.Version = hello.Engine.Version
 	return p, nil
 }
 

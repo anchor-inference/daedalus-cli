@@ -23,13 +23,15 @@ import (
 	"github.com/anchor-inference/daedalus-cli/internal/client"
 	"github.com/anchor-inference/daedalus-cli/internal/config"
 	"github.com/anchor-inference/daedalus-cli/internal/device"
+	"github.com/anchor-inference/daedalus-cli/internal/engine"
 	"github.com/anchor-inference/daedalus-cli/internal/exec"
 	"github.com/anchor-inference/daedalus-cli/internal/guard"
 	"github.com/anchor-inference/daedalus-cli/internal/tether"
 )
 
-// version is set at build time with -ldflags "-X main.version=<v>".
-var version = "0.1.0-dev"
+// version is the one number of this program and its engine, the one in engine/Cargo.toml. The scripts
+// set it with -ldflags "-X main.version=<v>"; a plain `go build` has none and takes any engine.
+var version = engine.Development
 
 func main() {
 	// The watchdog is this same program started again by tether.Start: it does nothing else, and
@@ -65,7 +67,7 @@ func name() string {
 }
 
 // commandNames are what the first argument may be besides a prompt.
-var commandNames = []string{"login", "logout", "status", "sessions", "resume", "doctor", "mcp", "config", "version", "help"}
+var commandNames = []string{"login", "logout", "status", "sessions", "resume", "doctor", "mcp", "config", "update", "version", "help"}
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
@@ -86,6 +88,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return cmdMCP(args[1:], stdout, stderr)
 		case "config":
 			return cmdConfig(args[1:], stdout, stderr)
+		case "update":
+			return cmdUpdate(args[1:], stdout, stderr)
 		case "version":
 			fmt.Fprintf(stdout, "dae %s\n", version)
 			return 0
@@ -111,6 +115,7 @@ func usage(w io.Writer) {
   %[1]s config [list|get|set|unset|path]
   %[1]s status                    what this is set up with
   %[1]s doctor                    check the setup and say what is wrong
+  %[1]s update                    install the newest release (--check: only say whether there is one)
   %[1]s version
 
 Flags of a conversation:

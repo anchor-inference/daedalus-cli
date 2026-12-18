@@ -1,0 +1,149 @@
+# A tag v<version> makes a DRAFT release with the six archives and their SHA256SUMS. Nothing here can
+# sign it: the maintainer does, with scripts/sign-release.sh on their own machine, and publishes it.
+# Until then no installer and no `dae update` takes it. Started by hand it does everything but the
+# draft, and leaves the archives as the run's artifact.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag is the version in engine/Cargo.toml
+        run: |
+          version=$(scripts/version.sh)
+          echo "version $version"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then test "$GITHUB_REF_NAME" = "v$version"; fi
+
+  test:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
+  engine:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: linux, runner: ubuntu-24.04 }
+          - { system: darwin, runner: macos-26 }
+          - { system: windows, runner: windows-2025 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        working-directory: engine
+        run: rustup toolchain install && rustc --version
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+      - name: zig, the C compiler of the Linux builds
+        if: matrix.system == 'linux'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install ziglang==0.17.1 cargo-zigbuild==0.25.0
+          echo "$RUNNER_TEMP/zig/bin" >>"$GITHUB_PATH"
+      - run: scripts/build-engine.sh engines ${{ matrix.system }}/amd64 ${{ matrix.system }}/arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-${{ matrix.system }}
+          path: engines/
+          if-no-files-found: error
+          retention-days: 3
+
+  pack:
+    needs: engine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: engine-*
+          path: engines
+          merge-multiple: true
+      - run: scripts/package.sh engines dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  # Every archive is installed, updated and used where it is meant to run. This is the only place the
+  # programs of both processors of a system are started.
+  install:
+    needs: pack
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-26, macos-26-intel, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - name: Install, update and use it on this system
+        run: go run ./scripts/fakerelease dist bash scripts/test-install.sh
+      - name: The same in distributions with another or an old C library
+        if: runner.os == 'Linux'
+        run: |
+          in_container() {
+            go run ./scripts/fakerelease dist docker run --rm --network host -v "$PWD/scripts:/scripts:ro" -v "$PWD/dist:$PWD/dist:ro" \
+              -e DAE_RELEASES -e TEST_KEY -e TEST_VERSION -e TEST_NEXT -e TEST_ARCHIVE "$1" sh -c "$2 && exec /scripts/test-install.sh"
+          }
+          in_container ubuntu:20.04 "apt-get -qq update && apt-get -qq install -y curl perl"
+          in_container alpine:3.20 "apk add -q curl openssl"
+
+  draft:
+    if: github.ref_type == 'tag'
+    needs: [test, install]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - name: Draft the release
+        run: |
+          (cd dist && sha256sum -c SHA256SUMS && cat SHA256SUMS)
+          if state=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null); then
+            # New files under a published signature would be refused everywhere.
+            test "$state" = true || { echo "$GITHUB_REF_NAME is published already"; exit 1; }
+            gh release delete "$GITHUB_REF_NAME" --yes
+          fi
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes \
+            --title "dae ${GITHUB_REF_NAME#v}" dist/*

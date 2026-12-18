@@ -41,11 +41,7 @@ impl Journal {
         let mut options = OpenOptions::new();
         options.append(true).create_new(true);
         private(&mut options);
-        let file = options
-            .open(&self.path)
-            .map_err(|error| failed(&self.path, &error))?;
-        hold(&file, &self.path)?;
-        self.file = Some(file);
+        self.file = Some(hold(&mut options, &self.path)?);
         Ok(())
     }
 
@@ -70,10 +66,11 @@ impl Journal {
         let path = find(data_dir, id)?;
         let mut options = OpenOptions::new();
         options.read(true).append(true);
-        let file = options.open(&path).map_err(|error| failed(&path, &error))?;
-        hold(&file, &path)?;
+        let mut file = hold(&mut options, &path)?;
         let (transcript, whole) = transcript(&file, &path)?;
-        file.set_len(whole).map_err(|error| failed(&path, &error))?;
+        file.set_len(whole)
+            .and_then(|()| file.seek(SeekFrom::End(0)))
+            .map_err(|error| failed(&path, &error))?;
         let journal = Self {
             path,
             file: Some(file),
@@ -174,23 +171,39 @@ fn read(file: &File, path: &Path, mut take: impl FnMut(&[u8])) -> Result<u64, Pr
     Ok(whole)
 }
 
-/// Two processes adding to one conversation would weave two histories into one.
+/// Open a session file to add to it, alone: two processes adding to one conversation would weave two
+/// histories into one. Others may still read it.
 #[cfg(unix)]
-fn hold(file: &File, path: &Path) -> Result<(), Problem> {
+fn hold(options: &mut OpenOptions, path: &Path) -> Result<File, Problem> {
+    let file = options.open(path).map_err(|error| failed(path, &error))?;
     match file.try_lock() {
-        Ok(()) => Ok(()),
-        Err(std::fs::TryLockError::WouldBlock) => Err(Problem::new(
-            Reason::Busy,
-            "this session is open in another dae",
-        )),
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => Err(busy()),
         Err(std::fs::TryLockError::Error(error)) => Err(failed(path, &error)),
     }
 }
 
-/// On Windows a lock also keeps the other processes from listing the session.
-#[cfg(not(unix))]
-fn hold(_: &File, _: &Path) -> Result<(), Problem> {
-    Ok(())
+/// The same on Windows, where a lock would also keep others from reading, and so from listing the
+/// session; a file that is not shared for writing does not. A file opened to append could not be cut
+/// there, so it is opened to write, and the one who holds it stays at its end.
+#[cfg(windows)]
+fn hold(options: &mut OpenOptions, path: &Path) -> Result<File, Problem> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const GENERIC_READ_WRITE: u32 = 0xC000_0000;
+    const SHARE_READ_DELETE: u32 = 0x1 | 0x4;
+    const SHARING_VIOLATION: i32 = 32;
+    options
+        .access_mode(GENERIC_READ_WRITE)
+        .share_mode(SHARE_READ_DELETE)
+        .open(path)
+        .map_err(|error| match error.raw_os_error() {
+            Some(SHARING_VIOLATION) => busy(),
+            _ => failed(path, &error),
+        })
+}
+
+fn busy() -> Problem {
+    Problem::new(Reason::Busy, "this session is open in another dae")
 }
 
 fn failed(path: &Path, error: &std::io::Error) -> Problem {

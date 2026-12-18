@@ -377,7 +377,7 @@ async fn a_server_that_fails_says_why_in_its_own_words() {
         "bad": {"command": program(), "args": ["--fail", "API_KEY is not set"]},
         "gone": {"command": "/nowhere/server", "env": {"KEY": "${NOWHERE_KEY}"}},
         "lost": {"type": "http", "url": format!("{}/lost", remote().await.uri())},
-        "silent": {"command": "true"},
+        "silent": {"command": program(), "args": ["--fail", ""]},
     }))
     .await;
     let list = session.hub.list();

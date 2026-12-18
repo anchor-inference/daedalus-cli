@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -23,6 +22,8 @@ import (
 	"github.com/anchor-inference/daedalus-cli/internal/auth"
 	"github.com/anchor-inference/daedalus-cli/internal/config"
 	"github.com/anchor-inference/daedalus-cli/internal/engine"
+	"github.com/anchor-inference/daedalus-cli/internal/engine/enginetest"
+	"github.com/anchor-inference/daedalus-cli/internal/permission"
 )
 
 type m = map[string]any
@@ -32,40 +33,29 @@ func tool(name string, input m) m { return m{"name": name, "input": input} }
 func says(text string, tools ...m) m { return m{"text": text, "tools": append([]m{}, tools...)} }
 
 // alone is a machine with no server: a project folder, and the real engine with scripted models when
-// replies are given. It is skipped where the engine is not built.
+// replies are given.
 func alone(t *testing.T, replies ...m) (root string) {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("the scripted engine is started through a shell script")
-	}
-	home := t.TempDir()
+	// On macOS the folder for temporary files is a link, and dae goes by where a folder really is.
+	home := permission.Real(t.TempDir())
 	root = filepath.Join(home, "project")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for k, v := range map[string]string{"HOME": home, config.EnvConfigDir: filepath.Join(home, "config"), config.EnvDataDir: filepath.Join(home, "data"),
+	for k, v := range map[string]string{"HOME": home, "USERPROFILE": home, config.EnvConfigDir: filepath.Join(home, "config"), config.EnvDataDir: filepath.Join(home, "data"),
 		auth.EnvStore: "file", auth.EnvToken: "", config.EnvServer: "", config.EnvProfile: "", "ANTHROPIC_API_KEY": "", "OPENAI_API_KEY": "", "OPENROUTER_API_KEY": "", "GEMINI_API_KEY": "", "GOOGLE_API_KEY": "",
 		"XAI_API_KEY": "", "DEEPSEEK_API_KEY": "", "GROQ_API_KEY": ""} {
 		t.Setenv(k, v)
 	}
 	t.Chdir(root)
-	real := os.Getenv(engine.Variable)
-	if real == "" {
-		_, file, _, _ := runtime.Caller(0)
-		real = filepath.Join(filepath.Dir(file), "..", "..", "engine", "target", "debug", "dae-engine")
-	}
-	if _, err := os.Stat(real); err != nil {
-		t.Skip("the engine is not built")
-	}
 	if len(replies) == 0 {
-		t.Setenv(engine.Variable, real)
+		t.Setenv(engine.Variable, enginetest.Path(t))
 		return root
 	}
 	raw, _ := json.Marshal(m{"replies": m{"main": replies}, "record": filepath.Join(home, "requests.jsonl")})
-	script, wrapper := filepath.Join(home, "script.json"), filepath.Join(home, "engine.sh")
+	script := filepath.Join(home, "script.json")
 	_ = os.WriteFile(script, raw, 0o600)
-	_ = os.WriteFile(wrapper, []byte(fmt.Sprintf("#!/bin/sh\nexec '%s' --script '%s'\n", real, script)), 0o755)
-	t.Setenv(engine.Variable, wrapper)
+	t.Setenv(engine.Variable, enginetest.Scripted(t, home, script))
 	return root
 }
 
@@ -376,6 +366,9 @@ func (s *screen) send(keys string) {
 }
 
 func TestLocalScreen(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the terminal of this test is a Unix one")
+	}
 	root := alone(t, says("", tool("Write", m{"file_path": "../beside.txt", "content": "x\n"})), says("The answer is heron."))
 	binary := filepath.Join(filepath.Dir(root), "dae")
 	_, file, _, _ := runtime.Caller(0)

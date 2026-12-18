@@ -12,7 +12,7 @@ dae -p "why does the build fail?"          # one turn, the answer on stdout
 dae -c                                     # go on with this folder's latest conversation
 dae -r                                     # choose one to go on with
 dae login                                  # add a provider of models
-dae sessions | dae mcp | dae config | dae status | dae doctor
+dae sessions | dae mcp | dae config | dae status | dae doctor | dae update
 ```
 
 With a [Daedalus server](#with-a-daedalus-server) the agent, its memory and its keys are there, and only
@@ -92,30 +92,60 @@ If the engine dies, the conversation goes on with your next message.
 
 ## Installing
 
-From a clone, on Linux and macOS (needs Go; `PREFIX` moves the folder from `~/.local/bin`):
+On Linux and macOS, into `~/.local/bin` (`PREFIX` names another folder):
 
 ```sh
-scripts/install.sh --from-source
+curl -fsSL https://raw.githubusercontent.com/anchor-inference/daedalus-cli/main/scripts/install.sh | sh
 ```
 
-On Windows the same puts `daedalus-cli.exe` and `dae.exe`, a hard link to it, into
-`%LOCALAPPDATA%\Programs\daedalus-cli` and adds that folder to your PATH:
+On Windows, into `%LOCALAPPDATA%\Programs\daedalus-cli`, which it adds to your PATH:
 
 ```powershell
-scripts\install.ps1 -FromSource
+irm https://raw.githubusercontent.com/anchor-inference/daedalus-cli/main/scripts/install.ps1 | iex
 ```
 
-`install.sh <file>` and `install.ps1 -Binary <file>` install a binary you already have.
+Both take the newest release (`--tag v0.26.0`, or `$env:DAE_TAG` on Windows, another one), for amd64
+and arm64, and install two programs that belong together: `daedalus-cli` with its short name `dae`, and
+`dae-engine`. On Linux they need no library of the system's and run on any distribution; macOS has to
+be 12 or newer.
 
-The client used to be built in the Daedalus repository and published with the desktop application: the
-releases `desktop-v0.23.0` to `desktop-v0.25.0` of `anchor-inference/daedalus` carry it in six archives
-(`daedalus-cli-<os>-<arch>.tar.gz` for Linux and macOS, `.zip` for Windows, on `amd64` and `arm64`),
-listed in the release's `SHA256SUMS`, which the project's release key signs together with the tag
-(`SHA256SUMS.sig`; the key is in `scripts/install.sh`). The scripts still install from such a release,
-refusing it unless that signature verifies (they need OpenSSL 3; Git for Windows ships one) and the
-archive matches `SHA256SUMS`: `install.sh --tag desktop-v0.25.0`, `install.ps1 -Tag desktop-v0.25.0`.
-Desktop releases after the move do not carry the client, and this repository does not publish one of
-its own yet, so the scripts' default, the newest desktop release, finds no archive there and says so.
+A release is signed with the project's key, and the scripts install nothing whose signature or checksum
+does not hold. The check needs OpenSSL 3 or Perl on Linux and macOS, and on Windows the OpenSSL that Git
+for Windows brings. The script prints the key's fingerprint, which must be
+
+```
+f75fa5a293fdd55b36c794f4787f7af8646e4dac95e19d74e6288e55c357c285
+```
+
+From a clone, `scripts/install.sh --from-source` or `scripts\install.ps1 -FromSource` builds both. That
+needs [Go](https://go.dev/dl), [Rust](https://rustup.rs) and a C compiler, and the script says which of
+them is missing.
+
+### Updating
+
+```sh
+dae update               # the newest release, checked the same way
+dae update --check       # only say whether there is one
+dae update 0.26.0        # a certain one, older ones too
+```
+
+Conversations that are open go on with the version they were started with. Once a day, when you leave a
+conversation, `dae` says if there is a newer release; `dae config set update_check false` turns the
+question off. `-p` never asks.
+
+### Uninstalling
+
+```sh
+rm ~/.local/bin/dae ~/.local/bin/daedalus-cli ~/.local/bin/dae-engine
+```
+
+```powershell
+Remove-Item -Recurse "$env:LOCALAPPDATA\Programs\daedalus-cli"    # and take it off your PATH in the system's settings
+```
+
+`dae logout <provider>` before that takes your keys out of the system's keychain. Settings and
+conversations stay in the folders named under [Files and variables](#files-and-variables); delete those
+too to keep nothing.
 
 ## With a Daedalus server
 
@@ -222,19 +252,37 @@ before trying again.
 
 ## Building
 
-The engine is Rust, in `engine/`; the client looks for it beside itself, or where `DAE_ENGINE` says.
+The engine is Rust, in `engine/`; the client is Go and looks for it beside itself, or where `DAE_ENGINE`
+says.
 
 ```sh
-(cd engine && cargo build --release -p dae-engine)   # then put target/release/dae-engine beside dae
-CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=0.1.0" -o daedalus-cli ./cmd/daedalus-cli
-scripts/install.sh --from-source            # build and install daedalus-cli and dae into ~/.local/bin
-scripts/install.ps1 -Binary .\daedalus-cli.exe  # Windows: install, with dae.exe as a hard link
-scripts/package.sh 0.23.0 dist              # the six archives and their SHA256SUMS
+(cd engine && cargo build -p dae-engine)
+go build -o dae ./cmd/daedalus-cli
+DAE_ENGINE=engine/target/debug/dae-engine ./dae
 ```
 
-The build is static and needs no cgo, for Linux, macOS and Windows on amd64 and arm64. The CI workflow
-(`.github/workflows/ci.yml`) tests it on the three systems and packs the six archives as the run's
-artifact.
+A client built like this calls itself `dev` and takes any engine. The tests that run the real engine use
+the one in `engine/target/debug` and are skipped without it, except where `CI` is set.
+
+Both programs have one version, `version` in `engine/Cargo.toml`, and a released client refuses an engine
+of another. To release:
+
+1. Change the version there, run `cargo check` in `engine/` so that `Cargo.lock` follows, commit, and push
+   the tag `v<version>`. The workflow [`release.yml`](.github/workflows/release.yml) runs the gates,
+   builds the engine on three systems for six targets (`scripts/build-engine.sh`), packs it with the
+   client and the licences (`scripts/package.sh`), installs, updates and uses each archive where it
+   belongs (`scripts/test-install.sh`), and makes a draft.
+2. `scripts/sign-release.sh v<version> --publish`, on the machine that has the release key. No workflow
+   has it, and an unsigned release installs nowhere.
+
+The steps run by hand as well. This builds, packs and tries out the Linux archive, with
+`pip install ziglang cargo-zigbuild` for the static build:
+
+```sh
+scripts/build-engine.sh engines linux/amd64
+scripts/package.sh engines dist linux/amd64
+go run ./scripts/fakerelease dist scripts/test-install.sh
+```
 
 The shell and file calls are the Daedalus terminal daemon's own handlers: `internal/ptyd` is a copy of
 the daemon's `ptyd/sidechan` and the packages it needs (`internal/config`, `internal/containment`,

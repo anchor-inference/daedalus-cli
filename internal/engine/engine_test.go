@@ -52,6 +52,9 @@ func pretendEngine(how string) {
 	}
 }
 
+// anyone is a client that takes any engine.
+var anyone = Initialize{Client: ClientInfo{Version: Development}}
+
 type nobody struct{}
 
 func (nobody) Notify(string, json.RawMessage) {}
@@ -62,7 +65,7 @@ func (nobody) Request(context.Context, string, json.RawMessage) (any, error) {
 func TestAnEngineThatDiesSaysWhy(t *testing.T) {
 	self, _ := os.Executable()
 	t.Setenv(pretend, "new")
-	p, err := Start(context.Background(), Options{Path: self, Handler: nobody{}})
+	p, err := Start(context.Background(), Options{Path: self, Handler: nobody{}, Initialize: anyone})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,15 +87,35 @@ func TestAnEngineThatDiesSaysWhy(t *testing.T) {
 func TestAnEngineOfAnotherReleaseIsRefused(t *testing.T) {
 	self, _ := os.Executable()
 	t.Setenv(pretend, "old")
-	if _, err := Start(context.Background(), Options{Path: self, Handler: nobody{}}); err == nil || !strings.Contains(err.Error(), "one release") {
+	if _, err := Start(context.Background(), Options{Path: self, Handler: nobody{}, Initialize: anyone}); err == nil || !strings.Contains(err.Error(), "one release") {
 		t.Errorf("started: %v", err)
+	}
+}
+
+func TestTheEngineMustBeTheClientsVersion(t *testing.T) {
+	self, _ := os.Executable()
+	t.Setenv(pretend, "new")
+	client := func(version string) error {
+		p, err := Start(context.Background(), Options{Path: self, Handler: nobody{}, Initialize: Initialize{Client: ClientInfo{Version: version}}})
+		if err == nil {
+			p.Close()
+		}
+		return err
+	}
+	for _, version := range []string{"9.9", Development} {
+		if err := client(version); err != nil {
+			t.Errorf("client %s: %v", version, err)
+		}
+	}
+	if err := client("9.8"); err == nil || !strings.Contains(err.Error(), "9.8") || !strings.Contains(err.Error(), "9.9") || !strings.Contains(err.Error(), "dae update") {
+		t.Errorf("client 9.8: %v", err)
 	}
 }
 
 func TestCloseEndsTheEngine(t *testing.T) {
 	self, _ := os.Executable()
 	t.Setenv(pretend, "new")
-	p, err := Start(context.Background(), Options{Path: self, Handler: nobody{}})
+	p, err := Start(context.Background(), Options{Path: self, Handler: nobody{}, Initialize: anyone})
 	if err != nil {
 		t.Fatal(err)
 	}
