@@ -23,6 +23,7 @@ import (
 	"github.com/anchor-inference/daedalus-cli/internal/feature"
 	"github.com/anchor-inference/daedalus-cli/internal/hands"
 	"github.com/anchor-inference/daedalus-cli/internal/permission"
+	"github.com/anchor-inference/daedalus-cli/internal/secrets"
 	"github.com/anchor-inference/daedalus-cli/internal/settings"
 	"github.com/anchor-inference/daedalus-cli/internal/snapshot"
 	"github.com/anchor-inference/daedalus-cli/internal/tether"
@@ -65,6 +66,8 @@ type Options struct {
 	Headless  bool
 	Ephemeral bool
 
+	// Secrets are what the person lets the agent's commands use. Nil is none.
+	Secrets *secrets.Keeper
 	// Features are the components whose tools this conversation has.
 	Features []feature.Feature
 	Tether   *tether.Tether
@@ -180,7 +183,7 @@ func New(opt Options) (*Backend, error) {
 	}
 	b.temp = permission.Real(temp)
 	outputs = filepath.Join(outputs, slug(opt.Cwd))
-	handOptions := hands.Options{Cwd: opt.Cwd, Outputs: outputs, Temp: b.temp, Env: b.settings.Env, Record: recorder{b}, OnJobs: b.onJob, OnOutput: b.onOutput, Log: opt.Log,
+	handOptions := hands.Options{Cwd: opt.Cwd, Outputs: outputs, Temp: b.temp, Env: b.settings.Env, Record: recorder{b}, OnJobs: b.onJob, OnOutput: b.onOutput, Log: opt.Log, Secrets: opt.Secrets,
 		Unread: func() func(string) bool { return b.policy.Unread() }}
 	if opt.Tether != nil {
 		handOptions.Tether = opt.Tether
@@ -208,7 +211,7 @@ func New(opt Options) (*Backend, error) {
 		},
 	})
 	b.tools = newToolset(opt.Features, feature.Session{ID: b.SessionID, Cwd: opt.Cwd, ConfigDir: opt.ConfigDir, DataDir: opt.DataDir,
-		Outputs: outputs, Temp: b.temp, Env: b.settings.Env, Headless: opt.Headless, Tell: b.tell, Log: opt.Log,
+		Outputs: outputs, Temp: b.temp, Env: b.settings.Env, Headless: opt.Headless, Ephemeral: opt.Ephemeral, Tell: b.tell, Log: opt.Log,
 		Notice: func(text string) { b.emit(tui.Notice{Level: tui.NoticeInfo, Text: text}) }})
 	for _, n := range b.settings.Notices {
 		b.emit(tui.Notice{Level: tui.NoticeWarning, Text: n})
@@ -231,7 +234,8 @@ func slug(path string) string {
 // Events is the screen's stream.
 func (b *Backend) Events() <-chan tui.Event { return b.pump.out }
 
-func (b *Backend) emit(e tui.Event) { b.pump.add(e) }
+// emit is the one way to the screen, and from there to a phone that looks on. No secret goes along.
+func (b *Backend) emit(e tui.Event) { b.pump.add(secrets.Everywhere(b.opt.Secrets, e)) }
 
 // Close ends the commands and the engine.
 func (b *Backend) Close() {
@@ -490,6 +494,7 @@ func (b *Backend) open(ctx context.Context, request engine.OpenSession) (engine.
 		return opened, err
 	}
 	request.Cwd, request.Trusted, request.Tools = b.opt.Cwd, b.opt.Trusted, b.specs()
+	request.Clean = b.opt.Secrets != nil
 	request.AppendSystemPrompt, request.Headless, request.Ephemeral = b.opt.AppendSystemPrompt, b.opt.Headless, b.opt.Ephemeral
 	request.MaxTurns, request.MaxCostUSD = b.opt.MaxTurns, b.opt.MaxCostUSD
 	if b.opt.Settings != nil {
@@ -516,7 +521,7 @@ func (b *Backend) open(ctx context.Context, request engine.OpenSession) (engine.
 		_ = p.Call(ctx, "session.close", map[string]any{"session_id": opened.Session.ID}, nil)
 		err = fmt.Errorf("this conversation belongs to another folder. Go on with it there:\n  cd %s && dae --resume %s", ShellQuote(opened.Session.Cwd), opened.Session.ID)
 	}
-	b.adopt(p, opened, err)
+	b.adopt(p, opened, request.Tools, err)
 	return opened, err
 }
 
@@ -530,7 +535,7 @@ func ShellQuote(s string) string {
 
 // adopt makes an opened session the shown one, and then lets the events through that came before its
 // answer was read.
-func (b *Backend) adopt(p *engine.Process, opened engine.OpenedSession, err error) {
+func (b *Backend) adopt(p *engine.Process, opened engine.OpenedSession, offered []engine.ToolSpec, err error) {
 	b.mu.Lock()
 	b.shut = nil
 	if err != nil && b.session.ID == "" {
@@ -569,6 +574,7 @@ func (b *Backend) adopt(p *engine.Process, opened engine.OpenedSession, err erro
 	b.mu.Unlock()
 	if err == nil {
 		b.tellMode(p, opened.Session.ID)
+		b.equip(p, opened.Session.ID, offered)
 	}
 }
 

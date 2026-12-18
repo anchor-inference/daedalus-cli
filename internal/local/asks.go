@@ -14,6 +14,7 @@ import (
 	"github.com/anchor-inference/daedalus-cli/internal/engine"
 	"github.com/anchor-inference/daedalus-cli/internal/hands"
 	"github.com/anchor-inference/daedalus-cli/internal/permission"
+	"github.com/anchor-inference/daedalus-cli/internal/secrets"
 	"github.com/anchor-inference/daedalus-cli/internal/tui"
 )
 
@@ -106,6 +107,9 @@ func (b *Backend) toolCall(ctx context.Context, c engine.ToolCall) engine.ToolRe
 	if err != nil {
 		return refusal(err.Error())
 	}
+	if rewritten.MainOnly && c.Parent != "" {
+		return refusal(c.Name + " is for the main agent: you see only a part of the conversation. Put what is worth it into your answer.")
+	}
 	p := rewritten
 	if c.Asked != nil {
 		if why := b.policy.Forbids(rewritten.Call); why != "" {
@@ -171,6 +175,9 @@ func limit(c engine.ToolCall) permission.Mode {
 
 // permissionRequest decides about a tool the engine runs itself, by the same rules.
 func (b *Backend) permissionRequest(ctx context.Context, r engine.PermissionRequest) engine.PermissionAnswer {
+	if name := b.opt.Secrets.Shown(fmt.Sprint(r.Input)); name != "" && strings.HasPrefix(r.Name, "mcp__") {
+		return engine.PermissionAnswer{Decision: "deny", Message: "«secret:" + name + "» stands for a value you do not see. Only a command can use the value, as $" + secrets.Prefix + strings.ToUpper(name) + "."}
+	}
 	text := r.Title
 	if text == "" {
 		input, _ := json.Marshal(r.Input)
@@ -215,6 +222,10 @@ func (b *Backend) permit(ctx context.Context, call permission.Call, q question) 
 
 	request := tui.PermissionRequest{ID: b.newID("ask"), Source: tui.SourceLocal, Kind: "policy", Tool: call.Tool, Text: q.text, Description: q.description, Reason: v.Reason,
 		Similar: permission.Describe(v.Remember), Elevated: v.Elevated}
+	used, _ := b.opt.Secrets.Used(b.opt.Cwd, call.Command)
+	for _, s := range used {
+		request.Secrets = append(request.Secrets, s.Name)
+	}
 	if q.preview != nil && !(v.Elevated && len(call.Reads)+len(call.Writes) > 0) {
 		// An edit that cannot be made is no question for the person. Beyond the folder it is not
 		// looked at before they said yes: the preview reads the file.

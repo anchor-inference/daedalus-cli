@@ -30,6 +30,9 @@ const (
 	kindPlan
 	kindTodo
 	kindJob
+	// kindRecall reads the memory, kindMemory changes it.
+	kindRecall
+	kindMemory
 )
 
 func kindOf(name string) toolKind {
@@ -58,6 +61,10 @@ func kindOf(name string) toolKind {
 		return kindTodo
 	case "BashOutput", "JobOutput", "KillJob", "KillShell":
 		return kindJob
+	case "Recall":
+		return kindRecall
+	case "Remember", "Forget":
+		return kindMemory
 	}
 	if strings.HasPrefix(name, "mcp__") {
 		return kindMCP
@@ -68,7 +75,7 @@ func kindOf(name string) toolKind {
 // folds reports a kind whose calls collapse into one line with their neighbours.
 func (k toolKind) folds() bool {
 	switch k {
-	case kindRead, kindSearch, kindShell, kindFetch, kindWeb, kindMCP, kindSkill, kindJob:
+	case kindRead, kindSearch, kindShell, kindFetch, kindWeb, kindMCP, kindSkill, kindJob, kindRecall:
 		return true
 	}
 	return false
@@ -157,6 +164,13 @@ func toolTitle(name string, input map[string]any, cwd string) (display, arg stri
 		return kind, ""
 	case "Skill":
 		return "Skill", firstArg(input, cwd)
+	case "Recall":
+		var names []string
+		list, _ := input["names"].([]any)
+		for _, n := range list {
+			names = append(names, fmt.Sprint(n))
+		}
+		return "Recall", oneLine(strings.Join(append(names, stringArg(input, "query")), " "))
 	case "AskUser", "AskUserQuestion":
 		return "Question", ""
 	case "ExitPlanMode", "ProposePlan":
@@ -172,7 +186,7 @@ func toolTitle(name string, input map[string]any, cwd string) (display, arg stri
 // doing is what a running call is doing, in a few words: the agent's own description of it with its
 // verb in the -ing form, else a phrase made from the arguments.
 func doing(name string, input map[string]any, cwd string) string {
-	if d := oneLine(stringArg(input, "description")); d != "" {
+	if d := oneLine(stringArg(input, "description")); d != "" && kindOf(name) != kindMemory {
 		return gerund(d)
 	}
 	switch kindOf(name) {
@@ -200,6 +214,8 @@ func doing(name string, input map[string]any, cwd string) string {
 		return "Asking " + server + " for " + strings.ReplaceAll(tool, "_", " ")
 	case kindJob:
 		return "Looking at a background job"
+	case kindRecall:
+		return "Looking into its memory"
 	}
 	display, arg := toolTitle(name, input, cwd)
 	return strings.TrimSpace(display + " " + arg)
@@ -265,6 +281,7 @@ func tally(calls []*toolCall) string {
 	add(kindFetch, "fetched", "page", "pages")
 	add(kindWeb, "searched the web for", "thing", "things")
 	add(kindSkill, "read", "skill", "skills")
+	add(kindRecall, "recalled", "thing", "things")
 	add(kindJob, "checked", "background job", "background jobs")
 	var servers []string
 	asked := map[string]int{}

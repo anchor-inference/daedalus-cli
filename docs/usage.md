@@ -20,6 +20,9 @@ out. `-p` never asks; it goes on without them and says so.
 turn the empty prompt shows, dim, what you may want to say next, and Tab or → takes it over. The small model
 is asked for it, and only when that costs at most a fiftieth of the turn; `/config` turns it off.
 
+The agent [remembers](memory.md) what it learnt in earlier conversations; `/memory` shows it. Passwords and
+tokens it may use and not see are in [`/secrets`](secrets.md).
+
 ## Conversations
 
 Each is a file on this machine. Prompts you send while the agent works reach it at its next step. `!`

@@ -641,6 +641,10 @@ func drawTool(ctx renderContext, b *block) []string {
 			out := []string{bullet(ctx, call) + " " + t.Bold().Render("Plan")}
 			return append(out, drawPlan(ctx, plan)...)
 		}
+	case kindMemory:
+		if !ctx.detailed && !ctx.expanded {
+			return drawRemembered(ctx, call)
+		}
 	case kindAgent:
 		if !ctx.detailed && !ctx.expanded {
 			return drawAgents(ctx, []*block{b})

@@ -340,7 +340,7 @@ func (m *Model) drawContext(line string, u ContextUsage) tea.Cmd {
 
 // partShade is the colour of a part of the context.
 func partShade(t *theme.Theme, name string, n int) color.Color {
-	i, ok := map[string]int{"system": 3, "tools": 2, "mcp": 5, "instructions": 4, "skills": 6, "agents": 7, "messages": 1}[name]
+	i, ok := map[string]int{"system": 3, "tools": 2, "mcp": 5, "instructions": 4, "skills": 6, "agents": 7, "notes": 8, "messages": 1}[name]
 	if !ok {
 		i = n
 	}
@@ -971,29 +971,6 @@ func (m *Model) openSkills() tea.Cmd {
 		return out
 	}
 	return reload
-}
-
-func (m *Model) openMemory() tea.Cmd {
-	lister, ok := m.backend.(MemoryLister)
-	if !ok {
-		return nil
-	}
-	p := &picker{title: "Memory", loading: true, subtitle: "These files are in the prompt of every turn.", empty: "None yet. /init writes an AGENTS.md for this project.", footer: "enter to edit " + m.theme.Glyphs.Separator + " esc to close"}
-	p.loaded = func(m *Model, p *picker, data any) {
-		files, _ := data.([]MemoryFile)
-		for _, f := range files {
-			p.items = append(p.items, pickItem{label: shortPath(f.Path), detail: f.Scope, right: formatTokens(f.Tokens) + " tokens", value: f.Path})
-		}
-	}
-	p.choose = func(m *Model, item pickItem) tea.Cmd {
-		path := item.value.(string)
-		m.closeDialog()
-		return m.openInEditor(path, func(_ string, err error) tea.Msg {
-			return sideMsg{line: "/memory", text: "Edited " + shortPath(path) + "; it is read again at the next message", err: err}
-		})
-	}
-	m.dialog = p
-	return m.load("memory", func(ctx context.Context) (any, error) { return lister.MemoryFiles(ctx) })
 }
 
 // openTasks lists what runs in the background; enter shows the output and x stops the command.
