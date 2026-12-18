@@ -14,10 +14,9 @@ import (
 	"charm.land/glamour/v2"
 	gansi "charm.land/glamour/v2/ansi"
 	"charm.land/lipgloss/v2"
-	"github.com/alecthomas/chroma/v2"
-	"github.com/alecthomas/chroma/v2/styles"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/anchor-inference/daedalus-cli/internal/tui/syntax"
 	"github.com/anchor-inference/daedalus-cli/internal/tui/theme"
 )
 
@@ -44,9 +43,36 @@ func New(t *theme.Theme) *Renderer {
 // written, because an answer must never vanish from the screen over a rendering fault.
 func (r *Renderer) Render(text string, width int) string {
 	width = max(width, 8)
-	// Tabs are expanded before rendering: Glamour measures a tab as one cell and the terminal draws it
-	// as up to eight, which breaks every width the layout computed around a code block.
-	text = strings.ReplaceAll(Flatten(text), "\t", "    ")
+	var out []string
+	// Tabs are expanded before rendering: a tab is measured as one cell and drawn by the terminal as up to
+	// eight, which breaks every width the layout computed around a code block.
+	for _, part := range split(strings.ReplaceAll(Flatten(strings.Map(visible, text)), "\t", "    ")) {
+		drawn := ""
+		switch {
+		case part.table != nil:
+			drawn = r.drawTable(part.table, width)
+		case part.list != nil:
+			drawn = r.drawList(part.list, width)
+		default:
+			drawn = r.render(part.text, width)
+		}
+		if drawn != "" {
+			out = append(out, drawn)
+		}
+	}
+	return strings.Join(out, "\n\n")
+}
+
+// visible drops control characters: a model repeats what it has read, and an escape sequence in a file
+// must not reach the person's terminal through it.
+func visible(r rune) rune {
+	if (r < ' ' && r != '\n' && r != '\t') || (r >= 0x7f && r <= 0x9f) {
+		return -1
+	}
+	return r
+}
+
+func (r *Renderer) render(text string, width int) string {
 	if strings.TrimSpace(text) == "" {
 		return ""
 	}
@@ -69,7 +95,7 @@ func (r *Renderer) term(width int) (*glamour.TermRenderer, error) {
 		return term, nil
 	}
 	formatter := "terminal16m"
-	if r.theme.Name == "ansi" {
+	if r.theme.Syntax == "ansi" {
 		formatter = "terminal16"
 	}
 	term, err := glamour.NewTermRenderer(
@@ -218,11 +244,11 @@ func styleConfig(t *theme.Theme) gansi.StyleConfig {
 		Item:        gansi.StylePrimitive{BlockPrefix: bullet},
 		Enumeration: gansi.StylePrimitive{BlockPrefix: ". "},
 		Task:        gansi.StyleTask{Ticked: t.Glyphs.BoxChecked + " ", Unticked: t.Glyphs.Box + " "},
-		Link:        gansi.StylePrimitive{Color: color(p.Secondary)},
+		Link:        gansi.StylePrimitive{Color: color(p.Code), Underline: yes()},
 		LinkText:    gansi.StylePrimitive{Underline: yes()},
 		Image:       gansi.StylePrimitive{Color: color(p.Secondary)},
 		ImageText:   gansi.StylePrimitive{Color: color(p.Secondary), Format: "[image: {{.text}}]"},
-		Code:        gansi.StyleBlock{StylePrimitive: gansi.StylePrimitive{Color: color(p.Permission)}},
+		Code:        gansi.StyleBlock{StylePrimitive: gansi.StylePrimitive{Color: color(p.Code)}},
 		CodeBlock:   gansi.StyleCodeBlock{StyleBlock: gansi.StyleBlock{Margin: uintp(0)}},
 		Table: gansi.StyleTable{
 			CenterSeparator: strp("┼"),
@@ -238,82 +264,7 @@ func styleConfig(t *theme.Theme) gansi.StyleConfig {
 		cfg.Table.RowSeparator = strp("-")
 	}
 	if !t.Plain {
-		cfg.CodeBlock.Theme = chromaTheme(t)
+		cfg.CodeBlock.Theme = syntax.Style(t)
 	}
 	return cfg
-}
-
-var chromaOnce sync.Mutex
-
-// chromaTheme registers, once, the code highlighting style for a theme and returns its name. The
-// stock Chroma styles paint a background behind every token, which in a terminal is a box that ends
-// raggedly at each line's last character; these carry foregrounds only.
-func chromaTheme(t *theme.Theme) string {
-	name := "daedalus-light"
-	entries := chroma.StyleEntries{
-		chroma.Text:              "#24292E",
-		chroma.Comment:           "italic #6A737D",
-		chroma.CommentPreproc:    "#D73A49",
-		chroma.Keyword:           "#D73A49",
-		chroma.KeywordType:       "#6F42C1",
-		chroma.KeywordConstant:   "#005CC5",
-		chroma.Operator:          "#D73A49",
-		chroma.Punctuation:       "#24292E",
-		chroma.NameBuiltin:       "#005CC5",
-		chroma.NameFunction:      "#6F42C1",
-		chroma.NameClass:         "#6F42C1",
-		chroma.NameTag:           "#22863A",
-		chroma.NameAttribute:     "#6F42C1",
-		chroma.NameDecorator:     "#6F42C1",
-		chroma.LiteralString:     "#032F62",
-		chroma.LiteralNumber:     "#005CC5",
-		chroma.GenericDeleted:    "#B31D28",
-		chroma.GenericInserted:   "#22863A",
-		chroma.GenericHeading:    "bold #005CC5",
-		chroma.GenericSubheading: "#6F42C1",
-	}
-	if t.Dark {
-		name = "daedalus-dark"
-		entries = chroma.StyleEntries{
-			chroma.Text:              "#E1E4E8",
-			chroma.Comment:           "italic #8B949E",
-			chroma.CommentPreproc:    "#FF7B72",
-			chroma.Keyword:           "#FF7B72",
-			chroma.KeywordType:       "#FFA657",
-			chroma.KeywordConstant:   "#79C0FF",
-			chroma.Operator:          "#FF7B72",
-			chroma.Punctuation:       "#C9D1D9",
-			chroma.NameBuiltin:       "#79C0FF",
-			chroma.NameFunction:      "#D2A8FF",
-			chroma.NameClass:         "#FFA657",
-			chroma.NameTag:           "#7EE787",
-			chroma.NameAttribute:     "#79C0FF",
-			chroma.NameDecorator:     "#D2A8FF",
-			chroma.LiteralString:     "#A5D6FF",
-			chroma.LiteralNumber:     "#79C0FF",
-			chroma.GenericDeleted:    "#FFA198",
-			chroma.GenericInserted:   "#7EE787",
-			chroma.GenericHeading:    "bold #79C0FF",
-			chroma.GenericSubheading: "#D2A8FF",
-		}
-	}
-	if t.Name == "ansi" {
-		name = "daedalus-ansi"
-		entries = chroma.StyleEntries{
-			chroma.Comment:         "italic #808080",
-			chroma.Keyword:         "#800080",
-			chroma.KeywordType:     "#008080",
-			chroma.NameFunction:    "#000080",
-			chroma.LiteralString:   "#008000",
-			chroma.LiteralNumber:   "#808000",
-			chroma.GenericDeleted:  "#800000",
-			chroma.GenericInserted: "#008000",
-		}
-	}
-	chromaOnce.Lock()
-	defer chromaOnce.Unlock()
-	if _, ok := styles.Registry[name]; !ok {
-		styles.Register(chroma.MustNewStyle(name, entries))
-	}
-	return name
 }

@@ -6,6 +6,9 @@ from the terminal run on the operator's machine, in the folder the client was st
 conversation started this way is of kind **`remote`** ("Remote" / «Удалённо» in the app): an ordinary
 server session, live in the app at the same time, that the app can type into, answer and approve.
 
+The client also runs on its own, with the loop on the person's machine. Such a session can be shown and
+driven in the app too, as a copy the machine keeps up to date: see "Remote control".
+
 ```
  the operator's machine                           the Daedalus server
  ┌───────────────────────────────┐   REST + SSE   ┌─────────────────────────────────────────┐
@@ -38,13 +41,14 @@ The server's side lives in the Daedalus repository: paths here such as `daedalus
 | Presence kind | `cli` on `POST /api/presence` and `GET /api/events?kind=cli` |
 | Answer and grant origin | `via: "cli"` on `ask.answered` and `permission.resolved` |
 | Credential | `Authorization: Device dcl_<43 url-safe characters>` |
-| Contract version | `1`, answered as `contract` by `GET /api/cli/me` and in the relay's `device.welcome` |
+| Contract version | `2`, answered as `contract` by `GET /api/cli/me` and in the relay's `device.welcome` |
 | Pairing | `POST /api/cli/pair/start`, `POST /api/cli/pair/poll` (public) |
 | Approval link | `<public app address>/app/?pair-device=<user code>` |
 | Relay | `wss://<server>/api/cli/relay` |
 | Guard levels | `ask`, `auto`, `plan` |
 | Events | `device.pairing`, `device.changed`, `device.connection`, `remote.guard`, `remote.waiting` |
-| Tables | `cli_devices`, `cli_pairings`, `cli_device_sessions` |
+| Tables | `cli_devices`, `cli_pairings`, `cli_device_sessions`, `mirrored_sessions` |
+| Discovery | `GET /api/cli/hello` (public): `{"service": "daedalus", "contract": 2}` |
 
 ## Pairing a device
 
@@ -135,7 +139,7 @@ it stops working when the device is revoked, or after **90 days** in which it wa
 | `GET /api/cli/devices` | operator | `{"devices": [Device]}`; `?all=1` includes revoked and lapsed ones |
 | `PATCH /api/cli/devices/{id}` | operator | `{"name": str}` → `Device` |
 | `DELETE /api/cli/devices/{id}` | operator | revoke: the token stops at once, the relay is closed with `4401`, the device's presence is dropped, its control marks go |
-| `GET /api/cli/me` | device | `{"device": Device, "server": {"version", "contract": 1, "public_url"}, "sessions": [id]}` |
+| `GET /api/cli/me` | device | `{"device": Device, "server": {"version", "contract": 2, "public_url"}, "sessions": [id]}` |
 | `POST /api/cli/token/rotate` | device | `{"token": "dcl_…"}`; the old token stops at once |
 
 `Device` is `{id, name, hostname, os, arch, client_version, paired_at, token_issued_at, approved_via:
@@ -401,7 +405,7 @@ from before a drop (see Disconnects). The server answers with a notification:
 
 ```
 {"jsonrpc": "2.0", "method": "device.welcome", "params": {
-   "device_id": "…", "contract": 1, "server_version": "0.1.0",
+   "device_id": "…", "contract": 2, "server_version": "0.1.0",
    "bound": [{"session_id": "…", "cwd": "/home/you/project"}]}}
 ```
 
@@ -584,6 +588,241 @@ in `device.hello`, and on every change (`device.guard`, or `PUT /api/cli/session
 The guard of the home device is the one that matters for a session's tools; a client that only views
 a resumed session reports its guard for display.
 
+## Remote control: a local session mirrored into the app
+
+A standalone `dae` runs the agent loop, the tools and the model keys on the person's own machine and
+needs no server. `/remote-control` (`/rc`, `/remote`), or `dae --remote-control [name]` (`--rc`) at the
+start, puts the same live session into the Daedalus app: the transcript so far, the answer as it streams, tool calls with
+their diffs, todos, approvals and questions. The app can type, steer, queue, interrupt, answer, approve
+and change the model; the terminal goes on working as before, and both show the same thing.
+
+The loop never moves. The server keeps a **mirror**: a copy of the transcript, and the last state the
+terminal reported. Nothing the server has of its own acts on a mirrored session. A conversation nobody
+connected stays on the machine, and the server never hears of it; connecting one uploads the whole of it,
+also when it was opened with `--resume` and began long before.
+
+### What the server keeps
+
+A mirrored session is a session of kind `remote` with a row in `mirrored_sessions`:
+
+| Column | What it is |
+|---|---|
+| `session_id` | the conversation in the app |
+| `device_id`, `client_session` | the device, and the session's id in `dae`; unique together, which is what makes opening idempotent |
+| `cwd` | the folder on the device, for the header |
+| `segments` | the parts of the transcript the server holds, see Catching up |
+| `state` | the last `mirror.state`, so an offline conversation still says which model it ran on |
+
+It has **no** row in `cli_device_sessions`: that table is a device's reach over ordinary conversations
+and what binds the server's tools to a device. A mirrored session is in neither `/resume` list nor scope;
+its device reaches it only through the messages and the two file routes below, and only the device that
+created it. `remote` in the session view has its usual shape plus `"mirror": true`, and the view has
+`mirror`: `{state, resume, model, model_label, effort, todos, usage}`. `state` is `online`, `reconnecting`
+(the link dropped less than 45 seconds ago) or `offline`, and `resume` is what `dae --resume` takes.
+
+### Opening
+
+The connection is the device connection above, opened by the `dae` process that holds the session, with
+`"capabilities": {"exec": false, "mirror": true}` in its `device.hello`. A connection without `exec`
+carries none of the device's home sessions: no tool call is ever sent down it. `device.welcome` answers
+`"contract": 2`; a server that answers less has no remote control, and the client says so.
+
+On this connection the device also sends requests, and the server answers them:
+
+```
+mirror.open {"client_session": "<dae's session id>", "stream": "<fresh id>", "title": "…",
+             "cwd": "/home/you/project", "created_at": "…", "running": true,
+             "segments": ["<key>", …], "session_id": "…"}
+        →   {"session_id": "…", "path": "/app/agents/…", "keep": 12}        a fresh start from segment 12
+        →   {"session_id": "…", "path": "/app/agents/…", "after": 841}      the same stream goes on after 841
+mirror.close {"session_id": "…"} → {}
+```
+
+The first open of a `client_session` creates the conversation; every later one, from this process or the
+next, finds it. A conversation the operator deleted in the app is created again only by a new
+`/remote-control`, not by a reconnect: a client that has been in a conversation names it in `session_id`,
+and is refused with `1001` when that one is gone. Only one connection carries a mirror:
+a second open takes it over, and the first is told `mirror.closed {"session_id", "reason": "replaced"}`.
+When the terminal turns to another session (`/clear`, `/resume`), the device closes this one and opens that
+one on the same connection.
+
+### Records
+
+What the transcript is made of travels as `mirror.records`, a notification:
+
+```
+{"session_id": "…", "stream": "…", "first": 842, "past": false, "records": [ … ]}
+```
+
+`first` is the number of the first record; numbers run without gaps within a stream. A batch that would
+leave one is not taken: the server closes the connection with `4400`, and the client opens again and is
+told where to go on from. `past` marks records
+of turns that ended before the open: they are written to the transcript without being announced as they
+come, so two hundred old turns are neither two hundred runs nor two hundred notifications.
+
+| Record | Fields |
+|---|---|
+| `user` | `id`, `text`, `origin` (`terminal` or `app`), `files` (ids, see Images), `images` (how many there were when only their number is known), `at` |
+| `text` | `id`, `thinking`, `text`: one block of the answer, whole |
+| `tool` | `id`, `name`, `input`, `parent`, `at` |
+| `result` | `id`, `output`, `length` (of the whole output), `is_error`, `diff`, `at` |
+| `turn` | `state` (`started` or `ended`), `outcome` (`completed`, `interrupted`, `failed`), `error`, `at` |
+| `compaction` | `running`, `summary` |
+| `notice` | `level`, `text` |
+| `mark` | `key`: the segment's key as it stands here |
+
+`parent` names the subagent a call belongs to. Its calls are not steps of the conversation and are not
+drawn as such: the app shows the parent call, and its result. A reply that is taken back after the app has
+seen some of it is a `text` record without words, which puts nothing in its place. The agent's plan is a
+`text` record and an approval of the tool `Plan`.
+
+The server answers each batch it has taken with `mirror.ack {"session_id", "stream", "seq"}`. The device
+keeps at most 8 batches unacknowledged, so a slow link fills neither side's memory and the rest of the
+connection stays responsive.
+
+**Streaming.** The pieces of an answer are a preview of the `text` record that will follow, so they are
+not records: `mirror.live {"session_id", "id", "thinking", "offset", "text"}`, sent at most every 100 ms
+with everything that came since, and only while no record is waiting. `offset` counts characters (Unicode
+code points) from the start of the block; the server takes what it does not have yet, and a piece that
+starts past what it has is dropped, since the record repairs it. Output a running command prints is not
+sent at all: the app draws the call as running and the result when it is there.
+
+**State.** Everything that has a current value rather than a history is one notification, sent whole
+when any of it changes, at most every 100 ms, and after every open:
+
+```
+mirror.state {"session_id": "…",
+  "title": "…", "model": "…", "model_label": "…", "effort": "…",
+  "usage": {"input", "output", "cached", "context", "window", "cost_usd"},
+  "todos": [{"text", "status": "pending" | "active" | "done"}],
+  "queue": [{"id", "text"}],
+  "pending": [{"id", "kind": "approval", "tool", "text", "similar", "diff", "elevated", "at"},
+              {"id", "kind": "question", "items": [{"header", "text", "multi", "custom", "options": [{"label", "description"}]}], "at"}],
+  "answered": [{"id", "decision", "via"}]}
+```
+
+A request that is in `pending` is open and one that is not is closed; `answered` says how the latest ones
+closed and where. `input` is all that was read, `cached` the part of it that came from the prompt cache.
+
+### Catching up
+
+Within one process a dropped link loses nothing: the device numbers its records, keeps them, and the
+server, which still holds the stream, answers the open with `after`; the device goes on from the next one.
+A record the server has already taken is ignored by its number.
+
+When the server no longer holds the stream (it restarted, the device was gone longer than the grace
+below, or this is another process with `dae --resume`), the two compare **segments**. A segment is a
+message of the person and everything up to the next one; whatever came before the first is a segment too.
+Its key is computed by the device from what it holds: the person's words, the answer's words, and each
+tool call's name and whether it failed; not the times, the reasoning or the outputs, which a history
+read back from disk may hold differently. The device puts a `mark` at the end of every turn and of every
+segment, and the server keeps it with the segment's place in the transcript; a segment cut off in the
+middle has no key and never matches. Notices before the first message have none either: they are said anew
+at every start. The server keeps the longest run of equal segments from the
+start, cuts the transcript after it, answers `keep`, and the device sends the rest as a new stream. A
+rewind, a `/clear` into the same session and a history the engine replaced take the same road: a new
+`stream` and a new open on the same connection.
+
+So the same conversation goes on whatever happened in between, a turn that ran while the link was down
+appears when it is back, and nothing appears twice.
+
+### Away
+
+- The client never gives up: while the terminal is open it goes on trying to reconnect (1 s doubling to
+  30 s), for as long as that takes. It stops only when it is told to: Disconnect, a revoked device, or
+  another process that took the same session over.
+- The link drops while a turn runs: the app says it is reconnecting and the run stays open for 45
+  seconds. Then the run is closed as interrupted and the conversation is offline; what the terminal did
+  meanwhile arrives with the next open.
+- `/remote-control` → Disconnect, `/exit` and a closed terminal end the mirror at once: offline.
+- The server restarts in the middle of a turn: the run is closed, the device reconnects, and the turn's
+  segment is sent again as a new run that goes on.
+- **Offline the app is read-only.** The transcript stays, with a line saying the session lives in a
+  terminal that is away and how to bring it back. A message is refused (`409`, code `mirror_offline`) and
+  never queued: words that reach an agent hours later, in a folder that has moved on, are worse than
+  words not sent.
+
+### From the app to the session
+
+The server's requests. There is no request that names a tool or a command: what reaches the machine is
+the person's words and their answers, and the loop there decides what to run under its own permission
+rules.
+
+| Method | Params → result |
+|---|---|
+| `mirror.send` | `{text, id, queue, files: [{id, name, mime, size}]}` → `{}`, or `{command: true}` for one of the session's commands, of which no message need come. Steers the running turn, or waits for its end with `queue`. `id` is the client message id: a repeat is not a second message |
+| `mirror.withdraw` | `{id}` → `{text, files}`; `1001` when the agent has read it |
+| `mirror.interrupt` | `{}` → `{}`; nothing running is not an error |
+| `mirror.decide` | `{id, decision: "allow" \| "similar" \| "deny", feedback}` → `{}`. A `deny` with `feedback` lets the turn go on, and the agent reads why; one without it stops the turn. A plan that is allowed here starts under the guard that asks about every edit |
+| `mirror.answer` | `{id, answers: [{selected: [labels], custom}]}` → `{}` |
+| `mirror.models` | `{}` → `{models: [{id, label, efforts, default, context_window}], model, effort}`: the device's own list, with its own keys |
+| `mirror.model` | `{model, effort}` → `{}` |
+| `mirror.compact` | `{focus}` → `{}` |
+| `mirror.rename` | `{title}` → `{}` |
+
+A `mirror.send` whose text is one of the session's own commands (`/compact`, `/review`, a skill) runs it,
+as it would at the terminal. A command of the terminal itself (`/theme`, `/resume`) is refused. `!` is no command there: a shell line typed in the app is words for the agent.
+
+Every one carries `session_id` and is answered within 20 seconds. **The first answer wins.** The device
+decides it, since the request is the device's: an approval or a question already answered at the terminal
+is refused with `1001` and the app says where it was answered. The other side closes its card when it
+hears of it, and both show where the answer came from: the terminal says "from the app" on a message, an
+approval and an answer, the app says "from the terminal".
+
+The app's ordinary routes do all of this (`messages`, `upload`, `steer`, `stop`, `answer`,
+`policy/grant`, `policy/grant-similar`, `policy/refuse`, `model`, `compact`, `PATCH`), and
+`GET /api/sessions/{id}/mirror/models` lists the models.
+
+### Images
+
+An image is never sent through the connection. `PUT /api/cli/mirrors/{session}/files/{id}?name=…` stores
+one sent from the terminal, before the record that names it; `GET` on the same path fetches one attached
+in the app and named by `mirror.send`. Both take the device's token and only for a session that device
+mirrors. Images from before the mirror was opened are not uploaded; their number is shown. The app
+attaches images only: any other file would land on the server, where the agent does not run.
+
+### Limits
+
+| What | Limit |
+|---|---|
+| A message on the connection | 1 MiB; a batch of records aims at 256 KiB |
+| A tool's output | 32 KiB, its beginning and its end; `length` says how long it was |
+| A tool's input, a diff | 64 KiB; a longer string value is cut and says so |
+| One text block | 256 KiB |
+| An image | 10 MiB, 8 with a message |
+| Mirrors per connection | 1 |
+
+### What the server does not do
+
+In a mirrored session the server starts no run of its own and spends nothing: no compaction, no title of
+its own making, no goal, no loop or schedule, no memory extraction, no retry after a failure, no
+translation, no side question, coach or suggestion, no snapshot of files, and no tool. A write route that
+is not in the list above answers `409` with code `mirror`, so a feature added later is closed until it is
+opened on purpose. Reading, searching, exporting, notes, archiving and deleting stay: they are about the
+app's copy. Deleting it ends the mirror (`mirror.closed {"reason": "deleted"}`) and leaves the session on
+the machine alone.
+
+### Who may do what
+
+- Remote control is started by the person at the terminal, never by the app and never by the agent.
+- An approval given in the app is as strong as one at the keyboard, so it is taken only from the signed-in
+  app: not from a Telegram button, not from a notification's, not through a share link (a mirrored
+  session cannot be shared) and not from another paired terminal.
+- A device reaches only the mirrors it created. Revoking it closes its connection; what was mirrored
+  stays in the app, offline.
+- The session's id in `dae` is only a name within its device: another device using the same one gets a
+  conversation of its own.
+
+### In the terminal
+
+`/remote-control` connects when the machine is paired. When it is not, it pairs in place: the code, a QR
+code and the link, and the approval in the app; then it connects by itself. The address it offers is the
+profile's, or else a Daedalus found on this machine: `GET /api/cli/hello` (public) answers
+`{"service": "daedalus", "contract": 2}`, and the client asks the ports the desktop app uses
+(`8765` and the ten after it) on `127.0.0.1`. The only other thing it asks for is an address, when there
+is neither. Once connected, the status line says so, and `/remote-control` shows the state, the link to
+the conversation with its QR code, and Disconnect. `/remote-control off` disconnects without the panel.
+
 ## Where each part lives
 
 | Part | Where |
@@ -591,4 +830,5 @@ a resumed session reports its guard for display.
 | Pairing, devices, tokens, the door, scope, presence, the kind, `/api/models`, `/api/cli/*`, the guard and wait registry | Daedalus: `daedalus/remote/`, `daedalus/extensions/remote.py`, `daedalus/extensions/api_remote.py` |
 | The relay, the device link as an `ExecBackend` and `DeviceFS`, binding a session's hands, the pause, the plan note in the turn context | Daedalus: `daedalus/remote/relay.py`, `daedalus/remote/hands.py`, `daedalus/extensions/api_remote_relay.py` |
 | The Remote tab and mark, the approval card, Settings → Devices | Daedalus: `miniapp/` |
-| The client | this repository |
+| Mirrored sessions | Daedalus: `daedalus/remote/mirror.py`, `daedalus/extensions/api_mirror.py` |
+| The client | this repository; remote control is `internal/remote` |

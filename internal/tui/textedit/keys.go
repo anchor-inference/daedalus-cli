@@ -10,7 +10,8 @@ import (
 func (e *Editor) HandleKey(k tea.KeyPressMsg) Outcome {
 	stroke := k.Keystroke()
 	vertical := stroke == "up" || stroke == "down"
-	if e.vimOn && e.vim.mode == vimNormal {
+	e.removed = ""
+	if e.vimOn && e.vim.mode != vimInsert {
 		text := printable(k)
 		vertical = vertical || text == "j" || text == "k"
 	}
@@ -18,8 +19,8 @@ func (e *Editor) HandleKey(k tea.KeyPressMsg) Outcome {
 		e.goal = -1
 	}
 	var out Outcome
-	if e.vimOn && e.vim.mode == vimNormal {
-		out = e.normalKey(k)
+	if e.vimOn {
+		out = e.vimKey(k)
 	} else {
 		out = e.insertKey(k)
 	}
@@ -42,6 +43,12 @@ func (e *Editor) insertKey(k tea.KeyPressMsg) Outcome {
 	stroke := k.Keystroke()
 	previousAction := e.lastAction
 	e.lastAction = actOther
+	if out, done := e.selectKey(stroke); done {
+		return out
+	}
+	if printable(k) == "" {
+		e.anchor = -1
+	}
 	switch stroke {
 	case "enter":
 		if e.cur > 0 && e.buf[e.cur-1] == '\\' {
@@ -176,11 +183,18 @@ func (e *Editor) insertKey(k tea.KeyPressMsg) Outcome {
 		e.lastAction = previousAction
 		e.yankPop()
 		return Handled
-	case "ctrl+_", "ctrl+/":
+	case "ctrl+_", "ctrl+/", "ctrl+-", "ctrl+shift+-", "ctrl+shift+_":
 		e.Undo()
 		return Handled
 	}
 	if text := printable(k); text != "" {
+		if e.vimOn && len(e.escape) == 2 && text == e.escape[1:] && e.lastKey == e.escape[:1] && e.cur > 0 && e.buf[e.cur-1] == rune(e.escape[0]) {
+			e.save(editTyping)
+			e.delete(e.cur-1, e.cur)
+			e.enterNormal()
+			return Handled
+		}
+		e.dropSelection()
 		e.save(editTyping)
 		e.insert(text)
 		return Handled
@@ -193,9 +207,8 @@ func (e *Editor) backspace() {
 		return
 	}
 	if t, ok := e.tokenEndingAt(e.cur); ok {
-		e.save(editOther)
-		e.delete(t.start, t.end)
-		e.lastEdit = editOther
+		e.removed = string(e.buf[t.start:t.end])
+		e.kill(t.start, t.end, true)
 		return
 	}
 	// Deleting typed characters is part of typing: a word typed, half rubbed out and retyped
@@ -264,4 +277,87 @@ func (e *Editor) wordBack(offset int) int {
 		offset--
 	}
 	return offset
+}
+
+// Removed is the placeholder the last key deleted, or "". One press has then taken a whole paste out,
+// and the caller says that Ctrl+Y brings it back: it went into the kill ring.
+func (e *Editor) Removed() string { return e.removed }
+
+// selectKey handles the keys that make or use a selection. Every other key lets go of it, as editors
+// do; a key that types replaces what is selected.
+func (e *Editor) selectKey(stroke string) (Outcome, bool) {
+	move := map[string]func(){
+		"shift+left":       e.moveLeft,
+		"shift+right":      e.moveRight,
+		"shift+home":       func() { e.cur = e.lineStart(e.cur) },
+		"shift+end":        func() { e.cur = e.lineEnd(e.cur) },
+		"ctrl+shift+left":  func() { e.cur = e.snapOut(e.wordBack(e.cur), false) },
+		"ctrl+shift+right": func() { e.cur = e.snapOut(e.wordForward(e.cur), true) },
+		"alt+shift+left":   func() { e.cur = e.snapOut(e.wordBack(e.cur), false) },
+		"alt+shift+right":  func() { e.cur = e.snapOut(e.wordForward(e.cur), true) },
+	}[stroke]
+	if move != nil {
+		if e.anchor < 0 {
+			e.anchor = e.cur
+		}
+		move()
+		return Handled, true
+	}
+	from, to, ok := e.Selection()
+	if !ok {
+		e.anchor = -1
+		return Unhandled, false
+	}
+	switch stroke {
+	case "backspace", "delete", "ctrl+h", "ctrl+w", "ctrl+d":
+		e.kill(from, to, false)
+		e.anchor = -1
+		return Handled, true
+	case "left", "right":
+		e.cur = from
+		if stroke == "right" {
+			e.cur = to
+		}
+		e.anchor = -1
+		return Handled, true
+	case "esc":
+		e.anchor = -1
+		return Handled, true
+	}
+	return Unhandled, false
+}
+
+// Selection is the selected range, end exclusive.
+func (e *Editor) Selection() (from, to int, ok bool) {
+	if e.anchor < 0 || (e.anchor == e.cur && !e.Visual()) {
+		return 0, 0, false
+	}
+	from, to = min(e.anchor, e.cur), max(e.anchor, e.cur)
+	if e.Visual() {
+		if e.vim.mode == vimVisualLine {
+			return e.lineStart(from), e.lineEnd(to), true
+		}
+		// Vim's selection holds the character under the cursor.
+		to = min(to+1, len(e.buf))
+	}
+	return from, to, true
+}
+
+// Selected is the selected text.
+func (e *Editor) Selected() string {
+	if from, to, ok := e.Selection(); ok {
+		return string(e.buf[from:to])
+	}
+	return ""
+}
+
+// dropSelection deletes what is selected, for what is about to take its place.
+func (e *Editor) dropSelection() {
+	if from, to, ok := e.Selection(); ok && !e.Visual() {
+		e.save(editOther)
+		e.delete(from, to)
+		e.cur = from
+		e.lastEdit = editTyping
+	}
+	e.anchor = -1
 }

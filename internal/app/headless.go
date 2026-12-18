@@ -1,7 +1,9 @@
 package app
 
 import (
+	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,23 +11,23 @@ import (
 	"strings"
 	"time"
 
+	"github.com/anchor-inference/daedalus-cli/internal/local"
 	"github.com/anchor-inference/daedalus-cli/internal/tui"
 )
 
-// Exit codes of headless mode (`daedalus-cli -p`). They are the contract with scripts; README.md
-// lists them.
+// Exit codes of headless mode (`dae -p`). They are the contract with scripts; README.md lists them.
 const (
 	ExitOK = 0
-	// ExitFailed is a turn that ended in an error, or any failure not listed below.
+	// ExitFailed is a turn that ended in an error or at a limit, or any failure not listed below.
 	ExitFailed = 1
 	// ExitUsage is a command line that does not parse.
 	ExitUsage = 2
-	// ExitAuth is a device that is not paired, or whose token the server refused.
+	// ExitAuth is a provider without a key or that refused it, or a device the server does not know.
 	ExitAuth = 3
-	// ExitUnreachable is a server that could not be reached or spoke another contract.
+	// ExitUnreachable is a provider or a server that could not be reached.
 	ExitUnreachable = 4
-	// ExitWaiting is a turn that stopped on the operator: an approval or a question headless mode
-	// cannot give. The session stays open, waiting, in the app.
+	// ExitWaiting is a turn on a server that stopped on the operator: an approval or a question
+	// headless mode cannot give. The session stays open, waiting, in the app.
 	ExitWaiting = 5
 	// ExitTimeout is --timeout running out, as timeout(1) reports it.
 	ExitTimeout = 124
@@ -54,26 +56,31 @@ func ParseFormat(s string) (Format, error) {
 	return "", fmt.Errorf("--output-format %q: want text, json or stream-json", s)
 }
 
-// Headless is one turn without a screen.
+// Headless is one turn without a screen, or one after another with RunStream.
 type Headless struct {
-	Backend *Backend
+	Backend tui.Backend
 	Format  Format
 	Stdout  io.Writer
 	Stderr  io.Writer
 	Verbose bool
-	// Resume continues a session instead of starting one; Continue continues this folder's latest.
-	Resume   string
-	Continue bool
+	// Request says which session to open; a prompt in it is not looked at.
+	Request tui.StartRequest
+
+	enc     *json.Encoder
+	sid     string
+	denials int
 }
 
 // Record is one object of the json and stream-json formats. Type says which fields mean something:
-// init, text, thinking, tool_use, tool_result, permission, question, notice, connection, result.
+// init, text, thinking, tool_use, tool_result, tool_output, permission, question, notice, connection,
+// retry, compaction, subagent, result.
 type Record struct {
 	Type      string         `json:"type"`
 	SessionID string         `json:"session_id,omitempty"`
 	RunID     string         `json:"run_id,omitempty"`
 	Text      string         `json:"text,omitempty"`
 	ID        string         `json:"id,omitempty"`
+	ParentID  string         `json:"parent_tool_use_id,omitempty"`
 	Name      string         `json:"name,omitempty"`
 	Input     map[string]any `json:"input,omitempty"`
 	Output    *string        `json:"output,omitempty"`
@@ -83,189 +90,390 @@ type Record struct {
 	Guard     string         `json:"guard,omitempty"`
 	State     string         `json:"state,omitempty"`
 	// Result fields.
-	Subtype    string `json:"subtype,omitempty"`
-	Result     string `json:"result,omitempty"`
-	ExitCode   *int   `json:"exit_code,omitempty"`
-	DurationMs int64  `json:"duration_ms,omitempty"`
-	ToolCalls  int    `json:"tool_calls,omitempty"`
-	Error      string `json:"error,omitempty"`
+	Subtype    string         `json:"subtype,omitempty"`
+	Result     string         `json:"result,omitempty"`
+	ExitCode   *int           `json:"exit_code,omitempty"`
+	DurationMs int64          `json:"duration_ms,omitempty"`
+	ToolCalls  int            `json:"tool_calls,omitempty"`
+	NumTurns   int            `json:"num_turns,omitempty"`
+	CostUSD    *float64       `json:"total_cost_usd,omitempty"`
+	Usage      *Tokens        `json:"usage,omitempty"`
+	Denials    []local.Denial `json:"permission_denials,omitempty"`
+	Error      string         `json:"error,omitempty"`
+}
+
+// Tokens is the use of a turn, named as the Messages API names it.
+type Tokens struct {
+	Input      int `json:"input_tokens"`
+	Output     int `json:"output_tokens"`
+	CacheRead  int `json:"cache_read_input_tokens"`
+	CacheWrite int `json:"cache_creation_input_tokens"`
+}
+
+func (h *Headless) stream(r Record) {
+	if h.Format == FormatStreamJSON {
+		r.SessionID = h.sid
+		_ = h.enc.Encode(r)
+	}
+}
+
+func (h *Headless) progress(format string, args ...any) {
+	if h.Format == FormatText && h.Verbose {
+		fmt.Fprintf(h.Stderr, format+"\n", args...)
+	}
+}
+
+// open opens the session; the second value is an exit code when that failed.
+func (h *Headless) open(ctx context.Context) (int, bool) {
+	h.enc = json.NewEncoder(h.Stdout)
+	h.enc.SetEscapeHTML(false)
+	h.Request.Prompt = ""
+	start := time.Now()
+	snap, err := h.Backend.Start(ctx, h.Request)
+	if err != nil {
+		return h.finish(end{start: start, code: codeOf(ctx, err), err: err}), false
+	}
+	h.sid = snap.Info.ID
+	h.stream(Record{Type: "init", Cwd: snap.Info.Cwd, Model: snap.Info.Model, Guard: guardName(h.Backend)})
+	h.progress("session %s", h.sid)
+	for _, e := range snap.History {
+		// What is wrong with the configuration stands at the end of the history.
+		if n, ok := e.(tui.Notice); ok {
+			h.stream(Record{Type: "notice", Text: n.Text})
+			h.progress("%s", n.Text)
+		}
+	}
+	return 0, true
+}
+
+// codeOf is the exit code of a failed call, told from the run being over.
+func codeOf(ctx context.Context, err error) int {
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return ExitTimeout
+	case ctx.Err() != nil:
+		return ExitInterrupted
+	}
+	return ExitCodeFor(err)
 }
 
 // Run runs one turn of prompt and returns the exit code.
 func (h *Headless) Run(ctx context.Context, prompt string) int {
-	start := time.Now()
-	enc := json.NewEncoder(h.Stdout)
-	enc.SetEscapeHTML(false)
-	stream := func(r Record) {
-		if h.Format == FormatStreamJSON {
-			_ = enc.Encode(r)
+	if code, ok := h.open(ctx); !ok {
+		return code
+	}
+	return h.turn(ctx, tui.Prompt{Text: prompt})
+}
+
+// RunStream runs a turn for every message on in, one JSON object a line in the form Claude Code
+// takes: {"type":"user","message":{"role":"user","content":"…"}}, where content may be a list of
+// text and image blocks. It returns the exit code of the last turn; a turn that failed does not end
+// the conversation, the run being over does.
+func (h *Headless) RunStream(ctx context.Context, in io.Reader) int {
+	if code, ok := h.open(ctx); !ok {
+		return code
+	}
+	type line struct {
+		raw []byte
+		err error
+	}
+	lines := make(chan line)
+	go func() {
+		defer close(lines)
+		s := bufio.NewScanner(in)
+		s.Buffer(nil, 64<<20)
+		for s.Scan() {
+			lines <- line{raw: append([]byte(nil), s.Bytes()...)}
+		}
+		if err := s.Err(); err != nil {
+			lines <- line{err: err}
+		}
+	}()
+	code := ExitOK
+	for {
+		select {
+		case <-ctx.Done():
+			return codeOf(ctx, ctx.Err())
+		case l, ok := <-lines:
+			if !ok {
+				return code
+			}
+			if l.err == nil && strings.TrimSpace(string(l.raw)) == "" {
+				continue
+			}
+			var prompt tui.Prompt
+			if l.err == nil {
+				prompt, l.err = parseMessage(l.raw)
+			}
+			if l.err != nil {
+				return h.finish(end{start: time.Now(), code: ExitUsage, err: fmt.Errorf("stdin: %w", l.err)})
+			}
+			code = h.turn(ctx, prompt)
+			if ctx.Err() != nil {
+				return code
+			}
 		}
 	}
-	progress := func(format string, args ...any) {
-		if h.Format == FormatText && h.Verbose {
-			fmt.Fprintf(h.Stderr, format+"\n", args...)
+}
+
+func parseMessage(raw []byte) (tui.Prompt, error) {
+	var m struct {
+		Type    string `json:"type"`
+		Message struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return tui.Prompt{}, err
+	}
+	if m.Type != "user" {
+		return tui.Prompt{}, fmt.Errorf("a message of type %q: only \"user\" is taken", m.Type)
+	}
+	var text string
+	if json.Unmarshal(m.Message.Content, &text) == nil {
+		return tui.Prompt{Text: text}, nil
+	}
+	var blocks []struct {
+		Type   string `json:"type"`
+		Text   string `json:"text"`
+		Source struct {
+			Type      string `json:"type"`
+			MediaType string `json:"media_type"`
+			Data      string `json:"data"`
+		} `json:"source"`
+	}
+	if err := json.Unmarshal(m.Message.Content, &blocks); err != nil {
+		return tui.Prompt{}, errors.New("message.content is neither a text nor a list of blocks")
+	}
+	var p tui.Prompt
+	var parts []string
+	for _, b := range blocks {
+		switch {
+		case b.Type == "text":
+			parts = append(parts, b.Text)
+		case b.Type == "image" && b.Source.Type == "base64":
+			data, err := base64.StdEncoding.DecodeString(b.Source.Data)
+			if err != nil {
+				return p, fmt.Errorf("an image: %w", err)
+			}
+			p.Images = append(p.Images, tui.Image{MIME: b.Source.MediaType, Data: data})
+		default:
+			return p, fmt.Errorf("a block of type %q: only text and base64 images are taken", b.Type)
 		}
 	}
+	p.Text = strings.Join(parts, "\n")
+	return p, nil
+}
 
-	snap, err := h.Backend.Start(ctx, tui.StartRequest{Resume: h.Resume, Continue: h.Continue})
-	if err != nil {
-		return h.finish(enc, start, "", "", 0, ExitCodeFor(err), "", err)
-	}
-	sid := snap.Info.ID
-	stream(Record{Type: "init", SessionID: sid, Cwd: snap.Info.Cwd, Model: snap.Info.Model, Guard: h.Backend.guardName()})
-	progress("session %s", sid)
-	if err := h.Backend.Send(ctx, tui.Prompt{Text: prompt}); err != nil {
-		return h.finish(enc, start, sid, "", 0, ExitCodeFor(err), "", err)
-	}
+// end is how a turn came out.
+type end struct {
+	start  time.Time
+	run    string
+	tools  int
+	code   int
+	limit  bool
+	answer string
+	usage  *tui.Usage
+	err    error
+}
 
-	var run string
-	tools := 0
+func (h *Headless) turn(ctx context.Context, prompt tui.Prompt) int {
+	out := end{start: time.Now()}
+	finish := func(code int, err error) int {
+		out.code, out.err = code, err
+		return h.finish(out)
+	}
+	if err := h.Backend.Send(ctx, prompt); err != nil {
+		return finish(codeOf(ctx, err), err)
+	}
 	started := false
+	// The last message is the answer. A server keeps it in the transcript, which is asked instead: a
+	// connection that dropped part way leaves the streamed copy short.
+	var message string
+	var text strings.Builder
+	answer := func() string {
+		if b, ok := h.Backend.(interface {
+			FinalAnswer(ctx context.Context, sid, run string) string
+		}); ok {
+			return b.FinalAnswer(ctx, h.sid, out.run)
+		}
+		return text.String()
+	}
 	for {
 		var ev tui.Event
 		var ok bool
 		select {
 		case ev, ok = <-h.Backend.Events():
 			if !ok {
-				return h.finish(enc, start, sid, run, tools, ExitFailed, "", errors.New("the backend closed"))
+				return finish(ExitFailed, errors.New("the backend closed"))
 			}
 		case <-ctx.Done():
-			code := ExitInterrupted
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				code = ExitTimeout
-			}
 			// The turn is stopped, not left running unseen: a script that gave up on it does not
 			// expect it to go on changing files.
 			stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			_ = h.Backend.Interrupt(stopCtx)
 			cancel()
-			return h.finish(enc, start, sid, run, tools, code, "", ctx.Err())
+			out.answer = text.String()
+			return finish(codeOf(ctx, ctx.Err()), ctx.Err())
 		}
+		run := out.run
 		switch e := ev.(type) {
 		case tui.TurnStarted:
 			started = true
-			run = e.RunID
+			out.run = e.RunID
 		case tui.TextDelta:
 			if started {
-				stream(Record{Type: "text", SessionID: sid, RunID: run, Text: e.Text})
+				if e.MessageID != message {
+					message = e.MessageID
+					text.Reset()
+				}
+				text.WriteString(e.Text)
+				h.stream(Record{Type: "text", RunID: run, ID: e.MessageID, Text: e.Text})
 			}
+		case tui.MessageDiscarded:
+			if e.MessageID == message {
+				text.Reset()
+			}
+			h.stream(Record{Type: "discarded", RunID: run, ID: e.MessageID})
 		case tui.ThinkingDelta:
 			if started && h.Verbose {
-				stream(Record{Type: "thinking", SessionID: sid, RunID: run, Text: e.Text})
+				h.stream(Record{Type: "thinking", RunID: run, Text: e.Text})
 			}
 		case tui.ToolStarted:
 			if !started {
 				continue
 			}
-			tools++
-			stream(Record{Type: "tool_use", SessionID: sid, RunID: run, ID: e.ID, Name: e.Name, Input: e.Input})
-			progress("● %s(%s)", e.Name, describeInput(e.Input))
+			out.tools++
+			h.stream(Record{Type: "tool_use", RunID: run, ID: e.ID, ParentID: e.Parent, Name: e.Name, Input: e.Input})
+			h.progress("● %s(%s)", e.Name, describeInput(e.Input))
 		case tui.ToolFinished:
 			if !started {
 				continue
 			}
-			out := e.Output
-			isErr := e.IsError
-			stream(Record{Type: "tool_result", SessionID: sid, RunID: run, ID: e.ID, Output: &out, IsError: &isErr})
-			progress("  ⎿ %s", firstLine(e.Output))
+			output, isErr := e.Output, e.IsError
+			h.stream(Record{Type: "tool_result", RunID: run, ID: e.ID, Output: &output, IsError: &isErr})
+			h.progress("  ⎿ %s", firstLine(e.Output))
 		case tui.PermissionRequested:
-			stream(Record{Type: "permission", SessionID: sid, RunID: run, ID: e.Request.ID, Name: e.Request.Tool, Text: e.Request.Text})
+			h.stream(Record{Type: "permission", RunID: run, ID: e.Request.ID, Name: e.Request.Tool, Text: e.Request.Text})
 			if e.Request.Source == tui.SourceServer {
 				msg := "the turn waits for an approval: " + strings.TrimSpace(e.Request.Tool+" "+e.Request.Text) + " (answer it in the app, or run without -p)"
-				return h.finish(enc, start, sid, run, tools, ExitWaiting, "", errors.New(msg))
+				return finish(ExitWaiting, errors.New(msg))
 			}
 		case tui.QuestionAsked:
 			text := ""
 			if len(e.Question.Items) > 0 {
 				text = e.Question.Items[0].Text
 			}
-			stream(Record{Type: "question", SessionID: sid, RunID: run, ID: e.Question.ID, Text: text})
-			return h.finish(enc, start, sid, run, tools, ExitWaiting, "", errors.New("the agent asks: "+text+" (answer it in the app, or run without -p)"))
+			h.stream(Record{Type: "question", RunID: run, ID: e.Question.ID, Text: text})
+			return finish(ExitWaiting, errors.New("the agent asks: "+text+" (answer it in the app, or run without -p)"))
 		case tui.DeviceWaiting:
 			state := "resumed"
 			if e.Waiting {
 				state = "waiting"
-				progress("the turn waits for the device %s to reconnect", e.Device)
+				h.progress("the turn waits for the device %s to reconnect", e.Device)
 			}
-			stream(Record{Type: "device", SessionID: sid, RunID: run, State: state, Name: e.Device})
+			h.stream(Record{Type: "device", RunID: run, State: state, Name: e.Device})
 		case tui.ToolProgress:
 			if h.Verbose {
-				stream(Record{Type: "tool_output", SessionID: sid, RunID: run, ID: e.ID, Text: e.Text})
+				h.stream(Record{Type: "tool_output", RunID: run, ID: e.ID, Text: e.Text})
 			}
+		case tui.SubagentChanged:
+			h.stream(Record{Type: "subagent", RunID: run, ID: e.ID, Name: e.Name, Text: e.Description, State: e.State})
+		case tui.RetryScheduled:
+			h.stream(Record{Type: "retry", RunID: run, Name: e.Reason, Text: e.Message})
+			h.progress("%s: trying again in %s", e.Message, e.In)
+		case tui.CompactionChanged:
+			state := "finished"
+			if e.Running {
+				state = "started"
+			} else if e.Err != "" {
+				state = "failed"
+			}
+			h.stream(Record{Type: "compaction", RunID: run, State: state, Error: e.Err})
 		case tui.Notice:
-			stream(Record{Type: "notice", SessionID: sid, RunID: run, Text: e.Text})
-			if e.Level == tui.NoticeError {
-				progress("%s", e.Text)
+			h.stream(Record{Type: "notice", RunID: run, Text: e.Text})
+			if e.Level != tui.NoticeInfo {
+				h.progress("%s", e.Text)
 			}
 		case tui.ConnectionChanged:
-			stream(Record{Type: "connection", SessionID: sid, State: connName(e.State), Error: e.Err})
+			h.stream(Record{Type: "connection", State: connName(e.State), Error: e.Err})
 			if e.State == tui.Unauthorized {
-				return h.finish(enc, start, sid, run, tools, ExitAuth, "", errors.New("the server refused this device's credential: run daedalus-cli login"))
+				return finish(ExitAuth, errors.New("the server refused this device's credential: run dae login with the server's address"))
 			}
 			if e.State == tui.Reconnecting {
-				progress("connection lost, reconnecting (%s)", e.Err)
+				h.progress("connection lost, reconnecting (%s)", e.Err)
 			}
 		case tui.TurnEnded:
 			if !started || (run != "" && e.RunID != "" && e.RunID != run) {
 				continue
 			}
-			answer := h.answer(ctx, sid, run)
+			out.answer = answer()
+			if e.Usage.Requests > 0 {
+				out.usage = &e.Usage
+			}
 			switch e.Outcome {
 			case tui.TurnCompleted:
-				return h.finish(enc, start, sid, run, tools, ExitOK, answer, nil)
+				return finish(ExitOK, nil)
 			case tui.TurnInterrupted:
-				return h.finish(enc, start, sid, run, tools, ExitInterrupted, answer, errors.New("the turn was stopped"))
-			default:
-				msg := e.Err
-				if msg == "" {
-					msg = "the turn failed"
+				return finish(ExitInterrupted, errors.New("the turn was stopped"))
+			case tui.TurnLimited:
+				if end, ok := ctx.Deadline(); ok && time.Until(end) < end.Sub(out.start)/3 {
+					// The engine asks for a last answer shortly before the time is up, and ends there.
+					return finish(ExitTimeout, errors.New("the time was up before it was done"))
 				}
-				return h.finish(enc, start, sid, run, tools, ExitFailed, answer, errors.New(msg))
+				out.limit = true
+				return finish(ExitFailed, errors.New(orElse(e.Err, "the turn reached its limit before it was done")))
+			default:
+				return finish(exitFor(e.Reason), errors.New(orElse(e.Err, "the turn failed")))
 			}
 		}
 	}
 }
 
-// answer is the turn's final answer as the transcript has it: the streamed deltas are live only, and
-// a drop part way would leave a streamed copy short.
-func (h *Headless) answer(ctx context.Context, sid, run string) string {
-	d, err := h.Backend.opt.Client.Session(ctx, sid, 40)
-	if err != nil {
-		return ""
+func orElse(s, other string) string {
+	if s == "" {
+		return other
 	}
-	for i := len(d.Messages) - 1; i >= 0; i-- {
-		m := d.Messages[i]
-		if m.Role == "assistant" && strings.TrimSpace(m.Text) != "" && (run == "" || m.RunID == "" || m.RunID == run) {
-			return m.Text
-		}
-		if m.Role == "user" && !m.Internal {
-			break
-		}
-	}
-	return ""
+	return s
 }
 
-func (h *Headless) finish(enc *json.Encoder, start time.Time, sid, run string, tools, code int, answer string, err error) int {
+func (h *Headless) finish(e end) int {
 	subtype := map[int]string{ExitOK: "success", ExitFailed: "error", ExitAuth: "unauthorized", ExitUnreachable: "unreachable",
-		ExitWaiting: "waiting_for_operator", ExitTimeout: "timeout", ExitInterrupted: "interrupted", ExitUsage: "usage"}[code]
-	switch h.Format {
-	case FormatText:
-		if answer != "" {
-			fmt.Fprintln(h.Stdout, strings.TrimRight(answer, "\n"))
-		}
-		if err != nil {
-			fmt.Fprintln(h.Stderr, "daedalus-cli: "+err.Error())
-		}
-	default:
-		c, isErr := code, code != ExitOK
-		r := Record{Type: "result", Subtype: subtype, SessionID: sid, RunID: run, Result: answer, IsError: &isErr,
-			ExitCode: &c, DurationMs: time.Since(start).Milliseconds(), ToolCalls: tools}
-		if err != nil {
-			r.Error = err.Error()
-		}
-		_ = enc.Encode(r)
+		ExitWaiting: "waiting_for_operator", ExitTimeout: "timeout", ExitInterrupted: "interrupted", ExitUsage: "usage"}[e.code]
+	if e.limit {
+		subtype = "limit"
 	}
-	return code
+	if h.Format == FormatText {
+		if e.answer != "" {
+			fmt.Fprintln(h.Stdout, strings.TrimRight(e.answer, "\n"))
+		}
+		if e.err != nil {
+			fmt.Fprintln(h.Stderr, "dae: "+e.err.Error())
+		}
+		return e.code
+	}
+	code, isErr := e.code, e.code != ExitOK
+	r := Record{Type: "result", Subtype: subtype, SessionID: h.sid, RunID: e.run, Result: e.answer, IsError: &isErr,
+		ExitCode: &code, DurationMs: time.Since(e.start).Milliseconds(), ToolCalls: e.tools}
+	if u := e.usage; u != nil {
+		r.NumTurns = u.Requests
+		r.Usage = &Tokens{Input: u.InputTokens, Output: u.OutputTokens, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite}
+		if !u.CostUnknown {
+			r.CostUSD = &u.CostUSD
+		}
+	}
+	if b, ok := h.Backend.(interface{ Denials() []local.Denial }); ok {
+		// Those of this turn: the backend counts for the whole run.
+		all := b.Denials()
+		r.Denials = all[h.denials:]
+		h.denials = len(all)
+	}
+	if e.err != nil {
+		r.Error = e.err.Error()
+	}
+	_ = h.enc.Encode(r)
+	return e.code
 }
 
 func firstLine(s string) string {

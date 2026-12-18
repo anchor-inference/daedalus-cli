@@ -163,3 +163,74 @@ func (e *Editor) vertical(delta int) bool {
 	e.cur = e.snapOut(e.offsetAt(rows, target, e.goal), true)
 	return true
 }
+
+// Mark gives a range of the buffer a kind, for the caller to colour.
+type Mark struct {
+	Start, End int
+	Kind       Kind
+}
+
+// Kind is what a piece of the drawn prompt is.
+type Kind int
+
+const (
+	KindPlain Kind = iota
+	// KindToken is a placeholder of a paste or an image.
+	KindToken
+	KindSelected
+	// KindUser is the first kind free for the caller's own marks.
+	KindUser
+)
+
+// Span is a run of drawn text of one kind.
+type Span struct {
+	Text string
+	Kind Kind
+}
+
+// Spans is Render with the placeholders, the selection and the caller's marks told apart. The selection
+// wins over a placeholder, a placeholder over the caller's marks.
+func (e *Editor) Spans(width int, marks []Mark) (rows [][]Span, cursorRow, cursorCol int) {
+	width = max(width, 1)
+	e.width = width
+	layout := e.layout(width)
+	kinds := make([]Kind, len(e.buf))
+	fill := func(start, end int, kind Kind) {
+		for i := max(start, 0); i < min(end, len(kinds)); i++ {
+			kinds[i] = kind
+		}
+	}
+	for _, m := range marks {
+		fill(m.Start, m.End, m.Kind)
+	}
+	for _, t := range e.tokens() {
+		fill(t.start, t.end, KindToken)
+	}
+	if from, to, ok := e.Selection(); ok {
+		fill(from, to, KindSelected)
+	}
+	for _, r := range layout {
+		var spans []Span
+		for i := r.start; i < r.end; {
+			j := i
+			for j < r.end && kinds[j] == kinds[i] {
+				j++
+			}
+			spans = append(spans, Span{Text: strings.ReplaceAll(string(e.buf[i:j]), "\t", " "), Kind: kinds[i]})
+			i = j
+		}
+		rows = append(rows, spans)
+	}
+	cursorRow, cursorCol = e.locate(layout, e.cur, width)
+	if cursorRow >= len(rows) {
+		rows = append(rows, nil)
+	}
+	return rows, cursorRow, cursorCol
+}
+
+// MoveTo puts the cursor at a drawn row and column, for a click.
+func (e *Editor) MoveTo(width, index, col int) {
+	rows := e.layout(max(width, 1))
+	index = clamp(index, 0, len(rows)-1)
+	e.SetCursor(e.offsetAt(rows, index, col))
+}

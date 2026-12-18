@@ -29,7 +29,23 @@ type Prefs struct {
 	Notify *bool `json:"notify,omitempty"`
 	// Guard is the local guard the next session starts in.
 	Guard string `json:"guard,omitempty"`
+	// VimEscape is two letters that leave vim's insert mode, such as "jj".
+	VimEscape string `json:"vim_escape,omitempty"`
+	// ReducedMotion keeps the screen still: no turning mark, no moving light, no blinking.
+	ReducedMotion bool `json:"reduced_motion,omitempty"`
+	// ScreenReader prints plain text into the scrollback, with words where others see marks.
+	ScreenReader bool `json:"screen_reader,omitempty"`
+	// Tips shows a tip under the spinner; nil is on.
+	Tips *bool `json:"tips,omitempty"`
+	// AnswerShell lets the agent answer the output of a `!` command at once; nil is on. Off, it goes
+	// along with the next prompt.
+	AnswerShell *bool       `json:"answer_shell,omitempty"`
+	StatusLine  *StatusLine `json:"status_line,omitempty"`
 }
+
+// TipsOn and AnswerShellOn are those settings with their default: on.
+func (p Prefs) TipsOn() bool        { return p.Tips == nil || *p.Tips }
+func (p Prefs) AnswerShellOn() bool { return p.AnswerShell == nil || *p.AnswerShell }
 
 // NotifyOn is Notify with its default: on.
 func (p Prefs) NotifyOn() bool { return p.Notify == nil || *p.Notify }
@@ -41,6 +57,8 @@ type Store interface {
 	// History is the prompts typed in this folder, oldest first.
 	History(cwd string) []string
 	AppendHistory(cwd, prompt string) error
+	// AllHistory is the prompts of every folder, oldest first.
+	AllHistory() []HistoryEntry
 }
 
 // maxHistory bounds the history file. A person reaches for the last few hundred prompts; a file that
@@ -51,6 +69,14 @@ const maxHistory = 1000
 type FileStore struct {
 	Dir string
 	mu  sync.Mutex
+}
+
+// ConfigDir is where the person's themes and keybindings.json lie, beside the prefs.
+func (s *FileStore) ConfigDir() string {
+	if s == nil {
+		return ""
+	}
+	return s.Dir
 }
 
 // DefaultStoreDir is the per-user configuration folder of the client.
@@ -102,23 +128,24 @@ func (s *FileStore) SavePrefs(prefs Prefs) error {
 	return os.Rename(tmp, filepath.Join(s.Dir, "prefs.json"))
 }
 
-type historyEntry struct {
+// HistoryEntry is one prompt with the folder and the time it was typed in.
+type HistoryEntry struct {
 	Cwd  string    `json:"cwd"`
 	Text string    `json:"text"`
 	At   time.Time `json:"at"`
 }
 
-func (s *FileStore) readHistory() []historyEntry {
+func (s *FileStore) readHistory() []HistoryEntry {
 	f, err := os.Open(filepath.Join(s.Dir, "history.jsonl"))
 	if err != nil {
 		return nil
 	}
 	defer f.Close()
-	var entries []historyEntry
+	var entries []HistoryEntry
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
 	for scanner.Scan() {
-		var entry historyEntry
+		var entry HistoryEntry
 		if json.Unmarshal(scanner.Bytes(), &entry) == nil && entry.Text != "" {
 			entries = append(entries, entry)
 		}
@@ -141,6 +168,15 @@ func (s *FileStore) History(cwd string) []string {
 	return out
 }
 
+func (s *FileStore) AllHistory() []HistoryEntry {
+	if s == nil || s.Dir == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.readHistory()
+}
+
 func (s *FileStore) AppendHistory(cwd, prompt string) error {
 	if s == nil || s.Dir == "" || strings.TrimSpace(prompt) == "" {
 		return nil
@@ -150,7 +186,7 @@ func (s *FileStore) AppendHistory(cwd, prompt string) error {
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
 		return err
 	}
-	entries := append(s.readHistory(), historyEntry{Cwd: cwd, Text: prompt, At: time.Now().UTC()})
+	entries := append(s.readHistory(), HistoryEntry{Cwd: cwd, Text: prompt, At: time.Now().UTC()})
 	if len(entries) > maxHistory {
 		entries = entries[len(entries)-maxHistory:]
 	}
@@ -207,4 +243,16 @@ func (s *MemoryStore) AppendHistory(cwd, prompt string) error {
 	}
 	s.Entries[cwd] = append(s.Entries[cwd], prompt)
 	return nil
+}
+
+func (s *MemoryStore) AllHistory() []HistoryEntry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []HistoryEntry
+	for _, cwd := range sortedKeys(s.Entries) {
+		for _, text := range s.Entries[cwd] {
+			out = append(out, HistoryEntry{Cwd: cwd, Text: text})
+		}
+	}
+	return out
 }

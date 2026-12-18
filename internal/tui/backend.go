@@ -86,6 +86,9 @@ type StartRequest struct {
 	Resume string
 	// Continue resumes the most recent session in this folder, when Resume is empty.
 	Continue bool
+	// Fork continues a copy of the session named by Resume (or of the current one when it is empty)
+	// and leaves the original as it is.
+	Fork bool
 	// Prompt, when set, is sent as the first message once the session is open.
 	Prompt string
 }
@@ -102,6 +105,8 @@ type Session struct {
 	Queue   []QueuedMessage
 	Usage   Usage
 	Todos   []Todo
+	// Jobs are the background jobs that still run.
+	Jobs []Job
 }
 
 // SessionInfo names the session and where it works.
@@ -114,6 +119,10 @@ type SessionInfo struct {
 	Model  string
 	Effort string
 	Server string
+	// Account says what pays for the model: "Anthropic API", a subscription's name.
+	Account string
+	// Transcript is the file the conversation is kept in, for status line scripts.
+	Transcript string
 }
 
 // SessionSummary is one row of the resume picker.
@@ -125,13 +134,17 @@ type SessionSummary struct {
 	Updated  time.Time
 	Messages int
 	Running  bool
+	Branch   string
+	// LastPrompt is what was asked last, shown where a session has no title yet.
+	LastPrompt string
+	CostUSD    float64
 }
 
 // SendMode says what a prompt sent while the agent works should do.
 type SendMode int
 
 const (
-	// SendDefault starts a turn when idle and steers the running one otherwise.
+	// SendDefault starts a turn when idle and steers the running one at its next model request.
 	SendDefault SendMode = iota
 	// SendQueue holds the prompt as a follow-up that runs after the current turn ends.
 	SendQueue
@@ -142,8 +155,17 @@ type Prompt struct {
 	Text   string
 	Images []Image
 	Mode   SendMode
+	// Context is what goes along without being part of what the person typed: the output of `!`
+	// commands. Files named with @ in Text are for the backend to attach.
+	Context []ContextNote
 	// ClientID makes a retried send idempotent on the server.
 	ClientID string
+}
+
+// ContextNote is one piece of text attached to a prompt.
+type ContextNote struct {
+	Title string
+	Text  string
 }
 
 // Image is a picture pasted at the prompt; the backend uploads it as an attachment.
@@ -157,12 +179,15 @@ type Image struct {
 type QueuedMessage struct {
 	ID   string
 	Text string
+	// Mode says when it is read: at the next model request, or after the turn.
+	Mode SendMode
 }
 
 // Decision is the answer to a permission request.
 type Decision struct {
 	Kind DecisionKind
-	// Feedback is what the person typed after "No, and tell it what to do instead".
+	// Feedback is the person's comment. With a Deny it is the reason, and the agent goes on and reads
+	// it; a Deny without one stops the turn. With an Allow the agent reads it after the result.
 	Feedback string
 }
 
@@ -196,6 +221,11 @@ type PermissionRequest struct {
 	// Tool is the tool's name, Text the command or the action it wants to perform.
 	Tool string
 	Text string
+	// Description is the agent's own words for what the call does, shown above it.
+	Description string
+	// Reason is why this one is asked about when its like usually is not: "reads files outside the
+	// working folder: ~/notes.txt". Empty when every such call asks.
+	Reason string
 	// Similar describes what "don't ask again" would cover, e.g. "npm test *"; empty hides the choice.
 	Similar string
 	// Elevated marks a request about the machine itself, drawn with the warning accent.
@@ -224,6 +254,9 @@ type QuestionItem struct {
 type QuestionOption struct {
 	Label       string
 	Description string
+	// Preview is a sample of what the option means (code, a layout), shown beside the list while the
+	// option is under the pointer.
+	Preview string
 }
 
 // Answer is the answer to one QuestionItem.
@@ -249,6 +282,8 @@ type Command struct {
 	// Args is a hint for what follows the name, e.g. "[focus]".
 	Args    string
 	Aliases []string
+	// Scope says where a skill or a custom command was found: user or project.
+	Scope string
 }
 
 // ModelOption is one model the server offers.
@@ -258,6 +293,19 @@ type ModelOption struct {
 	Efforts       []string
 	Default       bool
 	ContextWindow int
+	// Description is a few words on what the model is for; Provider groups the list.
+	Description string
+	Provider    string
+	// Price is nil when it is not known.
+	Price *Price
+}
+
+// Price is what a model costs, in dollars per million tokens.
+type Price struct {
+	Input      float64
+	Output     float64
+	CacheRead  float64
+	CacheWrite float64
 }
 
 // Checkpoint is a point the session can be rewound to.
@@ -267,6 +315,15 @@ type Checkpoint struct {
 	At     time.Time
 	// Code is true when the executor holds a snapshot of the folder for it.
 	Code bool
+	// Files are what changed between this prompt and the next one; a nil list means it is not known.
+	Files []FileCount
+}
+
+// FileCount is how many lines of a file a turn added and removed.
+type FileCount struct {
+	Path    string
+	Added   int
+	Removed int
 }
 
 // RewindScope says what a rewind restores.
@@ -284,6 +341,8 @@ const (
 type ShellResult struct {
 	Output   string
 	ExitCode int
+	// Job is set when the command was moved to the background instead of ending: its name there.
+	Job string
 }
 
 // Guard is the local guard the executor enforces, cycled with Shift+Tab.
@@ -293,6 +352,10 @@ const (
 	GuardAsk Guard = iota
 	GuardAuto
 	GuardPlan
+	// GuardEdits runs file edits without asking and asks for commands.
+	GuardEdits
+	// GuardBypass asks for nothing and checks nothing.
+	GuardBypass
 )
 
 // Status is what /status lists, as labelled values in display order.
@@ -315,11 +378,33 @@ type LoginChallenge struct {
 
 // Usage is the token count of the session and how full its context is.
 type Usage struct {
+	// InputTokens leaves out what was read from or written to the prompt cache.
 	InputTokens   int
 	OutputTokens  int
+	CacheRead     int
+	CacheWrite    int
+	Requests      int
 	ContextTokens int
 	ContextWindow int
 	CostUSD       float64
+	// CostUnknown is true when a model without a known price was used, so CostUSD is too low.
+	CostUnknown bool
+	ByModel     []ModelUsage
+	// Duration is the time turns have taken, APIDuration the part spent waiting for a model.
+	Duration    time.Duration
+	APIDuration time.Duration
+}
+
+// ModelUsage is one model's share of a session's usage.
+type ModelUsage struct {
+	Model        string
+	InputTokens  int
+	OutputTokens int
+	CacheRead    int
+	CacheWrite   int
+	Requests     int
+	CostUSD      float64
+	CostUnknown  bool
 }
 
 // TodoStatus is where one todo item stands.
@@ -333,8 +418,10 @@ const (
 
 // Todo is one item of the agent's todo list.
 type Todo struct {
-	Text   string
-	Status TodoStatus
+	Text string
+	// ActiveText is the same in the -ing form, shown while the item is being worked on.
+	ActiveText string
+	Status     TodoStatus
 }
 
 // FileChange is one file the agent changed, before and after, for the inline diff.
@@ -342,6 +429,8 @@ type FileChange struct {
 	Path   string
 	Before string
 	After  string
+	// Line is where Before and After begin in the file, when they are only a part of it.
+	Line int
 }
 
 // Event is anything the backend reports. The concrete types below are the whole set; the interface
@@ -394,9 +483,11 @@ type HistoryReset struct{ History []Event }
 // draws its own prompt the moment it is sent and uses the ID to recognise the echo instead of drawing
 // it twice. A steered prompt is drawn when this event arrives, at the point the agent read it.
 type UserMessage struct {
-	ID     string
-	Text   string
-	Images int
+	ID   string
+	Text string
+	// Display is what the person typed when Text was expanded from it (a custom command).
+	Display string
+	Images  int
 	// Origin names where it was typed when that was not this terminal ("app", "telegram").
 	Origin string
 	At     time.Time
@@ -488,6 +579,8 @@ const (
 	TurnCompleted TurnOutcome = iota
 	TurnInterrupted
 	TurnFailed
+	// TurnLimited is a turn ended by a limit on requests, money or time.
+	TurnLimited
 )
 
 // TurnEnded marks the agent finishing.
@@ -495,7 +588,12 @@ type TurnEnded struct {
 	RunID   string
 	Outcome TurnOutcome
 	Err     string
-	At      time.Time
+	// Reason is the protocol's word for a failure (unauthorized, rate_limited, …); the screen offers
+	// what helps against it.
+	Reason string
+	At     time.Time
+	// Usage is this turn's alone.
+	Usage Usage
 }
 
 // NoticeLevel says how loudly a notice is drawn.
@@ -517,14 +615,27 @@ type Notice struct {
 type CompactionChanged struct {
 	Running bool
 	Summary string
+	// Auto is true when the window filled up, false for /compact.
+	Auto bool
+	// Before and After are the context's size in tokens, when it finished.
+	Before int
+	After  int
+	Err    string
 }
 
 // SubagentChanged reports a subagent's state; its tool calls carry its ID as Parent.
+//
+// State is running, done, failed or stopped. Detail is what it does now, in a few words.
 type SubagentChanged struct {
-	ID     string
-	Name   string
-	State  string
-	Detail string
+	ID          string
+	Name        string
+	Description string
+	State       string
+	Detail      string
+	ToolCalls   int
+	Tokens      int
+	// Background is true when the turn does not wait for it.
+	Background bool
 }
 
 // ModelChanged reports the session's model and effort.

@@ -1,20 +1,43 @@
 package theme
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
 )
 
-func TestSpinnerBreathesForwardThenBack(t *testing.T) {
+func TestSpinnerGoesRound(t *testing.T) {
 	var got []string
-	for i := 0; i < 12; i++ {
+	for i := -1; i < 6; i++ {
 		got = append(got, UnicodeGlyphs.SpinnerFrame(i))
 	}
-	want := "· ✢ ✳ ✶ ✻ ✽ ✻ ✶ ✳ ✢ · ✢"
-	if strings.Join(got, " ") != want {
+	if want := "◥ ◢ ◣ ◤ ◥ ◢ ◣"; strings.Join(got, " ") != want {
 		t.Fatalf("frames %q, want %q", strings.Join(got, " "), want)
+	}
+}
+
+func TestCustomThemeReplacesTheColoursItNames(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, text string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("sea.json", `{"base":"light","overrides":{"accent":"rgb(1, 2, 3)","text":"nonsense","permission":"#0A0B0C"}}`)
+	write("broken.json", `{`)
+	custom := LoadCustom(dir)
+	if len(custom) != 1 {
+		t.Fatalf("read %v", custom)
+	}
+	th := New(Options{Name: "sea", Dark: true, Custom: custom})
+	if r, g, b, _ := th.Palette.Accent.RGBA(); r>>8 != 1 || g>>8 != 2 || b>>8 != 3 {
+		t.Fatalf("the accent is %v", th.Palette.Accent)
+	}
+	if th.Dark || th.Syntax != "light" || th.Palette.Text != lightPalette.Text {
+		t.Fatalf("the base was not kept: %+v", th)
 	}
 }
 
@@ -22,7 +45,7 @@ func TestSpinnerBreathesForwardThenBack(t *testing.T) {
 // once and must not move when a terminal falls back to ASCII.
 func TestMarkersAreOneCell(t *testing.T) {
 	for name, g := range map[string]Glyphs{"unicode": UnicodeGlyphs, "ascii": ASCIIGlyphs} {
-		for _, mark := range []string{g.Bullet, g.Result, g.Prompt, g.Pointer, g.Star, g.Separator, g.Rule, g.Corner} {
+		for _, mark := range []string{g.Bullet, g.Result, g.Prompt, g.Pointer, g.Star, g.Separator, g.Rule, g.Dashed, g.Edge, g.Notice, g.Thought, g.Bar, g.Cell, g.CellPart, g.CellFree, g.CellHeld} {
 			if w := ansi.StringWidth(mark); w != 1 {
 				t.Errorf("%s marker %q is %d cells", name, mark, w)
 			}

@@ -51,6 +51,7 @@ func newHarness(t *testing.T, token string) *harness {
 		t.Fatal(err)
 	}
 	cfg.Put(config.DefaultProfile, config.Profile{Server: srv.URL, DeviceID: "dev-1"})
+	cfg.Start = "server"
 	if err := cfg.Save(); err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +240,7 @@ func TestLoginStatusLogout(t *testing.T) {
 		t.Errorf("login printed %q", out)
 	}
 	code, out, errOut = h.run(t, "status")
-	if code != 0 || !strings.Contains(out, "contract 1") {
+	if code != 0 || !strings.Contains(out, "contract 2") {
 		t.Fatalf("status: exit %d: %s %s", code, out, errOut)
 	}
 	code, _, _ = h.run(t, "doctor")

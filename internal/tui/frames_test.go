@@ -147,7 +147,7 @@ func TestFrameTranscriptPager(t *testing.T) {
 	h.key("ctrl+o")
 	h.golden("pager")
 	h.key("q")
-	h.lacks("Transcript")
+	h.lacks("whole transcript")
 }
 
 func TestFrameHelp(t *testing.T) {
@@ -187,8 +187,8 @@ func TestFrameRewindPicker(t *testing.T) {
 	h.key("esc", "esc")
 	h.golden("rewind")
 	// The newest prompt has no code snapshot; the one before it has.
-	h.key("down", "enter")
-	h.contains("Restore code and conversation")
+	h.key("up", "enter")
+	h.contains("The files and the conversation")
 	h.contains("Never mind")
 }
 
@@ -232,8 +232,8 @@ func TestFramesPinThePlatformMarkers(t *testing.T) {
 	h := newHarness(t, 100, 30)
 	startTurn(h, "x")
 	h.apply(ToolStarted{ID: "t1", Name: "Read", Input: map[string]any{"path": "/work/project/a.go"}})
-	if !strings.Contains(h.plain(), "● Read(a.go)") {
-		t.Fatalf("the pinned frame lacks the portable bullet and the relative path:\n%s", h.plain())
+	if !strings.Contains(h.plain(), "  Reading a.go\n  ⎿  a.go") {
+		t.Fatalf("the pinned frame lacks the portable marker and the relative path:\n%s", h.plain())
 	}
 	mac := newHarness(t, 100, 30, func(o *Options) { o.Platform = "darwin" })
 	if mac.m.theme.Glyphs.Bullet != "⏺" {

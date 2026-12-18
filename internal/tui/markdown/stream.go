@@ -75,6 +75,7 @@ type Stream struct {
 	// committed is the length of the text already split off into chunks.
 	committed int
 	chunks    []chunk
+	closed    bool
 }
 
 type chunk struct {
@@ -101,6 +102,12 @@ func (s *Stream) Append(delta string) {
 		s.committed += len(stable)
 	}
 }
+
+// Close says the text is whole: nothing is held back or completed any more.
+func (s *Stream) Close() { s.closed = true }
+
+// Closed reports whether Close has been called.
+func (s *Stream) Closed() bool { return s.closed }
 
 // Text is the whole answer so far.
 func (s *Stream) Text() string { return s.text.String() }
@@ -160,8 +167,12 @@ func (s *Stream) Render(width int) []string {
 		}
 		add(c.lines)
 	}
-	if tail := s.text.String()[s.committed:]; strings.TrimSpace(tail) != "" {
-		add(splitRendered(s.renderer.Render(closeOpenSpans(tail), width)))
+	tail := s.text.String()[s.committed:]
+	if !s.closed {
+		tail = closeOpenSpans(withoutOpenTable(tail))
+	}
+	if strings.TrimSpace(tail) != "" {
+		add(splitRendered(s.renderer.Render(tail, width)))
 	}
 	return out
 }
@@ -181,10 +192,30 @@ func closeOpenSpans(tail string) string {
 	if strings.Contains(tail, "```") || strings.Contains(tail, "~~~") {
 		return tail
 	}
-	if strings.Count(tail, "`")%2 == 1 {
-		tail += "`"
-	} else if strings.Count(tail, "**")%2 == 1 {
-		tail += "**"
+	// A marker closes only right after a word, and one that has just arrived has no word yet.
+	tail = strings.TrimRight(tail, " ")
+	switch {
+	case strings.Count(tail, "`")%2 == 1:
+		if bare, ok := strings.CutSuffix(tail, "`"); ok {
+			return bare
+		}
+		return tail + "`"
+	case strings.Count(tail, "**")%2 == 1:
+		if bare, ok := strings.CutSuffix(tail, "**"); ok {
+			return bare
+		}
+		return strings.TrimSuffix(tail, "*") + "**"
+	}
+	return tail
+}
+
+// withoutOpenTable holds a table back until the row under its head has arrived: before that nothing
+// says it is a table, and its first row would be drawn as text with bars in it and then jump.
+func withoutOpenTable(tail string) string {
+	start := strings.LastIndex(strings.TrimRight(tail, "\n"), "\n\n")
+	last := strings.TrimLeft(tail[start+1:], "\n")
+	if strings.HasPrefix(last, "|") && strings.Count(last, "\n") < 2 {
+		return tail[:len(tail)-len(last)]
 	}
 	return tail
 }
