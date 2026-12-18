@@ -322,7 +322,8 @@ func TestARewindAndAnotherSessionAreFollowed(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.app.until("the history cut", func() bool {
-		return strings.HasPrefix(r.app.lines[0], "terminal: Read the session store") && !slices.Contains(r.app.lines, "terminal: one")
+		// For a moment the app has thrown the old history away and not yet got the new one.
+		return len(r.app.lines) > 0 && strings.HasPrefix(r.app.lines[0], "terminal: Read the session store") && !slices.Contains(r.app.lines, "terminal: one")
 	})
 	if _, err := r.b.Clear(t.Context()); err != nil {
 		t.Fatal(err)
