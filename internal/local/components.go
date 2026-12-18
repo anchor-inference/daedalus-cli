@@ -68,8 +68,7 @@ func (b *Backend) RemoveComponent(ctx context.Context, id string) error {
 
 const nextTime = "from the next conversation on (/clear begins one)."
 
-// refreshTools gives the open conversation the tools there are now, and reports whether it has them. One
-// that began without any tool outside its list has no way to new ones.
+// refreshTools gives the open conversation the tools there are now, and reports whether it has them.
 func (b *Backend) refreshTools(ctx context.Context) bool {
 	err := b.FeaturesChanged(ctx)
 	if err != nil {

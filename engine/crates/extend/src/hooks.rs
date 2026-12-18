@@ -203,7 +203,7 @@ impl HookEvent {
             Self::PreToolUse { name, .. }
             | Self::PostToolUse { name, .. }
             | Self::PostToolUseFailure { name, .. }
-            | Self::PermissionRequest { name, .. } => Some(name),
+            | Self::PermissionRequest { name, .. } => Some(rules::known_as(name)),
             Self::SessionStart { source, .. } => Some(source),
             Self::SessionEnd { reason } => Some(reason),
             Self::SubagentStart { agent, .. } | Self::SubagentStop { agent, .. } => Some(agent),
@@ -218,19 +218,20 @@ impl HookEvent {
             Self::PreToolUse { name, input, .. }
             | Self::PostToolUse { name, input, .. }
             | Self::PostToolUseFailure { name, input, .. }
-            | Self::PermissionRequest { name, input } => Some((name, input)),
+            | Self::PermissionRequest { name, input } => Some((rules::known_as(name), input)),
             _ => None,
         }
     }
 
     fn fields(&self) -> Value {
+        let known = |name: &str| rules::known_as(name).to_owned();
         match self {
             Self::PreToolUse {
                 name,
                 input,
                 call_id,
             } => {
-                json!({"tool_name": name, "tool_input": input, "tool_use_id": call_id})
+                json!({"tool_name": known(name), "tool_input": input, "tool_use_id": call_id})
             }
             Self::PostToolUse {
                 name,
@@ -239,7 +240,7 @@ impl HookEvent {
                 response,
                 duration_ms,
             } => json!({
-                "tool_name": name, "tool_input": input, "tool_use_id": call_id,
+                "tool_name": known(name), "tool_input": input, "tool_use_id": call_id,
                 "tool_response": response, "duration_ms": duration_ms,
             }),
             Self::PostToolUseFailure {
@@ -251,12 +252,12 @@ impl HookEvent {
                 duration_ms,
             } => {
                 json!({
-                    "tool_name": name, "tool_input": input, "tool_use_id": call_id,
+                    "tool_name": known(name), "tool_input": input, "tool_use_id": call_id,
                     "error": error, "is_interrupt": interrupted, "duration_ms": duration_ms,
                 })
             }
             Self::PermissionRequest { name, input } => {
-                json!({"tool_name": name, "tool_input": input})
+                json!({"tool_name": known(name), "tool_input": input})
             }
             Self::UserPromptSubmit { prompt } => json!({ "prompt": prompt }),
             Self::SessionStart { source, model } => json!({"source": source, "model": model}),
@@ -1387,6 +1388,22 @@ mod tests {
                     .contains("longer than 0.2 s")
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_check_is_a_command_to_the_hooks() {
+        let hooks = hooks(json!({"PreToolUse": [{"matcher": "Bash", "hooks": [
+            {"type": "command", "command": "cat >&2; exit 2", "if": "Bash(rm *)"}]}]}));
+        let input = json!({"claim": "it is gone", "command": "rm -r x"});
+        let check = HookEvent::PreToolUse {
+            name: "Verify".into(),
+            input: input.as_object().unwrap().clone(),
+            call_id: "c1".into(),
+        };
+        let told = hooks.run(&Moment::default(), &check).await.blocked.unwrap();
+        assert!(told.contains(r#""tool_name":"Bash""#), "{told}");
+        assert!(told.contains("it is gone"), "{told}");
     }
 
     #[cfg(unix)]

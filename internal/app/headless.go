@@ -101,7 +101,9 @@ type Record struct {
 	CostUSD    *float64       `json:"total_cost_usd,omitempty"`
 	Usage      *Tokens        `json:"usage,omitempty"`
 	Denials    []local.Denial `json:"permission_denials,omitempty"`
-	Background []Job          `json:"background_commands,omitempty"`
+	// Receipts are the checks of the turn, in their order.
+	Receipts   []tui.Receipt `json:"receipts,omitempty"`
+	Background []Job         `json:"background_commands,omitempty"`
 	// Structured is the answer as the schema of --json-schema wants it.
 	Structured json.RawMessage `json:"structured_output,omitempty"`
 	Error      string          `json:"error,omitempty"`
@@ -282,12 +284,14 @@ func parseMessage(raw []byte) (tui.Prompt, error) {
 
 // end is how a turn came out.
 type end struct {
-	start  time.Time
-	run    string
-	tools  int
-	code   int
-	limit  bool
-	answer string
+	start time.Time
+	run   string
+	tools int
+	// receipts are what the checks of the turn came to.
+	receipts []tui.Receipt
+	code     int
+	limit    bool
+	answer   string
 	// structured is the answer as the schema wants it; a script that reads text gets this and not what
 	// stands around it.
 	structured json.RawMessage
@@ -367,6 +371,9 @@ func (h *Headless) turn(ctx context.Context, prompt tui.Prompt) int {
 		case tui.ToolFinished:
 			if !started {
 				continue
+			}
+			if e.Receipt != nil {
+				out.receipts = append(out.receipts, *e.Receipt)
 			}
 			output, isErr := e.Output, e.IsError
 			h.stream(Record{Type: "tool_result", RunID: run, ID: e.ID, Output: &output, IsError: &isErr})
@@ -507,7 +514,7 @@ func (h *Headless) finish(e end) int {
 	}
 	code, isErr := e.code, e.code != ExitOK
 	r := Record{Type: "result", Subtype: subtype, SessionID: h.sid, RunID: e.run, Result: e.answer, IsError: &isErr,
-		ExitCode: &code, DurationMs: time.Since(e.start).Milliseconds(), ToolCalls: e.tools, Background: background, Structured: e.structured}
+		ExitCode: &code, DurationMs: time.Since(e.start).Milliseconds(), ToolCalls: e.tools, Background: background, Structured: e.structured, Receipts: e.receipts}
 	if u := e.usage; u != nil {
 		r.NumTurns = u.Requests
 		r.Usage = &Tokens{Input: u.InputTokens, Output: u.OutputTokens, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite}

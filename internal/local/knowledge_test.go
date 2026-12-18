@@ -130,14 +130,16 @@ func TestMemorySwitchedOffIsNotThere(t *testing.T) {
 	if err := (feature.Config{Dir: o.ConfigDir}).Set("memory", "enabled", false); err != nil {
 		t.Fatal(err)
 	}
-	p, _ := start(t, o, m{"replies": m{"main": []m{says("Hello.")}}}, tui.StartRequest{})
+	p, _ := start(t, o, m{"replies": m{"main": []m{says("Hello."), says("Yes.")}}}, tui.StartRequest{})
 	p.send("Hi")
 	p.ended()
 	contains(t, "the request", text(p.asked("main")[0]), false, "# Memory", "Remember", "# Secrets")
 	if err := p.SwitchMemory(p.ctx(), true, true); err != nil {
 		t.Fatal(err)
 	}
-	until(p, func(n tui.Notice) bool { return strings.Contains(n.Text, nextTime) })
+	p.send("And now?")
+	p.ended()
+	contains(t, "the next request", text(p.asked("main")[1]), true, "Remember")
 }
 
 func TestNoModelAndNoFileGetsASecret(t *testing.T) {

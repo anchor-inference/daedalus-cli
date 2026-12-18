@@ -263,7 +263,7 @@ func describeJob(j *job, r jobRecord) map[string]any {
 		out["state"], out["exit_code"], out["signal"], out["ended_at"] = "exited", *r.ExitCode, r.Signal, r.Ended
 	case j != nil:
 		out["state"] = "running"
-	case processAlive(r.Pid):
+	case ProcessAlive(r.Pid):
 		out["state"] = "running"
 	default:
 		out["state"] = "lost"
@@ -355,7 +355,7 @@ func (e *Executor) jobKill(session string, raw json.RawMessage) (any, error) {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-	case r.ExitCode == nil && processAlive(r.Pid):
+	case r.ExitCode == nil && ProcessAlive(r.Pid):
 		if err := killGroup(r.Pid); err != nil {
 			return nil, &Error{Code: CodeInternal, Message: fmt.Sprintf("could not end job %s: %v", r.ID, err)}
 		}

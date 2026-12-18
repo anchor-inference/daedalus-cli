@@ -34,6 +34,9 @@ var aliases = map[string][]string{
 	"-C":                {"context"},
 	"edits":             {"changes", "replacements"},
 	"plan":              {"text", "content"},
+	"claim":             {"criterion", "statement"},
+	"log":               {"log_file", "log_path"},
+	"timeout_seconds":   {"timeout", "timeout_s"},
 }
 
 func (a args) get(name string) (any, bool) {

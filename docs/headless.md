@@ -34,6 +34,9 @@ A `result` carries `subtype` (`success`, `error`, `unauthorized`, `unreachable`,
 `exit_code`, `duration_ms`, `tool_calls` and, on failure, `error`. On this machine also `num_turns` (model
 requests), `total_cost_usd` (left out when a price is not known), `usage`, `permission_denials` and
 `background_commands`: what still ran, each with its `id`, `command` and `state`, `stopped` or `running`.
+`receipts` are the [checks](usage.md#checks-and-waits) of the turn: `claim`, `command`, `verified`, `exit_code`
+(`null` when it was stopped), `tests_run` and `tests_skipped` when the output tells, `duration_ms`, `digest`
+(the SHA-256 of the output), `at`, and `why` when something else than the exit code speaks against the claim.
 With `--json-schema` the value itself is in `structured_output`.
 
 ## Exit codes

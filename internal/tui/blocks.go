@@ -105,6 +105,8 @@ type toolCall struct {
 	// stopped is a call the person's interrupt ended, which is no failure of the call.
 	stopped bool
 	change  []FileChange
+	// receipt is what a check came to.
+	receipt *Receipt
 	started time.Time
 	ended   time.Time
 	// answers are what the person chose, for a question.
@@ -631,6 +633,10 @@ func drawTool(ctx renderContext, b *block) []string {
 		if len(call.answers) > 0 {
 			out := []string{bullet(ctx, call) + " " + t.Bold().Render("You answered")}
 			return append(out, answerLines(ctx, call.answers)...)
+		}
+	case kindCheck:
+		if call.receipt != nil {
+			return drawReceipt(ctx, call)
 		}
 	case kindPlan:
 		plan := stringArg(call.input, "plan")

@@ -82,7 +82,7 @@ func (m *Model) openSettings(name string) tea.Cmd {
 			for _, item := range items {
 				out = append(out, m.fact(item.Label, item.Value, width)...)
 			}
-			return out
+			return append(out, m.receiptRows()...)
 		}
 	}
 	d := &tabbed{title: "Settings", names: []string{"Status", "Config", "Usage"}, pages: []page{status, m.configPage(), &panel{lines: (*Model).usageRows}}}

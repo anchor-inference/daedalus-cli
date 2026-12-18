@@ -550,6 +550,8 @@ type ToolFinished struct {
 	Output  string
 	IsError bool
 	At      time.Time
+	// Receipt is what a check came to, nil for any other call.
+	Receipt *Receipt
 }
 
 // FileChanged reports a file the executor wrote for a tool call, for the inline diff.

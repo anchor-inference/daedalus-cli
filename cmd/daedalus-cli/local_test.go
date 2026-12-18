@@ -115,6 +115,21 @@ func TestLocalJSON(t *testing.T) {
 	}
 }
 
+func TestLocalJSONHasTheReceipts(t *testing.T) {
+	check := func(command string) m {
+		return tool("CallTool", m{"name": "Verify", "arguments": m{"claim": "The tests pass", "command": command}})
+	}
+	alone(t, says("", check("echo no tests ran in 0.00s")), says("", check("echo 2 passed in 0.10s")), says("They pass."))
+	_, out, errOut := dae(t, "", "-p", "check it", "--output-format", "json")
+	var r app.Record
+	if err := json.Unmarshal([]byte(out), &r); err != nil {
+		t.Fatal(err, out, errOut)
+	}
+	if len(r.Receipts) != 2 || r.Receipts[0].Verified || r.Receipts[0].Why != "no test was run" || !r.Receipts[1].Verified || *r.Receipts[1].TestsRun != 2 {
+		t.Fatal(out)
+	}
+}
+
 func TestLocalStreamOfMessages(t *testing.T) {
 	alone(t, says("One."), says("Two."))
 	in := `{"type":"user","message":{"role":"user","content":"first"}}` + "\n" + `{"type":"user","message":{"role":"user","content":[{"type":"text","text":"second"}]}}` + "\n"

@@ -6,7 +6,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/anchor-inference/daedalus-cli/internal/engine"
 	"github.com/anchor-inference/daedalus-cli/internal/feature"
 	"github.com/anchor-inference/daedalus-cli/internal/memory"
 	"github.com/anchor-inference/daedalus-cli/internal/secrets"
@@ -108,13 +107,7 @@ func (b *Backend) SwitchMemory(ctx context.Context, on, always bool) error {
 	if err != nil {
 		return err
 	}
-	err = b.FeaturesChanged(ctx)
-	if on && engine.Reason(err) == engine.ReasonInvalid {
-		// It began without any tool outside the list, and the list holds still.
-		b.emit(tui.Notice{Level: tui.NoticeInfo, Text: "Memory is on. The agent can use it " + nextTime})
-		return nil
-	}
-	return err
+	return b.FeaturesChanged(ctx)
 }
 
 // Secrets are all there are, with their names alone.

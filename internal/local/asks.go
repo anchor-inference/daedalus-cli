@@ -160,6 +160,9 @@ func (b *Backend) toolCall(ctx context.Context, c engine.ToolCall) engine.ToolRe
 	if r.Job != "" {
 		out.Meta["job"] = r.Job
 	}
+	if r.Receipt != nil {
+		out.Meta["receipt"] = r.Receipt
+	}
 	return out
 }
 

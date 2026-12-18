@@ -91,23 +91,22 @@ func TestAComponentIsInstalledWhileAConversationIsOpen(t *testing.T) {
 	}
 }
 
-func TestAConversationThatCannotTakeANewToolSaysSo(t *testing.T) {
+func TestAConversationThatBeganWithoutComponentsTakesThemToo(t *testing.T) {
 	o := withComponents(t, 10, 0)
 	if err := (feature.Config{Dir: o.ConfigDir}).Set(feature.Service, feature.Enabled, false); err != nil {
 		t.Fatal(err)
 	}
-	p, _ := start(t, o, m{"replies": m{"main": []m{}}}, tui.StartRequest{})
-	if err := p.InstallComponent(p.ctx(), "browser"); err != nil {
-		t.Fatal(err)
-	}
-	if n := until[tui.Notice](p, nil); !strings.HasPrefix(n.Text, "Browser is installed. The agent can use it from the next conversation") {
-		t.Fatalf("%+v", n)
-	}
+	p, _ := start(t, o, m{"replies": m{"main": []m{says("Nothing yet."), says("There it is.")}}}, tui.StartRequest{})
+	p.send("hello")
+	p.ended()
 	if err := p.SetComponent(p.ctx(), feature.Service, feature.Enabled, true); err != nil {
 		t.Fatal(err)
 	}
-	if n := until[tui.Notice](p, nil); !strings.HasPrefix(n.Text, "Background service is on. The agent can use it from the next") {
-		t.Fatalf("%+v", n)
+	p.send("and now?")
+	p.ended()
+	requests := p.requests()
+	if strings.Contains(requests[0], "Schedule") || !strings.Contains(requests[1], "Schedule") {
+		t.Fatal("the tool was not announced when it came")
 	}
 }
 

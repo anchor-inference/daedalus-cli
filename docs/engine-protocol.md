@@ -121,6 +121,8 @@ others `Edit`. The set a model sees changes only when the model does, because th
 beginning of the cached prompt. A `deferred` tool is not in that set: it is announced in a message with
 the first line of its description and called through `CallTool`, so it costs one line until it is used
 and may come or go in the middle of a conversation. Its `tool.call` has its own name and arguments.
+`Verify`, which runs a command to prove a claim, is told to hooks as `Bash`, and an agent without `Bash`
+has no `Verify` either. The client calls it by its own name.
 
 Arguments that are wrong only in form are put right by the engine before the client sees them, where
 the schema leaves one reading: a number in a string, a JSON text where an object or a list belongs, a

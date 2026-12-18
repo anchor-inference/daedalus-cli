@@ -109,8 +109,9 @@ type JobEvent struct {
 
 type job struct {
 	Job
-	log  string
-	run  *sidechan.Job
+	log string
+	// end stops it.
+	end  func()
 	out  *spool
 	done chan struct{}
 	// read is how far BashOutput has got in the log.
@@ -181,6 +182,11 @@ func (h *Hands) env() map[string]string {
 // start runs a command. Every command is started as a job of its own, so that moving it to the
 // background later is a matter of no longer waiting for it.
 func (h *Hands) start(command, description string, tee func([]byte)) (*job, error) {
+	return h.startAs(command, "", "", description, tee)
+}
+
+// startAs is start with text around the command that is run with it and is not part of it.
+func (h *Hands) startAs(command, before, after, description string, tee func([]byte)) (*job, error) {
 	secret, err := h.opt.Secrets.Environment(h.opt.Cwd, command)
 	if err != nil {
 		return nil, err
@@ -191,15 +197,14 @@ func (h *Hands) start(command, description string, tee func([]byte)) (*job, erro
 	if h.opt.Temp != "" {
 		_ = os.MkdirAll(h.opt.Temp, 0o700)
 	}
-	f, err := os.CreateTemp(h.opt.Outputs, "bash-*.log")
+	j, f, err := h.newJob("bash", Job{Command: command, Description: description})
 	if err != nil {
 		return nil, err
 	}
-	j := &job{Job: Job{Command: command, Description: description, State: JobRunning, Started: time.Now()}, log: f.Name(), done: make(chan struct{})}
-	line := command
+	line := before + command + after
 	if h.shell.bash && strings.Contains(command, "|") {
 		j.pipe = j.log + ".pipe"
-		line = `trap 'printf "%s " "${PIPESTATUS[@]}" > ` + `'"'` + strings.ReplaceAll(filepath.ToSlash(j.pipe), "'", "") + `'"'` + `' EXIT` + "\n" + command
+		line = `trap 'printf "%s " "${PIPESTATUS[@]}" > ` + `'"'` + strings.ReplaceAll(filepath.ToSlash(j.pipe), "'", "") + `'"'` + `' EXIT` + "\n" + line
 	}
 	out := &spool{f: f, tee: tee}
 	out.clean = h.opt.Secrets.Stream(out.put)
@@ -211,20 +216,37 @@ func (h *Hands) start(command, description string, tee func([]byte)) (*job, erro
 		_ = os.Remove(f.Name())
 		return nil, err
 	}
-	j.run, j.out = run, out
-	h.mu.Lock()
-	h.last++
-	j.ID = "bash_" + strconv.Itoa(h.last)
-	h.jobs = append(h.jobs, j)
-	h.mu.Unlock()
-	go h.follow(j)
+	j.end, j.out = run.Stop, out
+	h.number(j, "bash")
+	go func() {
+		result := run.Result()
+		out.close()
+		h.ended(j, result)
+	}()
 	return j, nil
 }
 
-// follow waits for the end of a job and tells who needs to know.
-func (h *Hands) follow(j *job) {
-	result := j.run.Result()
-	j.out.close()
+// newJob is a job that begins now, with the file its output goes to.
+func (h *Hands) newJob(kind string, what Job) (*job, *os.File, error) {
+	f, err := os.CreateTemp(h.opt.Outputs, kind+"-*.log")
+	if err != nil {
+		return nil, nil, err
+	}
+	what.State, what.Started = JobRunning, time.Now()
+	return &job{Job: what, log: f.Name(), done: make(chan struct{})}, f, nil
+}
+
+// number gives a job its id and puts it among the others.
+func (h *Hands) number(j *job, kind string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.last++
+	j.ID = kind + "_" + strconv.Itoa(h.last)
+	h.jobs = append(h.jobs, j)
+}
+
+// ended notes how a job came out and tells who needs to know.
+func (h *Hands) ended(j *job, result sidechan.ExecResult) {
 	h.mu.Lock()
 	j.result, j.Ended = result, time.Now()
 	code := result.ExitCode
@@ -244,15 +266,22 @@ func (h *Hands) follow(j *job) {
 	}
 }
 
-func (h *Hands) prepareBash(callID string, a args) (*Prepared, error) {
+// command is the one a call names.
+func (h *Hands) command(a args) (string, error) {
 	command := strings.TrimSpace(a.str("command"))
 	if command == "" {
-		return nil, errors.New("command is missing")
+		return "", errors.New("command is missing")
 	}
 	if strings.ContainsRune(command, 0) {
-		return nil, errors.New("the command holds a zero byte")
+		return "", errors.New("the command holds a zero byte")
 	}
-	if _, err := h.opt.Secrets.Used(h.opt.Cwd, command); err != nil {
+	_, err := h.opt.Secrets.Used(h.opt.Cwd, command)
+	return command, err
+}
+
+func (h *Hands) prepareBash(callID string, a args) (*Prepared, error) {
+	command, err := h.command(a)
+	if err != nil {
 		return nil, err
 	}
 	limit := commandTime
@@ -375,7 +404,7 @@ func (h *Hands) stop(j *job) {
 	h.mu.Lock()
 	j.killed = true
 	h.mu.Unlock()
-	j.run.Stop()
+	j.end()
 	<-j.done
 }
 
@@ -579,7 +608,7 @@ func (h *Hands) find(id string) *job {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, j := range h.jobs {
-		if j.background && (j.ID == id || strings.TrimPrefix(j.ID, "bash_") == id) {
+		if j.background && (j.ID == id || j.ID[strings.IndexByte(j.ID, '_')+1:] == id) {
 			return j
 		}
 	}

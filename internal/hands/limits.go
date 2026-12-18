@@ -33,6 +33,12 @@ const (
 	// call does not say; maxCommandTime is the longest a call may say.
 	commandTime    = 2 * time.Minute
 	maxCommandTime = 10 * time.Minute
+	// checkTime is how long a check may take when the call does not say, maxCheckTime when it does. A
+	// check is waited for to its end: one that went on elsewhere would have nothing to show.
+	checkTime    = 10 * time.Minute
+	maxCheckTime = time.Hour
+	// maxWaitTime is the longest a WaitFor may last, in the background.
+	maxWaitTime = 24 * time.Hour
 	// maxJobWait is the longest one BashOutput waits for a job.
 	maxJobWait = 10 * time.Minute
 	// maxSpool bounds a command's output on disk. A program that prints without end must not fill it.
