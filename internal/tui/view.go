@@ -73,6 +73,8 @@ type drawn struct {
 	// prompt is the first row of the input, promptRows how many it has, promptTop the first of the
 	// input's own rows that is shown, promptCol where its text begins.
 	prompt, promptRows, promptTop, promptCol int
+	// dialog is the first row of the open dialog.
+	dialog int
 }
 
 // transcript is the conversation as the main screen shows it.
@@ -167,6 +169,7 @@ func (m *Model) View() tea.View {
 		m.viewed, m.viewedAt = true, time.Now()
 	}
 	bottom, cursorRow, cursorCol := m.bottom()
+	below := len(bottom)
 	if over := len(bottom) - m.height; over > 0 {
 		// A window too small for all of it keeps the end, where the choice and the cursor are.
 		bottom, cursorRow = bottom[over:], cursorRow-over
@@ -177,10 +180,13 @@ func (m *Model) View() tea.View {
 		lines = m.liveLines(max(m.height-len(bottom)-1, 1))
 	} else if room := m.height - len(bottom); room > 0 {
 		lines = m.transcriptWindow(room)
+	} else {
+		m.drawn.entries = nil // a dialog as high as the window leaves nothing of it to click on
 	}
 	top := len(lines)
 	m.drawn.prompt += top
 	m.drawn.screen = m.fitted(append(lines, bottom...))
+	m.drawn.dialog = len(m.drawn.screen) - below + 1
 	v := tea.NewView(strings.Join(m.highlight(m.drawn.screen), "\n"))
 	v.AltScreen = !m.inline()
 	if !m.inline() {
@@ -347,6 +353,7 @@ func (m *Model) bottom() (lines []string, cursorRow, cursorCol int) {
 	}
 	lines = append(lines, m.statusRows()...)
 	lines = append(lines, m.queueRows()...)
+	lines = append(lines, m.installRow()...)
 	switch menu := m.completionRows(); {
 	case len(menu) > 0:
 		lines = append(append(lines, ""), menu...)

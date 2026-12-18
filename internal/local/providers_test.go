@@ -226,7 +226,7 @@ func TestProgramsThatShareTheSignInRefreshItOnce(t *testing.T) {
 	if err := os.WriteFile(lock, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	old := time.Now().Add(-2 * stale)
+	old := time.Now().Add(-2 * time.Minute)
 	if err := os.Chtimes(lock, old, old); err != nil {
 		t.Fatal(err)
 	}

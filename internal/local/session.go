@@ -114,6 +114,11 @@ func (b *Backend) Sessions(ctx context.Context, limit int) ([]tui.SessionSummary
 	return b.sessions(ctx, "session.list", map[string]any{"cwd": b.opt.Cwd, "limit": limit})
 }
 
+// AllSessions are those of every folder.
+func (b *Backend) AllSessions(ctx context.Context, limit int) ([]tui.SessionSummary, error) {
+	return b.sessions(ctx, "session.list", map[string]any{"limit": limit})
+}
+
 // SearchSessions finds conversations by what was said and done in them. Empty words list the latest.
 func (b *Backend) SearchSessions(ctx context.Context, words string, everywhere bool, limit int) ([]tui.SessionSummary, error) {
 	asked := map[string]any{"limit": limit}
@@ -151,7 +156,7 @@ func (b *Backend) sessions(ctx context.Context, method string, asked map[string]
 				best = p
 			}
 		}
-		out = append(out, tui.SessionSummary{Said: best.Text, ID: s.ID, Title: s.Title, Cwd: s.Cwd, Branch: s.Branch, Updated: at(s.UpdatedAt), Messages: s.Messages, LastPrompt: s.LastPrompt, CostUSD: s.CostUSD,
+		out = append(out, tui.SessionSummary{Said: b.opt.Secrets.Clean(best.Text), ID: s.ID, Title: s.Title, Cwd: s.Cwd, Branch: s.Branch, Updated: at(s.UpdatedAt), Messages: s.Messages, LastPrompt: s.LastPrompt, CostUSD: s.CostUSD,
 			Running: s.ID == current && running})
 	}
 	return out, nil
@@ -428,9 +433,10 @@ func (b *Backend) Clear(ctx context.Context) (tui.Session, error) {
 	b.holding = true
 	b.mu.Unlock()
 	var opened engine.OpenedSession
+	offered := b.tools.refresh()
 	err = p.Call(ctx, "session.clear", map[string]any{"session_id": id}, &opened)
 	opened.Context.Window = b.LastUsage().ContextWindow
-	b.adopt(p, opened, err)
+	b.adopt(p, opened, offered, err)
 	if err != nil {
 		return tui.Session{}, err
 	}
@@ -516,7 +522,7 @@ func (b *Backend) Rewind(ctx context.Context, id string, scope tui.RewindScope) 
 // Shell runs what the person typed after `!`. Nothing is judged: it is their own command.
 func (b *Backend) Shell(ctx context.Context, command string) (tui.ShellResult, error) {
 	out, code, job, err := b.hands.Shell(ctx, b.newID("shell"), command)
-	return tui.ShellResult{Output: out, ExitCode: code, Job: job}, err
+	return tui.ShellResult{Output: b.opt.Secrets.Clean(out), ExitCode: code, Job: job}, err
 }
 
 var modes = map[tui.Guard]permission.Mode{tui.GuardAuto: permission.Auto, tui.GuardAsk: permission.Ask, tui.GuardEdits: permission.AcceptEdits, tui.GuardPlan: permission.Plan, tui.GuardBypass: permission.Bypass}
@@ -671,7 +677,8 @@ func (b *Backend) Suggest(ctx context.Context) (string, error) {
 func (b *Backend) Background(context.Context) error { return b.hands.Background() }
 
 func (b *Backend) JobOutput(_ context.Context, id string) (string, error) {
-	return b.hands.JobOutput(id)
+	out, err := b.hands.JobOutput(id)
+	return b.opt.Secrets.Clean(out), err
 }
 
 func (b *Backend) KillJob(_ context.Context, id string) error { return b.hands.KillJob(id) }

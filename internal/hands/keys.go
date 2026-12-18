@@ -12,11 +12,11 @@ var secretNames = regexp.MustCompile(`(?i)(api_?key|access_?key|private_?key|sec
 // minSecret keeps a password such as "postgres" from being cut out of every line that says it.
 const minSecret = 16
 
-// secretsOf finds the keys in the environment the commands get. What they print goes to the provider
+// keysOf finds the keys in the environment the commands get. What they print goes to the provider
 // of the model and into the conversation's file, and `env`, or a script that echoes its settings, is no
 // reason for a key to go there. The commands themselves still get the keys: tests and tools need them.
 // It is no wall, since a program can print a key in another form.
-func secretsOf(environ []string, more map[string]string) *strings.Replacer {
+func keysOf(environ []string, more map[string]string) *strings.Replacer {
 	for k, v := range more {
 		environ = append(slices.Clip(environ), k+"="+v)
 	}
@@ -39,4 +39,4 @@ func secretsOf(environ []string, more map[string]string) *strings.Replacer {
 }
 
 // plain is what a command printed, for the agent: as a person sees it, and without keys.
-func (h *Hands) plain(b []byte) string { return h.secrets.Replace(plain(b)) }
+func (h *Hands) plain(b []byte) string { return h.keys.Replace(plain(b)) }

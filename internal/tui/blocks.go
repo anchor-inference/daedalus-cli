@@ -651,6 +651,10 @@ func drawTool(ctx renderContext, b *block) []string {
 			}
 			return out
 		}
+	case kindMemory:
+		if !ctx.detailed && !ctx.expanded {
+			return drawRemembered(ctx, call)
+		}
 	case kindAgent:
 		if !ctx.detailed && !ctx.expanded {
 			return drawAgents(ctx, []*block{b})

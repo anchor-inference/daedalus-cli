@@ -71,6 +71,19 @@ type Handler interface {
 	Request(ctx context.Context, method string, params json.RawMessage) (any, error)
 }
 
+// Filter is a Handler that has a last look at what goes to the other side: the arguments of a call or a
+// notification, and the answer to a request, under the name of its method. It returns what to send.
+type Filter interface {
+	Outgoing(method string, v any) any
+}
+
+func (c *Conn) outgoing(method string, v any) any {
+	if f, ok := c.handler.(Filter); ok {
+		return f.Outgoing(method, v)
+	}
+	return v
+}
+
 // Conn is one end of the connection.
 type Conn struct {
 	handler Handler
@@ -123,7 +136,7 @@ func (c *Conn) Call(ctx context.Context, method string, params, result any) erro
 	id := c.next
 	c.calls[id] = wait
 	c.mu.Unlock()
-	if err := c.send(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": orEmpty(params)}); err != nil {
+	if err := c.send(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": orEmpty(c.outgoing(method, params))}); err != nil {
 		c.forget(id)
 		return err
 	}
@@ -148,7 +161,7 @@ func (c *Conn) Call(ctx context.Context, method string, params, result any) erro
 
 // Notify sends a notification.
 func (c *Conn) Notify(method string, params any) error {
-	return c.send(map[string]any{"jsonrpc": "2.0", "method": method, "params": orEmpty(params)})
+	return c.send(map[string]any{"jsonrpc": "2.0", "method": method, "params": orEmpty(c.outgoing(method, params))})
 }
 
 func orEmpty(params any) any {
@@ -268,7 +281,7 @@ func (c *Conn) serve(ctx context.Context, m message) {
 		cancelled := ctx.Err() != nil
 		cancel()
 		if err == nil {
-			err = c.send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": orEmpty(result)})
+			err = c.send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": orEmpty(c.outgoing(m.Method, result))})
 			if err == nil || errors.Is(err, ErrClosed) {
 				return
 			}
@@ -280,7 +293,7 @@ func (c *Conn) serve(ctx context.Context, m message) {
 				e.Code, e.Data.Reason = -32800, ReasonCancelled
 			}
 		}
-		_ = c.send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "error": e})
+		_ = c.send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "error": c.outgoing(m.Method, e)})
 	}()
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"github.com/anchor-inference/daedalus-cli/internal/guard"
 	"github.com/anchor-inference/daedalus-cli/internal/permission"
 	"github.com/anchor-inference/daedalus-cli/internal/ptyd/sidechan"
+	"github.com/anchor-inference/daedalus-cli/internal/secrets"
 )
 
 // shell is what commands run in: bash wherever there is one, since that is what the models write.
@@ -109,6 +111,7 @@ type job struct {
 	Job
 	log  string
 	run  *sidechan.Job
+	out  *spool
 	done chan struct{}
 	// read is how far BashOutput has got in the log.
 	read int64
@@ -121,17 +124,23 @@ type job struct {
 	result           sidechan.ExecResult
 }
 
-// spool writes a command's output to its file, and to the screen while it is in the foreground.
+// spool writes a command's output to its file, and to the screen while it is in the foreground. The
+// person's secrets are taken out before either, so that no file holds them that nobody looks after.
 type spool struct {
-	mu   sync.Mutex
-	f    *os.File
-	size int64
-	tee  func([]byte)
+	mu    sync.Mutex
+	f     *os.File
+	size  int64
+	tee   func([]byte)
+	clean *secrets.Stream
 }
 
 func (s *spool) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.clean.Write(p)
+}
+
+func (s *spool) put(p []byte) {
 	if room := maxSpool - s.size; room > 0 {
 		n, _ := s.f.Write(p[:min(int64(len(p)), room)])
 		s.size += int64(n)
@@ -139,7 +148,14 @@ func (s *spool) Write(p []byte) (int, error) {
 	if s.tee != nil {
 		s.tee(p)
 	}
-	return len(p), nil
+}
+
+// close writes what was kept back, and ends the file.
+func (s *spool) close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.clean.Flush()
+	_ = s.f.Close()
 }
 
 // quietly keeps programs from waiting for somebody who is not there: a pager, an editor, a password.
@@ -165,6 +181,10 @@ func (h *Hands) env() map[string]string {
 // start runs a command. Every command is started as a job of its own, so that moving it to the
 // background later is a matter of no longer waiting for it.
 func (h *Hands) start(command, description string, tee func([]byte)) (*job, error) {
+	secret, err := h.opt.Secrets.Environment(h.opt.Cwd, command)
+	if err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(h.opt.Outputs, 0o700); err != nil {
 		return nil, err
 	}
@@ -182,26 +202,29 @@ func (h *Hands) start(command, description string, tee func([]byte)) (*job, erro
 		line = `trap 'printf "%s " "${PIPESTATUS[@]}" > ` + `'"'` + strings.ReplaceAll(filepath.ToSlash(j.pipe), "'", "") + `'"'` + `' EXIT` + "\n" + command
 	}
 	out := &spool{f: f, tee: tee}
-	_, run, err := h.exec.RunOrHandOver(context.Background(), sidechan.ExecRequest{Argv: append(append([]string{h.shell.path}, h.shell.flags...), line), Cwd: h.opt.Cwd, Env: h.env()}, sidechan.HandOver{Log: out})
+	out.clean = h.opt.Secrets.Stream(out.put)
+	env := h.env()
+	maps.Copy(env, secret)
+	_, run, err := h.exec.RunOrHandOver(context.Background(), sidechan.ExecRequest{Argv: append(append([]string{h.shell.path}, h.shell.flags...), line), Cwd: h.opt.Cwd, Env: env}, sidechan.HandOver{Log: out})
 	if err != nil {
 		f.Close()
 		_ = os.Remove(f.Name())
 		return nil, err
 	}
-	j.run = run
+	j.run, j.out = run, out
 	h.mu.Lock()
 	h.last++
 	j.ID = "bash_" + strconv.Itoa(h.last)
 	h.jobs = append(h.jobs, j)
 	h.mu.Unlock()
-	go h.follow(j, f)
+	go h.follow(j)
 	return j, nil
 }
 
 // follow waits for the end of a job and tells who needs to know.
-func (h *Hands) follow(j *job, f *os.File) {
+func (h *Hands) follow(j *job) {
 	result := j.run.Result()
-	_ = f.Close()
+	j.out.close()
 	h.mu.Lock()
 	j.result, j.Ended = result, time.Now()
 	code := result.ExitCode
@@ -228,6 +251,9 @@ func (h *Hands) prepareBash(callID string, a args) (*Prepared, error) {
 	}
 	if strings.ContainsRune(command, 0) {
 		return nil, errors.New("the command holds a zero byte")
+	}
+	if _, err := h.opt.Secrets.Used(h.opt.Cwd, command); err != nil {
+		return nil, err
 	}
 	limit := commandTime
 	if n := a.num("timeout", 0); n > 0 {

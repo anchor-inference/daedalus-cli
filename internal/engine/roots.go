@@ -41,6 +41,10 @@ var systemHasRoots = sync.OnceValue(func() bool {
 	return false
 })
 
+// UseRoots makes the TLS connections of this process work where the system has no root certificates. It
+// is for a process that starts no engine.
+func UseRoots() { systemHasRoots() }
+
 // withRoots gives the engine Mozilla's root certificates when the system has none. Its HTTP client
 // cannot be made without any, and the engine ended there with no word of why.
 func withRoots(environ []string, dataDir string) ([]string, error) {

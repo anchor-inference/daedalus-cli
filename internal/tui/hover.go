@@ -108,6 +108,9 @@ func (m *Model) point() tea.Cmd {
 		_, folds := m.hoveredEntry(m.drawn.entries)
 		hand = hand || folds || m.drawn.entries[h.y] == jumpRow
 	}
+	if d, ok := m.clickableDialog(); ok && h.y >= m.drawn.dialog {
+		hand = hand || d.hovers(h.x, h.y-m.drawn.dialog)
+	}
 	if hand == h.hand {
 		return nil
 	}

@@ -52,6 +52,9 @@ pub struct SystemPrompt {
     pub core: String,
     pub instructions: String,
     pub skills: String,
+    /// What the client's components say of themselves. It stands last, because it is what changes
+    /// most often from one session to the next.
+    pub notes: String,
 }
 
 impl SystemPrompt {
@@ -73,6 +76,7 @@ impl SystemPrompt {
             ),
             instructions,
             skills: skills(extensions),
+            notes: String::new(),
         }
     }
 
@@ -94,12 +98,13 @@ impl SystemPrompt {
             } else {
                 String::new()
             },
+            notes: String::new(),
         }
     }
 
     pub fn text(&self) -> String {
         let mut text = self.core.clone();
-        for part in [&self.instructions, &self.skills] {
+        for part in [&self.instructions, &self.skills, &self.notes] {
             if !part.is_empty() {
                 text.push_str("\n\n");
                 text.push_str(part.trim());

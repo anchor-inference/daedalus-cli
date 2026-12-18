@@ -169,6 +169,11 @@ func (m *Model) applyEvent(event Event, replay bool) tea.Cmd {
 		m.jobsChanged(e.Items, replay)
 	case MCPChanged:
 		m.mcpChanged(e.Servers, replay)
+	case InstallsChanged:
+		m.installs = e.Running
+		if d, ok := m.dialog.(*componentsDialog); ok {
+			return d.installsChanged(m, e.Running)
+		}
 	case TodosChanged:
 		m.todos = e.Items
 		if len(e.Items) > 0 && !replay {

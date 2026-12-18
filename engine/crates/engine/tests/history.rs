@@ -167,3 +167,25 @@ fn what_was_taken_back_is_not_found() {
     };
     assert_eq!((count("purple"), count("green")), (0, 1));
 }
+
+#[test]
+fn a_value_the_client_keeps_secret_today_does_not_come_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = json!({"replies": {"main": [{"text": "The router says hunter2."}]}});
+    let mut client = Client::start(dir.path(), script);
+    let first = open(&mut client, json!({}));
+    client.turn(&first, "Look at the router");
+    client.end();
+
+    let script = json!({"replies": {"main": [
+        call("HistorySearch", json!({"query": "router says"})),
+        call("HistoryRead", json!({"session_id": first})),
+        {"text": "Found."},
+    ]}});
+    let mut client = Client::start(dir.path(), script);
+    let id = open(&mut client, json!({"clean": true}));
+    client.turn(&id, "What did the router say?");
+    for answer in answers(&client) {
+        assert!(answer.contains("router says «»"), "{answer}");
+    }
+}

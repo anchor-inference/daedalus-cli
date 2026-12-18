@@ -12,6 +12,9 @@ into a file only you can read where there is none. `dae login` adds another, `da
 one; `/login` and `/logout` do the same in a conversation, and `/doctor` shows there what `dae doctor` prints.
 [All providers, models, effort, and when a conversation is summarised](providers.md).
 
+Then it asks whether the standard settings will do, or you choose what is on and what is installed. `dae setup`
+asks both again, and [`/components`](components.md) changes the second at any time.
+
 In a folder you have not used before it asks whether you trust the project. Until you do, the project's
 own settings can only narrow what is allowed: its allow rules, hooks, variables and MCP servers are left
 out. `-p` never asks; it goes on without them and says so.
@@ -19,6 +22,9 @@ out. `-p` never asks; it goes on without them and says so.
 `/skills` lists the skills and switches one off or on for the folder, as `/mcp` does with servers. After a
 turn the empty prompt shows, dim, what you may want to say next, and Tab or → takes it over. The small model
 is asked for it, and only when that costs at most a fiftieth of the turn; `/config` turns it off.
+
+The agent [remembers](memory.md) what it learnt in earlier conversations; `/memory` shows it. Passwords and
+tokens it may use and not see are in [`/secrets`](secrets.md).
 
 ## Conversations
 

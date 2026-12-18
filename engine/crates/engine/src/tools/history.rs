@@ -10,6 +10,7 @@ use serde_json::{Map, Value, json};
 use super::{Call, Hand, Outcome, cut, definition};
 use crate::history::{self, Search, Who, Words};
 use crate::secrets;
+use crate::session::Session;
 use crate::tuning;
 
 const SEARCH: &str = "HistorySearch";
@@ -106,7 +107,7 @@ impl Hand for HistorySearch {
                 found.collect::<Vec<_>>().join("\n\n")
             ))
         };
-        answer(tokio::task::spawn_blocking(work).await)
+        answer(&call.agent.session, tokio::task::spawn_blocking(work).await).await
     }
 }
 
@@ -188,7 +189,7 @@ impl Hand for HistoryRead {
             };
             Ok(text + &end)
         };
-        answer(tokio::task::spawn_blocking(work).await)
+        answer(&call.agent.session, tokio::task::spawn_blocking(work).await).await
     }
 
     fn ceiling(&self) -> usize {
@@ -196,9 +197,18 @@ impl Hand for HistoryRead {
     }
 }
 
-fn answer(done: Result<Result<String, String>, tokio::task::JoinError>) -> Outcome {
+/// The client may know secrets today that stood in a conversation of last week.
+async fn answer(
+    session: &Session,
+    done: Result<Result<String, String>, tokio::task::JoinError>,
+) -> Outcome {
     match done {
-        Ok(Ok(text)) => Outcome::text(text),
+        Ok(Ok(text)) => match session.clean(text).await {
+            Ok(text) => Outcome::text(text),
+            Err(problem) => {
+                Outcome::error(format!("The result cannot be shown: {}", problem.message))
+            }
+        },
         Ok(Err(why)) => Outcome::error(why),
         Err(error) => Outcome::error(format!("the search broke off: {error}")),
     }

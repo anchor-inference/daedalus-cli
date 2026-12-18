@@ -308,6 +308,11 @@ func (d *permissionDialog) view(m *Model) []string {
 		body = append(body, t.Dim().Render(ansi.Truncate(oneLine(d.request.Description), max(m.width-2, 8), t.Glyphs.Ellipsis)))
 	}
 	var tail []string
+	if uses := d.request.Uses(); uses != "" {
+		for _, line := range wrapPlain(uses, m.width-2) {
+			tail = append(tail, t.Fg(t.Palette.Warning).Render(line))
+		}
+	}
 	// Why this one is asked about at all: without it a question that usually does not come looks like a
 	// fault, and is answered without a thought.
 	reason, why := d.request.Reason, t.Dim()

@@ -314,6 +314,7 @@ impl Server {
             | "session.set_model"
             | "session.set_guard"
             | "session.set_tools"
+            | "session.set_notes"
             | "session.tell"
             | "session.set_compaction"
             | "session.usage"
@@ -355,6 +356,7 @@ impl Server {
             }
             "session.set_guard" => session.set_guard(asked.guard),
             "session.set_tools" => session.set_tools(asked.tools)?,
+            "session.set_notes" => session.set_notes(asked.text),
             "session.tell" => session.tell(asked.text, None),
             "session.set_compaction" => {
                 session.set_compaction(asked.compaction)?;

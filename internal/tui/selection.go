@@ -44,7 +44,9 @@ func (m *Model) mouseClick(msg tea.MouseClickMsg) tea.Cmd {
 	if msg.Button != tea.MouseLeft || (m.inline() && m.pager == nil) || msg.Y >= len(m.drawn.screen) {
 		return nil
 	}
-	double := m.clicked.x == msg.X && m.clicked.y == msg.Y && m.now().Sub(m.clicked.at) <= doubleClick
+	d, clicks := m.clickableDialog()
+	clicks = clicks && d.hovers(msg.X, msg.Y-m.drawn.dialog) // where a second click is one more of the first
+	double := !clicks && m.clicked.x == msg.X && m.clicked.y == msg.Y && m.now().Sub(m.clicked.at) <= doubleClick
 	m.clicked = click{msg.X, msg.Y, m.now()}
 	m.sel = &selection{fromX: msg.X, fromY: msg.Y, toX: msg.X, toY: msg.Y}
 	if double {
@@ -121,6 +123,9 @@ func (m *Model) clickOn(x, y int) tea.Cmd {
 	}
 	if m.pager != nil {
 		return nil
+	}
+	if d, ok := m.clickableDialog(); ok && y >= m.drawn.dialog {
+		return tea.Batch(d.click(m, x, y-m.drawn.dialog), m.pointSoon())
 	}
 	if y < len(m.drawn.entries) {
 		switch i := m.drawn.entries[y]; {
