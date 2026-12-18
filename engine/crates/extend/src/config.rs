@@ -13,7 +13,7 @@
 //!
 //! How one layer lies over another:
 //!
-//! - `model`, `small_model`, `effort`, the fields of `compaction` and `web.search`: the later wins;
+//! - `model`, `small_model`, `effort` and the fields of `compaction`: the later wins;
 //! - `env` and `mcp_servers`: entry by entry, an entry of the later replacing the whole entry;
 //! - `providers`: merged to the depth, so that a project can change one model's window;
 //! - the lists of `permissions`, `hooks`, `web.allow_hosts` and `instruction_excludes`: joined,

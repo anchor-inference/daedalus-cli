@@ -10,7 +10,6 @@ mod tests;
 mod toolbox;
 mod tools;
 
-pub(crate) use config::expand;
 pub use config::{ServerConfig, Transport};
 pub use hub::{McpHub, ServerInfo, ServerState};
 pub use toolbox::Toolbox;

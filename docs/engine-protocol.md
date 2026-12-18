@@ -42,9 +42,11 @@ Errors use JSON-RPC's `error` with a `code`, a `message` a person can read, and 
 | Method | Params → result |
 |---|---|
 | `initialize` | `{protocol: 1, client: {name, version}, config_dir, data_dir, log_file?, credentials: {<provider id>: <key>}}` → `{protocol: 1, engine: {version, core_version}}` |
-| `credentials.set` | `{provider, key}` (`key: null` forgets it) → `{}` |
+| `credentials.set` | `{provider, key}` (`key: null` forgets it) → `{}`. The key of a search service is that of `search:<id>`, here and in `credentials` of `initialize` |
 | `providers.list` | → `{providers: [{id, label, wire, configured, env, key_url, group, sign_in, note}]}`: every provider that could be used, and whether it has a credential. `group` is `plan`, `api` or `local`. With `sign_in` (`chatgpt`) the client signs the person in and hands over the access token as the key, again whenever it has a new one. Local servers are asked first, for at most a second and a half |
 | `providers.check` | `{provider, key?}` → `{ok, models?, error?}`: one cheap authenticated request; `models` is how many the provider lists, where it says |
+| `web.services` | → `{services: [{id, label, needs, key_url, variable, reads, ready, on, from, address, worked, fault}], reader}`: the search services, those that can be asked first and in their order. `needs` is `key`, `nothing`, `address` or `model`; `from` says where the key or the address is from: `stored`, `settings`, `installed` or the name of a variable; `fault` is `{why, at, until}` |
+| `web.search` | `{query, time_range?, allowed_domains?, blocked_domains?, service?, key?, session_id?}` → `{id, label, ms, results: [{title, url, snippet, date}], text, remark, passed: [{id, label, why, new, rest}]}`: a search as the agent would make it. With `service` only that one is asked; `key` is tried in place of its own and not kept. `text` is the report of the model's own search, in place of `results` |
 | `models.list` | `{session_id?}` → `{default, small, models: [Model]}`: the models of configured providers; with a session, of those its folder configures too. Those that list their own are asked again when their list is old, for at most a second and a half |
 | `session.open` | `{cwd, trusted, resume?: <id>, continue?: bool, fork?: bool, model?, effort?, tools: [ToolSpec], append_system_prompt?, headless?, ephemeral?, max_turns?, max_cost_usd?, deadline_ms?, answer_schema?, settings?, mcp_servers?}` → `{session: SessionInfo, history: [Event], queue, todos, usage, context}` |
 | `session.close` | `{session_id}` → `{}`: what still runs is interrupted |
@@ -127,8 +129,8 @@ single item where a list belongs.
 `Model` is `{id, label, provider, context_window, max_output_tokens, efforts: [string],
 default_effort, images, search, plan, price: {input, output, cache_read, cache_write} | null}`, prices in dollars
 per million tokens. `id` is `<provider>/<model>`. `search` says that the
-provider can search the web itself: `WebSearch` is offered to such a model without a search service in
-the settings, and the search is a request of its own in `usage`. `plan` says that a subscription pays for it.
+provider can search the web itself: `WebSearch` may ask it, and the search is a request of its own in
+`usage`. `plan` says that a subscription pays for it.
 
 `SessionInfo` is `{id, title, cwd, branch, model, effort, created_at}`.
 

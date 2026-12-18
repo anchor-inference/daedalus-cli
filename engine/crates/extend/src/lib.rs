@@ -33,9 +33,9 @@ pub use hooks::{
 pub use host::{Ask, Fork, Gate, Host, Search, Verdict};
 pub use instructions::{Beside, InstructionFile};
 pub use mcp::{McpHub, ServerConfig, ServerInfo, ServerState, Toolbox, Transport};
-pub use roots::{CommandLine, Env, Notice, Roots, Scope};
+pub use roots::{CommandLine, Env, Keys, Notice, Roots, Scope};
 pub use skills::{Expand, Expanded, Kind, SKILL_METADATA_KEY, Skill};
-pub use web::{SearchConfig, WebConfig};
+pub use web::{Answered, Own, Searcher, Services, TimeRange, WebConfig};
 
 use instructions::Instructions;
 use roots::{Reader, folders, tidy};
@@ -52,7 +52,7 @@ pub struct Extensions {
     agents: Vec<AgentDefinition>,
     hooks: Arc<Hooks>,
     mcp: Arc<McpHub>,
-    search: Option<web::Engine>,
+    searcher: Arc<Searcher>,
 }
 
 /// A line of the person's menu: `commands.list`.
@@ -95,11 +95,7 @@ impl Extensions {
             &config.env,
         );
         let mcp = McpHub::new(&config, &roots, &project_dir);
-        let search = web::Engine::choose(&config, &roots).unwrap_or_else(|why| {
-            let path = roots.config_dir.join("config.json");
-            notices.push(Notice::new(&path, None, format!("{why}: not used")));
-            None
-        });
+        let searcher = Arc::new(Searcher::new(&roots, &config.env));
         Arc::new(Self {
             project_dir,
             config,
@@ -109,7 +105,7 @@ impl Extensions {
             agents,
             hooks: Arc::new(hooks),
             mcp,
-            search,
+            searcher,
             roots,
         })
     }
@@ -274,12 +270,6 @@ impl Extensions {
         self.mcp.clone()
     }
 
-    /// Whether the person set up a search service. Otherwise `WebSearch` asks the host, and is of
-    /// use only with a model whose provider searches.
-    pub fn searches(&self) -> bool {
-        self.search.is_some()
-    }
-
     /// `Skill` when there is one the model may start, `WebFetch` and `WebSearch`.
     pub fn tools(self: &Arc<Self>, host: Arc<dyn Host>) -> Vec<Arc<dyn Tool>> {
         let mut tools: Vec<Arc<dyn Tool>> = Vec::new();
@@ -298,8 +288,9 @@ impl Extensions {
             host.clone(),
             allowed,
             &self.roots.env,
+            self.searcher.clone(),
         )));
-        tools.push(Arc::new(web::WebSearch::new(host, self.search.clone())));
+        tools.push(Arc::new(web::WebSearch::new(host, self.searcher.clone())));
         tools
     }
 

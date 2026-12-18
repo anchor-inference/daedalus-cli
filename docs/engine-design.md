@@ -127,7 +127,6 @@ impl Extensions {
     pub fn touched(&self, path: &Path) -> Option<String>;
     pub fn forget_touched(&self);                          // after compaction
     pub fn beside(&self) -> Beside;                        // the same for a subagent, which forgets nothing
-    pub fn searches(&self) -> bool;                        // a search service is set up
 
     pub fn skills(&self) -> Vec<Skill>;                    // commands are skills of kind Command
     pub fn set_skill(&self, name: &str, on: bool) -> Result<(), String>;           // for this folder
@@ -158,7 +157,9 @@ pub trait Host: Gate {
     async fn shell(&self, session_id: &str, command: &str, allowed: &[String])
         -> Result<String, String>;                         // the client's Bash, for !`command`
     async fn read(&self, session_id: &str, path: &Path) -> Result<String, String>;  // for @file
-    async fn search(&self, session_id: &str, search: Search) -> Result<String, String>; // the provider's own
+    async fn search(&self, session_id: &str, search: Search)
+        -> Result<Option<String>, String>;                 // the provider's own, where it has one
+    fn notice(&self, text: &str);                          // a line for the person
     async fn fork(&self, fork: Fork) -> Result<String, String>;       // a skill with `context: fork`
 }
 ```
@@ -187,9 +188,11 @@ tool's own name; at the other moments from `moments.rs`. The core's `HookManager
 What a hook adds for the model is a note behind the result or in the next message, never part of the
 system prompt.
 
-**Web search.** `WebSearch` uses the service of the settings (`web.search`, or a key in the
-environment). Without one it is offered only to a model whose provider searches by itself, and asks
-that provider in a request of its own (`Catalogue::search`), with the small model where that one can.
+**Web search.** `Searcher` (`extend/src/web/searcher.rs`) asks the services of `components.websearch` in
+their order, then the model's own provider in a request of its own (`Catalogue::search`, with the small
+model where that one can), then the service that wants no key; [web.md](web.md) has the rules. The
+settings are read at each search and only from the person's own `config.json`. What went wrong with a
+service is kept in `<data_dir>/websearch.json` for every conversation.
 
 **The settings files**, lowest to highest. The client reads the same files in the same order for its
 permission rules and the environment of the commands it runs.

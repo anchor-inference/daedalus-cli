@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use dae_extend::{AgentDefinition, Extensions};
+use dae_extend::{AgentDefinition, Extensions, TimeRange};
 use dae_providers::ENVIRONMENT;
 
 use crate::tuning;
@@ -159,9 +159,12 @@ pub fn today() -> String {
 }
 
 /// The question to a model whose provider searches for it.
-pub fn search(query: &str) -> String {
+pub fn search(query: &str, within: Option<TimeRange>) -> String {
+    let within = within.map_or_else(String::new, |it| {
+        format!("Use only pages published within the last {}. ", it.name())
+    });
     format!(
-        "Search the web for this and report what you find:\n\n{query}\n\nThe report goes to another agent at work, not to a person. Give the facts the pages state, with names, versions, dates and numbers, and quote short passages where the wording matters. Say which page each fact is from, and where pages disagree. Say so when nothing answers the question. Ask nothing back."
+        "Search the web for this and report what you find:\n\n{query}\n\n{within}The report goes to another agent at work, not to a person. Give the facts the pages state, with names, versions, dates and numbers, and quote short passages where the wording matters. Say which page each fact is from, and where pages disagree. Say so when nothing answers the question. Ask nothing back."
     )
 }
 
