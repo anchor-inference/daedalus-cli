@@ -65,6 +65,9 @@ pub const SUGGESTION_OUTPUT_TOKENS: [i64; 2] = [300, 25];
 /// Anything longer is no prompt somebody would have typed.
 pub const SUGGESTION_CHARS: usize = 120;
 
+/// Agents of one conversation that can still be written to. Each keeps all it has read in memory.
+pub const KEPT_HELPERS: usize = 20;
+
 /// Side questions one conversation may have waiting, and how long each part of one may be.
 pub const OPEN_QUESTIONS: usize = 6;
 pub const QUESTION_CHARS: usize = 600;

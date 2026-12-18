@@ -451,7 +451,7 @@ impl Voice {
             let input = if call.input.is_null() {
                 json!({})
             } else {
-                call.input.clone()
+                named(&call.input, &request)
             };
             let mut start = ProviderDelta::new(ProviderDeltaKind::ToolUseStart);
             start.tool_call_id = Some(id.clone());
@@ -480,6 +480,21 @@ impl Voice {
         pieces.extend([usage, finish].map(|delta| Piece::Say(Box::new(delta), 0)));
         Ok(pieces)
     }
+}
+
+/// `$agent` stands for the id of the agent the conversation spoke of last: no script can know it
+/// beforehand.
+fn named(input: &Value, request: &LLMRequest) -> Value {
+    let mut input = input.clone();
+    if input["agent_id"] == "$agent" {
+        let read = serde_json::to_string(&request.messages).unwrap_or_default();
+        let id = read
+            .rsplit("(agent_id: ")
+            .next()
+            .and_then(|rest| rest.split(')').next());
+        input["agent_id"] = json!(id);
+    }
+    input
 }
 
 struct ScriptedCache {

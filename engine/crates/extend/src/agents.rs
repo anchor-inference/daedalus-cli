@@ -1,4 +1,4 @@
-//! Agent definitions: `agents/*.md`, and the two that come with the program.
+//! Agent definitions: `agents/*.md`, and the three that come with the program.
 
 use std::path::{Path, PathBuf};
 
@@ -150,6 +150,12 @@ Your last message is all the other agent sees. Give it the answer, then the plac
 absolute paths with line numbers, with code only where its exact words matter. Say what you looked \
 for and did not find. Write no files.";
 
+const QUICK: &str = "\
+You answer one question for another agent, from what it gives you: text in its message, or files it \
+names. Read no more than the question needs. Your last message is all the other agent sees: the \
+answer first, then what it rests on, in as few words as carry it. If what you have does not settle \
+the question, say so and say what is missing; do not guess.";
+
 /// What the engine starts with, before the files are read.
 fn builtins() -> Vec<AgentDefinition> {
     let mut explore = AgentDefinition::builtin(
@@ -165,6 +171,17 @@ fn builtins() -> Vec<AgentDefinition> {
     );
     // It looks for facts; the project's rules for writing code would only cost tokens.
     explore.omit_instructions = true;
+    // Not a tool of its own: it differs from the others by its model and by what it may use, and that
+    // is what a definition says.
+    let mut quick = AgentDefinition::builtin(
+        "quick",
+        "One question on the small model, seconds and little money: sum up, compare, extract or check \
+         a text you paste into the prompt or a file you name. It can only read.",
+        QUICK,
+    );
+    quick.tools = Some(["Read", "Grep", "Glob"].map(str::to_owned).to_vec());
+    quick.model = Some("small".to_owned());
+    quick.omit_instructions = true;
     vec![
         AgentDefinition::builtin(
             "general-purpose",
@@ -173,6 +190,7 @@ fn builtins() -> Vec<AgentDefinition> {
             "",
         ),
         explore,
+        quick,
     ]
 }
 
@@ -318,8 +336,11 @@ mod tests {
         folder.write("repo/.claude/agents/README.md", "Notes");
         let (agents, notices) = load_all(&folder, true);
         let names: Vec<_> = agents.iter().map(|agent| agent.name.as_str()).collect();
-        assert_eq!(names, vec!["general-purpose", "explore", "reviewer"]);
-        let agent = &agents[2];
+        assert_eq!(
+            names,
+            vec!["general-purpose", "explore", "quick", "reviewer"]
+        );
+        let agent = &agents[3];
         assert_eq!(agent.description, "Reviews: carefully");
         assert_eq!(
             (agent.model.as_deref(), agent.max_turns),
@@ -339,8 +360,8 @@ mod tests {
         }
         assert_eq!(notices.len(), 1, "the file that is no agent is named");
         let (agents, _) = load_all(&folder, false);
-        assert_eq!(agents[2].permission_mode, Some(AgentMode::Plan));
-        assert!(agents[2].hooks.is_empty());
+        assert_eq!(agents[3].permission_mode, Some(AgentMode::Plan));
+        assert!(agents[3].hooks.is_empty());
     }
 
     #[test]
@@ -391,7 +412,7 @@ mod tests {
             "---\nname: Explore\ndescription: Ours\n---\nLook.",
         );
         let (agents, _) = load_all(&folder, true);
-        assert_eq!(agents.len(), 2);
-        assert_eq!(agents[1].description, "Ours");
+        assert_eq!(agents.len(), 3);
+        assert_eq!(agents[2].description, "Ours");
     }
 }

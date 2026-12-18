@@ -160,6 +160,8 @@ pub struct Session {
     pub shape: Option<Shape>,
     /// The client's tools and the engine's own: the list without the extensions'.
     hands: Vec<Arc<dyn Hand>>,
+    /// The agents `Task` has made.
+    pub helpers: task::Helpers,
     /// The engine's own tools outside the list.
     own_aside: Vec<Arc<dyn Hand>>,
     /// The client's tools outside the list.
@@ -321,6 +323,7 @@ impl Session {
             system,
             shape,
             hands,
+            helpers: task::Helpers::default(),
             own_aside,
             aside: Mutex::new(aside),
             toolbox: Mutex::default(),
@@ -1032,6 +1035,11 @@ impl Session {
     /// would take the answer of such a turn for that of the next.
     pub fn tell(&self, text: String, event: Option<(&'static str, Value)>) {
         self.told(&mut self.state.lock().unwrap(), text, event, true);
+    }
+
+    /// Tell the model something with the next message, which this is no reason for.
+    pub fn remark(&self, text: String) {
+        self.told(&mut self.state.lock().unwrap(), text, None, false);
     }
 
     fn told(

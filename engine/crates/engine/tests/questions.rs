@@ -123,7 +123,11 @@ fn questions_outlive_the_program_and_a_stopped_turn_takes_its_own_along() {
     assert_eq!(client.event("turn.ended")["outcome"], "interrupted");
     assert_eq!(ids(&client.event("questions.changed")["items"]), ["q1"]);
     client.turn(&id, "Why?");
-    assert!(last(&client).contains("were taken back: [q2]"), "{}", last(&client));
+    assert!(
+        last(&client).contains("were taken back: [q2]"),
+        "{}",
+        last(&client)
+    );
     client.end();
 
     let script = json!({"replies": {"main": [{"text": "Hm.", "expect": "still wait for the person's answer:\\n[q1] Old?"}, {"text": "Good."}]}});
