@@ -186,7 +186,8 @@ func (b *Backend) permit(ctx context.Context, call permission.Call, q question) 
 			return word{text: err.Error()}
 		}
 		if len(changes) > 0 {
-			request.Change = changeOf(changes[0])
+			change := b.changeOf(changes[0])
+			request.Change = &change
 		}
 	}
 	if d, ok := b.hookDecision(ctx, call); ok {
@@ -265,8 +266,12 @@ func orElse(s, other string) string {
 	return s
 }
 
-func changeOf(c hands.Change) *tui.FileChange {
-	return &tui.FileChange{Path: c.Path, Before: c.Before, After: c.After}
+func (b *Backend) changeOf(c hands.Change) tui.FileChange {
+	path := c.Path
+	if c.MovedTo != "" {
+		path = c.MovedTo
+	}
+	return tui.FileChange{Path: b.show(path), Before: c.Before, After: c.After, Line: c.Line}
 }
 
 // hookDecision asks the PermissionRequest hooks, before the person is.

@@ -148,7 +148,7 @@ func (b *Backend) translate(e engine.Event, stream map[string]bool) []tui.Event 
 	case "tool.output":
 		return decode(e, func(p engine.ToolOutput) []tui.Event { return one(tui.ToolProgress{ID: p.ID, Text: p.Text}) })
 	case "tool.finished":
-		return decode(e, finished)
+		return decode(e, b.finished)
 	case "todos.changed":
 		return decode(e, func(p struct {
 			Items []engine.TodoItem `json:"items"`
@@ -240,18 +240,14 @@ func piece(p engine.MessageText) tui.Event {
 	return tui.TextDelta{MessageID: p.MessageID, Text: p.Text}
 }
 
-func finished(p engine.ToolFinished) []tui.Event {
+func (b *Backend) finished(p engine.ToolFinished) []tui.Event {
 	var out []tui.Event
 	var meta struct {
 		Changes []hands.Change `json:"changes"`
 	}
 	_ = json.Unmarshal(p.Meta, &meta)
 	for _, c := range meta.Changes {
-		path := c.Path
-		if c.MovedTo != "" {
-			path = c.MovedTo
-		}
-		out = append(out, tui.FileChanged{ToolID: p.ID, Change: tui.FileChange{Path: path, Before: c.Before, After: c.After}})
+		out = append(out, tui.FileChanged{ToolID: p.ID, Change: b.changeOf(c)})
 	}
 	return append(out, tui.ToolFinished{ID: p.ID, Output: p.Output, IsError: p.IsError, At: at(p.At)})
 }
@@ -299,7 +295,7 @@ func servers(list []engine.MCPServer) []tui.MCPServer {
 
 // onOutput is what a foreground command prints.
 func (b *Backend) onOutput(callID, text string) {
-	if callID != "" {
+	if callID != "" && text != "" {
 		b.emit(tui.ToolProgress{ID: callID, Text: text})
 	}
 }

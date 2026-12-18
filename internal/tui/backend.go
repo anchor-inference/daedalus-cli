@@ -429,6 +429,8 @@ type FileChange struct {
 	Path   string
 	Before string
 	After  string
+	// Line is where Before and After begin in the file, when they are only a part of it.
+	Line int
 }
 
 // Event is anything the backend reports. The concrete types below are the whole set; the interface
