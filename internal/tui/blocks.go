@@ -414,12 +414,17 @@ func band(ctx renderContext, marker, text string, mark lipgloss.Style) []string 
 		return s.Background(t.Palette.UserBackground)
 	}
 	var out []string
-	for i, line := range wrapPlain(text, ctx.width-gutter-1) {
-		lead := strings.Repeat(" ", gutter)
+	indent := ansi.StringWidth(marker)
+	for i, line := range wrapPlain(text, ctx.width-indent-1) {
+		lead := strings.Repeat(" ", indent)
 		if i == 0 {
 			lead = marker
 		}
-		pad := max(ctx.width-gutter-ansi.StringWidth(line), 0)
+		pad := max(ctx.width-indent-ansi.StringWidth(line), 0)
+		if ctx.flat {
+			// A screen reader would read the padding, and a band is for eyes.
+			pad, shade = 0, func(s lipgloss.Style) lipgloss.Style { return s }
+		}
 		out = append(out, shade(mark).Render(lead)+shade(t.Fg(t.Palette.Text)).Render(line+strings.Repeat(" ", pad)))
 	}
 	return out
@@ -450,15 +455,19 @@ func drawUser(ctx renderContext, b *block) []string {
 
 func drawAnswer(ctx renderContext, b *block) []string {
 	t := ctx.theme
-	body := b.stream.Render(max(ctx.width-gutter, 10))
+	marker, room := t.Fg(t.Palette.Text).Render(t.Glyphs.Bullet)+" ", ctx.width-gutter
+	if ctx.flat {
+		// The speaker's name has a row of its own, so that the answer is wrapped and indented as ever.
+		marker, room = "", ctx.width
+	}
+	body := b.stream.Render(max(room, 10))
 	if len(body) == 0 {
 		return nil
 	}
-	marker := t.Fg(t.Palette.Text).Render(t.Glyphs.Bullet) + " "
-	if ctx.flat {
-		marker = ctx.agentName + ": "
-	}
 	out := hang(marker, body)
+	if ctx.flat {
+		out = append([]string{ctx.agentName + ":"}, body...)
+	}
 	if ctx.detailed && b.done {
 		stamp := b.at.Format("15:04:05")
 		if b.model != "" {

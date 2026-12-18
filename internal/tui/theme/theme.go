@@ -46,7 +46,7 @@ type Palette struct {
 	Success    color.Color
 	Error      color.Color
 	Warning    color.Color
-	// DiffAdd and DiffRemove tint whole changed rows; the Word variants mark the changed words in
+	// DiffAdd and DiffRemove, nil where there is no colour quiet enough, tint whole changed rows; the Word variants mark the changed words in
 	// them; the Dim variants tint the line-number gutter beside them.
 	DiffAdd        color.Color
 	DiffRemove     color.Color
@@ -147,25 +147,23 @@ var (
 		Accent:        lipgloss.Cyan,
 		AccentShimmer: lipgloss.BrightCyan,
 		// The terminal's own foreground: a fixed white would vanish on a light background.
-		Text:           nil,
-		Secondary:      lipgloss.BrightBlack,
-		Subtle:         lipgloss.BrightBlack,
-		Border:         lipgloss.White,
-		ShellBorder:    lipgloss.Yellow,
-		Permission:     lipgloss.Magenta,
-		Plan:           lipgloss.Blue,
-		Edits:          lipgloss.Magenta,
-		Auto:           lipgloss.Yellow,
-		Bypass:         lipgloss.Red,
-		Code:           lipgloss.Magenta,
-		Suggestion:     lipgloss.Magenta,
-		Success:        lipgloss.Green,
-		Error:          lipgloss.Red,
-		Warning:        lipgloss.Yellow,
-		DiffAdd:        lipgloss.Green,
-		DiffRemove:     lipgloss.Red,
-		DiffAddWord:    lipgloss.BrightGreen,
-		DiffRemoveWord: lipgloss.BrightRed,
+		Text:        nil,
+		Secondary:   lipgloss.BrightBlack,
+		Subtle:      lipgloss.BrightBlack,
+		Border:      lipgloss.White,
+		ShellBorder: lipgloss.Yellow,
+		Permission:  lipgloss.Magenta,
+		Plan:        lipgloss.Blue,
+		Edits:       lipgloss.Magenta,
+		Auto:        lipgloss.Yellow,
+		Bypass:      lipgloss.Red,
+		Code:        lipgloss.Magenta,
+		Suggestion:  lipgloss.Magenta,
+		Success:     lipgloss.Green,
+		Error:       lipgloss.Red,
+		Warning:     lipgloss.Yellow,
+		// No tints: the sixteen colours have no quiet green or red, and code on a loud one cannot be read.
+		// A diff without them is drawn in the colour of its sign.
 		DiffAddDim:     lipgloss.Green,
 		DiffRemoveDim:  lipgloss.Red,
 		UserBackground: nil,

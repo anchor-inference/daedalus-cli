@@ -95,6 +95,8 @@ func renderLine(t *theme.Theme, line Line, above int, spans []syntax.Span, chang
 		number, sign = line.Old, "-"
 		row, word, signStyle = t.Palette.DiffRemove, t.Palette.DiffRemoveWord, t.Fg(t.Palette.DiffRemoveDim)
 	}
+	// Without a tint the whole row takes the colour of its sign, and changed words are reversed.
+	bare := t.Plain || row == nil
 	tint := func(style lipgloss.Style, shade color.Color) lipgloss.Style {
 		if t.Plain || shade == nil {
 			return style
@@ -148,8 +150,13 @@ func renderLine(t *theme.Theme, line Line, above int, spans []syntax.Span, chang
 			style = t.Fg(look.color).Italic(look.italic)
 		}
 		shade := row
-		if look.changed && line.Op != Context {
-			shade = word
+		if line.Op != Context {
+			if bare {
+				style = signStyle.Reverse(look.changed)
+			}
+			if look.changed {
+				shade = word
+			}
 		}
 		var piece strings.Builder
 		for _, c := range cells[i:j] {
