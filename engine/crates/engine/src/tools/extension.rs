@@ -44,8 +44,9 @@ impl Hand for ExtensionTool {
 
     async fn call(&self, call: Call) -> Outcome {
         // The tool knows its call by the id alone, and asks for permission with that.
-        let _held = call.agent.session.lender.hold(&call);
-        match self.tool.invoke(&call.cx, call.context, call.input).await {
+        let session = Arc::clone(&call.agent.session);
+        let _held = session.lender.hold(&call);
+        let outcome = match self.tool.invoke(&call.cx, call.context, call.input).await {
             Ok(result) => {
                 if let Some(skill) = result.metadata.get(SKILL_METADATA_KEY) {
                     call.agent.bring(skill);
@@ -58,6 +59,16 @@ impl Hand for ExtensionTool {
                 }
             }
             Err(error) => Outcome::error(error.raised().message()),
+        };
+        match session.clean((outcome.text, outcome.meta)).await {
+            Ok((text, meta)) => Outcome {
+                text,
+                meta,
+                ..outcome
+            },
+            Err(problem) => {
+                Outcome::error(format!("The result cannot be shown: {}", problem.message))
+            }
         }
     }
 }

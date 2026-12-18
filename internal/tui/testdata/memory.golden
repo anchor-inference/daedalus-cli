@@ -1,0 +1,34 @@
+╭─ Daedalus ───────────────────────────────────────────────────────────────╮
+│                                                                          │
+│   ▚▖ ▟▙ ▗▞   claude-sonnet · medium · http://127.0.0.1:8765              │
+│   ▝▜▛▘▝▜▛▘   /work/project                                               │
+│     ▜▄▄▛     / commands  @ files  ! shell  ? shortcuts                   │
+│                                                                          │
+╰──────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Memory   About you  This project  Instructions  Switches
+
+  The agent sees these lines at the beginning of every conversation, and reads a fact when it
+  needs it.
+
+  ❯  type to search
+
+  ❯ short-answers      Wants the result first, in a few plain sentences                 2026-03-02
+    knows-go-not-rust  Has written Go for ten years and is new to Rust                  2026-02-14
+
+  Wants the result first, in a few plain sentences.
+
+  Why: reads on the phone between meetings.
+  Counts for reports at the end of a task, not for documentation.
+  How you want the work done, written 2026-03-02 in “Fix the cursor bug”
+
+  enter to edit · ctrl+d to forget · esc to close · tab for the next page

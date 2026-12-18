@@ -48,7 +48,7 @@ Errors use JSON-RPC's `error` with a `code`, a `message` a person can read, and 
 | `web.services` | → `{services: [{id, label, needs, key_url, variable, reads, ready, on, from, address, worked, fault}], reader}`: the search services, those that can be asked first and in their order. `needs` is `key`, `nothing`, `address` or `model`; `from` says where the key or the address is from: `stored`, `settings`, `installed` or the name of a variable; `fault` is `{why, at, until}` |
 | `web.search` | `{query, time_range?, allowed_domains?, blocked_domains?, service?, key?, session_id?}` → `{id, label, ms, results: [{title, url, snippet, date}], text, remark, passed: [{id, label, why, new, rest}]}`: a search as the agent would make it. With `service` only that one is asked; `key` is tried in place of its own and not kept. `text` is the report of the model's own search, in place of `results` |
 | `models.list` | `{session_id?}` → `{default, small, models: [Model]}`: the models of configured providers; with a session, of those its folder configures too. Those that list their own are asked again when their list is old, for at most a second and a half |
-| `session.open` | `{cwd, trusted, resume?: <id>, continue?: bool, fork?: bool, model?, effort?, tools: [ToolSpec], append_system_prompt?, headless?, ephemeral?, max_turns?, max_cost_usd?, deadline_ms?, answer_schema?, settings?, mcp_servers?}` → `{session: SessionInfo, history: [Event], queue, todos, usage, context}` |
+| `session.open` | `{cwd, trusted, resume?: <id>, continue?: bool, fork?: bool, model?, effort?, tools: [ToolSpec], append_system_prompt?, headless?, ephemeral?, max_turns?, max_cost_usd?, deadline_ms?, answer_schema?, settings?, mcp_servers?, clean?: bool}` → `{session: SessionInfo, history: [Event], queue, todos, usage, context, goal: Goal \| null, goal_limits: GoalLimits}`. `goal_limits` is what a goal gets that names none |
 | `session.close` | `{session_id}` → `{}`: what still runs is interrupted |
 | `session.list` | `{cwd?, query?, limit?}` → `{sessions: [{id, title, cwd, branch, created_at, updated_at, messages, last_prompt, cost_usd}]}`, newest first |
 | `session.history` | `{session_id}` → `{history: [Event]}`: a saved conversation read from its file, for a preview. The session is not opened: no hook and no MCP server starts |
@@ -63,6 +63,7 @@ Errors use JSON-RPC's `error` with a `code`, a `message` a person can read, and 
 | `session.set_model` | `{session_id, model, effort?}` → `{model, effort}`; from the next request on |
 | `session.set_guard` | `{session_id, guard}` → `{}`: so the prompt can say plan mode is on |
 | `session.set_tools` | `{session_id, tools: [ToolSpec]}` → `{}`: puts these in the place of the client's `deferred` tools, when a component was installed or switched off. Those that are not `deferred` are left out, because the list holds still. An error when the conversation began without any tool outside its list |
+| `session.set_notes` | `{session_id, text}` → `{}`: the end of the system prompt, where the client's components say what the model must know from the beginning: what is remembered, which secrets there are. It is in no transcript, so the client gives it each time a session opens or is cleared. At another time it makes the provider read the conversation anew; after a summary that happens in any case |
 | `session.tell` | `{session_id, text}` → `{}`: a fact for the model that the person did not type: a wait that ended, a schedule that came due. It is read at the next request, and begins a turn of its own when nothing runs, except in a headless session |
 | `session.set_compaction` | `{session_id, compaction: {auto?: bool, at?: number} \| null}` → `Context`: when this conversation is summarised by itself, kept with it; `at` is a share of the window from 0.1 to 1, or a number of tokens from 20000. `null` goes back to `compaction` of the configuration |
 | `session.compact` | `{session_id, focus?, prompt_id?}` → `{}`; progress comes as events. With `prompt_id` what came before that prompt is summarised, and the prompt and everything after it stay as they are; not while a turn runs, nor when the prompt is in a summary itself |
@@ -78,6 +79,8 @@ Errors use JSON-RPC's `error` with a `code`, a `message` a person can read, and 
 | `mcp.restart`, `mcp.set_enabled`, `mcp.login` | `{session_id, name}`, with `enabled` for the second, kept per folder. `mcp.login` → `{url}`: the client opens it; the engine waits for the browser to come back on a loopback address and reports by `mcp.changed` |
 | `btw.ask` | `{session_id, text}` → `{text}`: a side question answered from the conversation and not added to it |
 | `prompt.suggest` | `{session_id}` → `{text}`: the prompt the person probably types next, asked of the small model after a turn with the end of it alone. Empty when none is likely, in a `headless` session, when a model's price is not known, and when the request would cost more than a fiftieth of the turn. Its cost counts in the session's usage |
+| `goal.set` | `{session_id, text, images?, client_id, context?, limits?: GoalLimits}` → `{goal: Goal}`: the goal replaces the one before, and its message is sent as `turn.send` does with `mode: "auto"`, shown as `/goal <text>`. Without `text` it puts `limits` on the goal there is and sends nothing |
+| `goal.pause`, `goal.resume`, `goal.clear` | `{session_id}` → `{goal: Goal \| null}`. A pause lets the running turn come to its end; `turn.interrupt` cuts it off and pauses too, between two turns as well. `goal.resume` begins a turn with the judge's last next step and counts the limits anew. `goal.clear` forgets the goal |
 | `shutdown` | → `{}`, then the process exits |
 
 `$/cancel {id}` as a notification cancels a request in flight, in either direction; the cancelled
@@ -85,10 +88,31 @@ request is answered with the reason `cancelled` by whoever was working on it, an
 ignores that answer.
 
 `job.changed {session_id, job_id, command, state: "running" | "exited" | "failed" | "killed",
-exit_code?, tail}` is a notification from the client: a background job, which lives in the client,
+exit_code?, tail, known?}` is a notification from the client: a background job, which lives in the client,
 changed. A job that ended is told to the model at its next request, with `tail` (the last lines of
 its output); when no turn is running, one is started for it, with `turn.started` and no
-`user.message`, but not in a `headless` session, where a turn begins with a message only. A job the model itself just read to its end, or killed, should not be reported.
+`user.message`, but not in a `headless` session, where a turn begins with a message only. A job the model itself just read to its end, or killed, is reported with `known: true`.
+
+A `known` one needs not be told: only the list of what runs is kept right with it, for the judge of a
+goal, which waits for commands.
+
+A `Goal` is `{text, state, phase?, started, turns, ms, cost_usd, at, cost_known, limits: GoalLimits,
+reason, verdict}`. `state` is `running`, `paused`, `asking`, `reached` or `impossible`, and `reason`
+what paused it, the question, the summary or why it cannot be reached. A running one has a `phase`:
+`working` in a turn, `waiting` for what runs in the background, `judging`. `turns`, `ms` and `cost_usd`
+are what it used so far, the judge's requests included, at the moment `at`. `GoalLimits` is `{turns,
+minutes, cost_usd, quiet_turns}`, where 0 is no limit and what is left out is taken from `goal` in the
+configuration; `quiet_turns` are turns in a row without a tool call.
+
+After every turn that came to its end the judge, the small model, reads the goal beside the end of the
+conversation in a request of its own, so the cached prefix of the conversation stays as it is. Before
+that it waits for the subagents in the background, and for commands in the background, for those five
+minutes at most. Its next step begins a turn with `turn.started` and no `user.message`, in a `headless`
+session too. A verdict that cannot be read is asked for once more, then the goal pauses. It also pauses
+when a limit is reached, after a turn that failed or was interrupted, when the conversation is rewound,
+and when it is opened again. Money and time end a running turn as `max_cost_usd` does, and that turn is
+judged still. A message of the person steers a running goal and answers an `asking` one, which goes on;
+with a paused one it is a message like any other.
 
 `answer_schema` is a JSON schema (one that stands alone: nothing it refers to is fetched). The model is
 told of it in the conversation, an answer that does not fit goes back to it with what is wrong, three
@@ -153,6 +177,7 @@ Requests, which the client answers:
 | `tool.call` | `{session_id, call_id, name, input, parent?, mode?, hook?, granted?, asked?}` → `{content: [{type: "text", text} \| {type: "image", mime, data_b64}], is_error, meta?}`. One of the client's tools. The client applies the guard, asks the person if it must, and answers a refusal as an error result whose text is what the model should read. `meta` is stored beside the result and given back in history, for drawing (a file's change). Two of its fields the engine reads: `changed_files: [path]`, the files this call changed, and `exit_code: int` of a command that ran to its end. `mode`, `hook` and `granted` as below. `asked` is the input the model gave, when a `PreToolUse` hook put `input` in its place: `input` is run, and the rules and the person decide about `asked`; what is forbidden is forbidden in either form |
 | `permission.request` | `{session_id, call_id, name, input, read_only, title, mode?, hook?, granted?}` → `{decision: "allow" \| "deny", message?}`. A tool the engine runs itself (an MCP tool, a web request): the client's rules decide it the same way. `mode` is `"plan"`, `"ask"` or `"accept-edits"` when the definition of the subagent that calls has such a `permissionMode`: it narrows the guard for this call and never widens it. `hook` is `"allow"` or `"ask"` when a `PreToolUse` hook said so: `allow` skips the question but no deny rule, `ask` puts it even where a rule allows. `granted` is the permission rules a skill in use brings, `["Bash(git *)"]`. The `url` of a `WebFetch` is the whole address that will be asked for, whatever the model wrote |
 | `question.ask` | `{session_id, call_id, questions: [{header, question, options: [{label, description, preview?}], multi}]}` → `{answers: [{selected: [label], custom}]}` or `{declined: true}` |
+| `text.clean` | `{value}` → `{value}`: the same with the person's secrets taken out of every text in it. Asked only when `session.open` said `clean`, for what a tool the engine runs itself returned (an MCP server, a page, a skill), for what a hook said and for a prompt a server made, before any of it reaches a model, a file or an event. The engine never gets the values. Without an answer the result is withheld. What a hook puts in the place of a call's input is not sent: it is run, not read |
 
 Notifications. Everything that happens in a session is `event` with `{session_id, seq, kind,
 payload}`; `seq` grows by one within a session while the engine runs.
@@ -173,6 +198,8 @@ payload}`; `seq` grows by one within a session while the engine runs.
 | `subagent.changed` | `{id, name, description, state: "running" \| "done" \| "failed" \| "stopped", tool_calls, tokens, activity, background}`; its tool calls carry the call's `id` as `parent` |
 | `compaction` | `{state: "started" \| "finished" \| "failed", reason: "manual" \| "auto", before?, after?, summary?, error?}` |
 | `jobs.changed` | `{id, state, exit_code?}`: a background job's end was put before the model |
+| `goal.changed` | `{goal: Goal \| null}` |
+| `goal.note` | `{state: "continue" \| "reached" \| "impossible" \| "asking" \| "paused", text, next_step?, turns, ms, cost_usd, cost_known, at}`: what the judge said after a turn, or why the goal paused. A pause in the middle of a turn comes before its `turn.ended` |
 | `retry` | `{attempt, max, in_ms, reason, message}`: a model request being tried again |
 | `session.updated` | `{session: SessionInfo}` |
 | `mcp.changed` | `{servers: […]}` |
@@ -182,7 +209,7 @@ payload}`; `seq` grows by one within a session while the engine runs.
 
 `history` in a result is the same events, without deltas, as they would be replayed: `user.message`,
 `message.done` (with `channel: "thinking"` for reasoning), `tool.started`, `tool.finished`,
-`compaction`. After them `session.open` adds a `notice` when the configuration names a model that does
+`compaction`, `goal.note`. After them `session.open` adds a `notice` when the configuration names a model that does
 not exist and the default one is used (a `headless` session is not opened then), and for every entry of the configuration that was
 left out.
 
@@ -198,7 +225,7 @@ own results lower and better; this is the last resort.
 
 | | |
 |---|---|
-| `<config_dir>/config.json` | the person's settings (`model`, `small_model`, `effort`, `providers`, `finish_check`, …); `.daedalus/settings.json` and `.daedalus/settings.local.json` in the project are laid over it, when the folder is trusted |
+| `<config_dir>/config.json` | the person's settings (`model`, `small_model`, `effort`, `providers`, `finish_check`, `goal`, …); `.daedalus/settings.json` and `.daedalus/settings.local.json` in the project are laid over it, when the folder is trusted |
 | `<data_dir>/sessions/<folder slug>/<id>.jsonl` | one conversation, append-only, mode 0600 |
 | keychain or `<config_dir>/credentials.json` | provider keys; the client reads them and hands them over in `initialize`. The engine also reads the variables a provider names (`ANTHROPIC_API_KEY`, …) and never writes a key anywhere |
 

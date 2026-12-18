@@ -67,13 +67,13 @@ func name() string {
 }
 
 // commandNames are what the first argument may be besides a prompt.
-var commandNames = []string{"login", "logout", "status", "sessions", "resume", "doctor", "mcp", "components", "websearch", "config", "setup", "update", "version", "help"}
+var commandNames = []string{"login", "logout", "status", "sessions", "resume", "doctor", "mcp", "secrets", "components", "websearch", "config", "setup", "update", "version", "help"}
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) > 1 && (args[1] == "-h" || args[1] == "--help") {
 		switch args[0] {
 		case "login", "logout", "status", "sessions", "resume", "doctor", "version":
-			// These have no page of their own; mcp, components, websearch, config, setup and update do.
+			// These have no page of their own; mcp, secrets, components, websearch, config, setup and update do.
 			usage(stdout)
 			return 0
 		}
@@ -94,6 +94,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return cmdDoctor(args[1:], stdout, stderr)
 		case "mcp":
 			return cmdMCP(args[1:], stdout, stderr)
+		case "secrets":
+			return cmdSecrets(args[1:], stdin, stdout, stderr)
 		case "components":
 			return cmdComponents(args[1:], stdin, stdout, stderr)
 		case "websearch":
@@ -126,6 +128,7 @@ func usage(w io.Writer) {
   %[1]s logout <provider>         forget its key
   %[1]s sessions                  list the conversations of this folder (--all: of every folder)
   %[1]s mcp add|add-json|list|get|remove
+  %[1]s secrets list|add|remove    passwords the agent can use and does not see
   %[1]s components [list|status|install|cancel|remove|set]
   %[1]s config [list|get|set|unset|path]
   %[1]s websearch <query>         search as the agent would, and say who answered
@@ -153,6 +156,7 @@ Flags of a conversation:
   --settings FILE|JSON            settings for this run, over all files
   --mcp-config FILE|JSON          more MCP servers for this run, as in .mcp.json (may be repeated)
   -w, --worktree [NAME]           work in a git worktree of its own, removed afterwards when nothing changed
+  --goal TEXT                     with -p: work until this is reached, for as many turns as it takes
   --json-schema FILE|JSON         with -p: the answer is JSON that fits this schema
   --fork-session                  with -c or -r: go on in a copy
   --no-session-persistence        keep nothing of the conversation

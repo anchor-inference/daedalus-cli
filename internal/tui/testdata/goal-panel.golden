@@ -1,0 +1,30 @@
+╭─ Daedalus ───────────────────────────────────────────────────────────────╮
+│                                                                          │
+│   ▚▖ ▟▙ ▗▞   claude-sonnet · medium · http://127.0.0.1:8765              │
+│   ▝▜▛▘▝▜▛▘   /work/project                                               │
+│     ▜▄▄▛     / commands  @ files  ! shell  ? shortcuts                   │
+│                                                                          │
+╰──────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Goal
+
+  Make every read of the store take under 2 ms
+
+  ❯ 1. Resume  with its limits counted anew
+    2. Change  its text, in the prompt; it begins anew
+    3. Limits  20 turns · 3 h · $5.00
+    4. Clear   the conversation stays as it is
+
+  Paused · 2 turns · 4m 0s · $0.42
+  The limit of 20 turns is reached
+
+  enter to choose · esc to cancel

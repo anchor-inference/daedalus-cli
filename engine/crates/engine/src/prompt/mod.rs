@@ -19,6 +19,8 @@ pub const SUGGEST: &str = include_str!("suggest.txt");
 pub const PLAN: &str = include_str!("plan.txt");
 pub const SIDE: &str = include_str!("side.txt");
 pub const LAST_ANSWER: &str = include_str!("last_answer.txt");
+pub const GOAL: &str = include_str!("goal.txt");
+pub const GOAL_JUDGE: &str = include_str!("goal_judge.txt");
 
 const ALONE: &str = "\n- Nobody is at the terminal, so there is no one to ask and no AskUser. Decide yourself, and say in your answer what you assumed. The run ends with your answer and background commands end with it: wait for those that matter.";
 const REACHES: &str = "\n# Tools outside your list\nCallTool reaches tools that are not in your list. Their names are announced in the conversation as they come; with a name alone it tells you the tool's arguments. Use them as you would your own: where one of them fits, it beats a workaround in the shell.\n";
@@ -52,6 +54,9 @@ pub struct SystemPrompt {
     pub core: String,
     pub instructions: String,
     pub skills: String,
+    /// What the client's components say of themselves. It stands last, because it is what changes
+    /// most often from one session to the next.
+    pub notes: String,
 }
 
 impl SystemPrompt {
@@ -76,6 +81,7 @@ impl SystemPrompt {
             ),
             instructions,
             skills: skills(extensions),
+            notes: String::new(),
         }
     }
 
@@ -97,12 +103,13 @@ impl SystemPrompt {
             } else {
                 String::new()
             },
+            notes: String::new(),
         }
     }
 
     pub fn text(&self) -> String {
         let mut text = self.core.clone();
-        for part in [&self.instructions, &self.skills] {
+        for part in [&self.instructions, &self.skills, &self.notes] {
             if !part.is_empty() {
                 text.push_str("\n\n");
                 text.push_str(part.trim());
@@ -156,6 +163,11 @@ fn default_shell() -> &'static str {
 
 pub fn today() -> String {
     jiff::Zoned::now().date().to_string()
+}
+
+/// The goal and how it is worked toward: when it is set, and again when a summary took that away.
+pub fn goal(text: &str) -> String {
+    GOAL.trim().replace("{goal}", text)
 }
 
 /// The question to a model whose provider searches for it.
