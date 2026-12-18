@@ -41,6 +41,16 @@ func (h *Hands) prepareRead(a args) (*Prepared, error) {
 }
 
 func (h *Hands) read(ctx context.Context, path string, a args) Result {
+	r := h.readAny(ctx, path, a)
+	if filepath.Dir(path) == filepath.Clean(h.opt.Outputs) {
+		// The whole of an output that was cut. Any other file is given as it is: the agent may write
+		// back what it has read.
+		r.Text = h.secrets.Replace(r.Text)
+	}
+	return r
+}
+
+func (h *Hands) readAny(ctx context.Context, path string, a args) Result {
 	f, st, err := openRegular(path)
 	if st != nil && st.IsDir() {
 		return h.list(path)

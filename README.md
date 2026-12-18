@@ -64,6 +64,10 @@ its text, best effort: a script, a variable or a program's own configuration can
 saying so. It keeps an honest agent inside the folder and asks at the right moments. It does not hold
 back a hostile one; for that, run `dae` in a container or as another user.
 
+Commands get your environment, keys included, since tests and tools need them. The values of variables
+named like a key (`…_API_KEY`, `…_TOKEN`, `…_SECRET`, `…_PASSWORD`) are cut out of what a command printed
+before the model sees it. This too stops accidents and not intent.
+
 Rules are written as Claude Code writes them: `Bash(npm test *)`, `Read(./.env)`, `Edit(docs/**)`,
 `WebFetch(domain:example.com)`, `mcp__server__tool`. Deny is stronger than ask, ask than allow. A command
 line is judged part by part: `a && b` runs by itself only when both are allowed, and one denied part

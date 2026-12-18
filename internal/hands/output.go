@@ -141,7 +141,7 @@ func tailOf(text string, lines, size int) string {
 
 // spooled is a command's output as a result carries it, read from the file it was written to from
 // byte `from` on. cut says the file must be kept, since the result names it.
-func spooled(path string, from int64) (text string, cut bool, err error) {
+func (h *Hands) spooled(path string, from int64) (text string, cut bool, err error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", false, err
@@ -171,7 +171,7 @@ func spooled(path string, from int64) (text string, cut bool, err error) {
 		if err != nil {
 			return "", false, err
 		}
-		text, fits := shorten(plain(b), path)
+		text, fits := shorten(h.plain(b), path)
 		return text, !fits, nil
 	}
 	first, err := read(from, window)
@@ -185,8 +185,8 @@ func spooled(path string, from int64) (text string, cut bool, err error) {
 	if at := bytes.IndexByte(last, '\n'); at >= 0 {
 		last = last[at+1:]
 	}
-	head := headOf(clipLines(plain(first), maxLineChars), maxOutputLines*headShare/100, maxOutputBytes*headShare/100)
-	tail := tailOf(clipLines(plain(last), maxLineChars), maxOutputLines*(100-headShare)/100, maxOutputBytes*(100-headShare)/100)
+	head := headOf(clipLines(h.plain(first), maxLineChars), maxOutputLines*headShare/100, maxOutputBytes*headShare/100)
+	tail := tailOf(clipLines(h.plain(last), maxLineChars), maxOutputLines*(100-headShare)/100, maxOutputBytes*(100-headShare)/100)
 	lines, err := newlines(f, from)
 	if err != nil {
 		return "", false, err
@@ -212,7 +212,7 @@ func newlines(f *os.File, from int64) (int, error) {
 }
 
 // lastLines is the end of a job's output.
-func lastLines(path string, n int) string {
+func (h *Hands) lastLines(path string, n int) string {
 	f, err := os.Open(path)
 	if err != nil {
 		return ""
@@ -228,5 +228,5 @@ func lastLines(path string, n int) string {
 	if err != nil {
 		return ""
 	}
-	return strings.TrimRight(tailOf(clipLines(plain(b), maxLineChars), n, 8<<10), "\n")
+	return strings.TrimRight(tailOf(clipLines(h.plain(b), maxLineChars), n, 8<<10), "\n")
 }

@@ -55,6 +55,8 @@ type Hands struct {
 	opt   Options
 	shell shell
 	exec  *sidechan.Exec
+	// secrets takes the keys out of what commands print.
+	secrets *strings.Replacer
 
 	mu sync.Mutex
 	// seen is every file the agent has read or written, by what it held then.
@@ -81,7 +83,7 @@ func New(opt Options) (*Hands, error) {
 	if err := os.MkdirAll(opt.Outputs, 0o700); err != nil {
 		return nil, fmt.Errorf("create %s: %w", opt.Outputs, err)
 	}
-	h := &Hands{opt: opt, shell: findShell(), exec: sidechan.NewOpenExec(os.Environ(), home, opt.Log), seen: map[string][32]byte{}, foreground: make(chan struct{})}
+	h := &Hands{opt: opt, shell: findShell(), exec: sidechan.NewOpenExec(os.Environ(), home, opt.Log), secrets: secretsOf(os.Environ(), opt.Env), seen: map[string][32]byte{}, foreground: make(chan struct{})}
 	if opt.Tether != nil {
 		h.exec.Tie(opt.Tether)
 	}

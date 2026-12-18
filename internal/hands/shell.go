@@ -217,7 +217,7 @@ func (h *Hands) follow(j *job, f *os.File) {
 	background, known, seen := j.background, j.killed && !j.byPerson || j.watched > 0, j.Job
 	h.mu.Unlock()
 	if background && h.opt.OnJobs != nil {
-		h.opt.OnJobs(JobEvent{Job: seen, Tail: lastLines(j.log, tailLines), Known: known})
+		h.opt.OnJobs(JobEvent{Job: seen, Tail: h.lastLines(j.log, tailLines), Known: known})
 	}
 }
 
@@ -262,7 +262,7 @@ func (h *Hands) run(ctx context.Context, callID, command, description string, li
 	}
 	switch h.wait(ctx, j, limit) {
 	case waitedOut:
-		out, _, _ := spooled(j.log, 0)
+		out, _, _ := h.spooled(j.log, 0)
 		h.mu.Lock()
 		if st, err := os.Stat(j.log); err == nil {
 			j.read = st.Size()
@@ -355,7 +355,7 @@ func (h *Hands) stop(j *job) {
 
 // collect reads the output of a job that has ended and drops its files, unless the result names them.
 func (h *Hands) collect(j *job) (string, []int) {
-	out, cut, err := spooled(j.log, 0)
+	out, cut, err := h.spooled(j.log, 0)
 	if err != nil {
 		out = "(its output could not be read: " + err.Error() + ")"
 	}
@@ -598,7 +598,7 @@ func (h *Hands) output(ctx context.Context, a args) Result {
 	}
 	state := j.State
 	h.mu.Unlock()
-	out, _, err := spooled(j.log, from)
+	out, _, err := h.spooled(j.log, from)
 	if err != nil {
 		return fail("the output of %s cannot be read: %v", j.ID, err)
 	}
@@ -647,7 +647,7 @@ func (h *Hands) JobOutput(id string) (string, error) {
 	if j == nil {
 		return "", fmt.Errorf("there is no job %s", id)
 	}
-	out, _, err := spooled(j.log, 0)
+	out, _, err := h.spooled(j.log, 0)
 	return out, err
 }
 
@@ -677,7 +677,7 @@ func (h *Hands) Shell(ctx context.Context, callID, command string) (out string, 
 	}
 	switch h.wait(ctx, j, 0) {
 	case waitedOut:
-		out, _, _ := spooled(j.log, 0)
+		out, _, _ := h.spooled(j.log, 0)
 		return out, 0, j.ID, nil
 	case waitedCancelled:
 		h.stop(j)
