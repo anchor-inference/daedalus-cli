@@ -22,7 +22,9 @@ guard. (Two exceptions, both configured by the person: hooks and MCP servers are
 engine.) The engine is a child process of the client and ends when its stdin closes.
 
 Both sides live in this repository and ship together, so the protocol has one version and no
-compatibility rules: `initialize` refuses a peer of another version.
+compatibility rules: `initialize` refuses a peer of another version. The programs have one version
+number too, the one in `engine/Cargo.toml`, and the client ends an engine whose `engine.version` is not
+its own; only a client built by hand, which calls itself `dev`, takes any.
 
 ## Framing
 

@@ -59,7 +59,7 @@ type person struct {
 func home(t *testing.T) Options {
 	t.Helper()
 	root := permission.Real(t.TempDir())
-	o := Options{Cwd: filepath.Join(root, "project"), ConfigDir: filepath.Join(root, "config"), DataDir: filepath.Join(root, "data"), Home: filepath.Join(root, "home"), Version: "test", Trusted: true, EnginePath: enginePath(t)}
+	o := Options{Cwd: filepath.Join(root, "project"), ConfigDir: filepath.Join(root, "config"), DataDir: filepath.Join(root, "data"), Home: filepath.Join(root, "home"), Version: engine.Development, Trusted: true, EnginePath: enginePath(t)}
 	for _, d := range []string{o.Cwd, o.ConfigDir, o.DataDir, o.Home} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
