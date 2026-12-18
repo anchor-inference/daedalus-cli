@@ -833,7 +833,12 @@ func (b *Backend) Send(ctx context.Context, p tui.Prompt) error {
 	if p.ClientID == "" {
 		p.ClientID = randomHex(8)
 	}
-	_, err := b.opt.Client.Send(ctx, id, client.SendBody{Text: p.Text, FollowUp: p.Mode == tui.SendQueue, ClientMessageID: p.ClientID})
+	text := p.Text
+	for i := len(p.Context) - 1; i >= 0; i-- {
+		// The server has no field for what goes along with a message, so it is put before the text.
+		text = "<" + p.Context[i].Title + ">\n" + p.Context[i].Text + "\n</" + p.Context[i].Title + ">\n\n" + text
+	}
+	_, err := b.opt.Client.Send(ctx, id, client.SendBody{Text: text, FollowUp: p.Mode == tui.SendQueue, ClientMessageID: p.ClientID})
 	return err
 }
 
