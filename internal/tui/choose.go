@@ -41,26 +41,39 @@ var ErrBack = errors.New("back to the question before")
 // Choose asks a question in place, without taking the screen: arrows, a number or Enter answer it. More
 // than nine rows are searched by typing. It leaves one line of what was chosen behind.
 func Choose(ctx context.Context, in io.Reader, out io.Writer, q StartQuestion) (int, error) {
+	m := askerFor(q)
+	if err := m.ask(ctx, m, in, out); err != nil {
+		return 0, err
+	}
+	return m.chosen, nil
+}
+
+func askerFor(q StartQuestion) *chooser {
 	m := &chooser{q: q, dark: true, chosen: -1, width: 80, height: 24}
 	if q.Dir != "" {
 		m.name = (&FileStore{Dir: q.Dir}).LoadPrefs().Theme
 		m.custom = theme.LoadCustom(filepath.Join(q.Dir, "themes"))
 	}
 	m.dress()
-	p := tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out))
+	return m
+}
+
+// ask runs the question, drawn by a model that has this one in it, until it is answered or left.
+func (m *chooser) ask(ctx context.Context, model tea.Model, in io.Reader, out io.Writer) error {
+	p := tea.NewProgram(model, tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out))
 	if _, err := p.Run(); err != nil {
 		if errors.Is(err, tea.ErrProgramKilled) || errors.Is(err, tea.ErrInterrupted) || ctx.Err() != nil {
-			return 0, ErrNotChosen
+			return ErrNotChosen
 		}
-		return 0, err
+		return err
 	}
-	if m.back {
-		return 0, ErrBack
+	switch {
+	case m.back:
+		return ErrBack
+	case m.chosen < 0:
+		return ErrNotChosen
 	}
-	if m.chosen < 0 {
-		return 0, ErrNotChosen
-	}
-	return m.chosen, nil
+	return nil
 }
 
 type chooser struct {
@@ -177,9 +190,28 @@ func (c Choice) Matches(search string) bool {
 	return true
 }
 
-func (m *chooser) View() tea.View {
+// answered is the line that stays of a question.
+func (m *chooser) answered(answer string) tea.View {
 	t := m.theme
-	g := t.Glyphs
+	return tea.NewView(t.Fg(t.Palette.Success).Render(t.Glyphs.Check) + " " + t.Dim().Render(m.q.Title) + " " + t.Fg(t.Palette.Code).Render(answer) + "\n")
+}
+
+// top is what stands above the rows: what is asked and what there is to know about it.
+func (m *chooser) top(width int) []string {
+	t := m.theme
+	room := width - 8
+	body := []string{"", "   " + t.Fg(t.Palette.Suggestion).Bold(true).Render(ansi.Truncate(m.q.Title, room, t.Glyphs.Ellipsis))}
+	for _, text := range m.q.Body {
+		for _, line := range wrapPlain(printableLine(text), room) {
+			body = append(body, "   "+t.Dim().Render(line))
+		}
+	}
+	return append(body, "")
+}
+
+// framed puts the rows into the card with the program's name, over a line of keys.
+func (m *chooser) framed(body []string, width int, hint string) tea.View {
+	t := m.theme
 	title := t.Bold().Render("Daedalus")
 	if v := m.q.Version; v != "" {
 		if v[0] >= '0' && v[0] <= '9' {
@@ -187,8 +219,15 @@ func (m *chooser) View() tea.View {
 		}
 		title += " " + t.Dim().Render(v)
 	}
+	lines := append(card(t, title, body, width), "  "+t.Faint().Render(hint))
+	return tea.NewView("\n" + strings.Join(lines, "\n") + "\n")
+}
+
+func (m *chooser) View() tea.View {
+	t := m.theme
+	g := t.Glyphs
 	if m.chosen >= 0 {
-		return tea.NewView(t.Fg(t.Palette.Success).Render(g.Check) + " " + t.Dim().Render(m.q.Title) + " " + t.Fg(t.Palette.Code).Render(m.q.Choices[m.chosen].Label) + "\n")
+		return m.answered(m.q.Choices[m.chosen].Label)
 	}
 	if m.left {
 		return tea.NewView("")
@@ -196,13 +235,7 @@ func (m *chooser) View() tea.View {
 	width := max(min(m.width, cardWidth), 24)
 	room := width - 8
 	row := func(s string) string { return "   " + s }
-	body := []string{"", row(t.Fg(t.Palette.Suggestion).Bold(true).Render(ansi.Truncate(m.q.Title, room, g.Ellipsis)))}
-	for _, text := range m.q.Body {
-		for _, line := range wrapPlain(printableLine(text), room) {
-			body = append(body, row(t.Dim().Render(line)))
-		}
-	}
-	body = append(body, "")
+	body := m.top(width)
 	if m.searches() {
 		field := t.Fg(t.Palette.Text).Render(m.filter) + t.Style().Reverse(true).Render(" ")
 		if m.filter == "" {
@@ -247,6 +280,5 @@ func (m *chooser) View() tea.View {
 	if len(rows) > shown {
 		hint = itoa(m.cursor+1) + " of " + itoa(len(rows)) + " " + g.Separator + " " + hint
 	}
-	lines := append(card(t, title, body, width), "  "+t.Faint().Render(hint))
-	return tea.NewView("\n" + strings.Join(lines, "\n") + "\n")
+	return m.framed(body, width, hint)
 }
