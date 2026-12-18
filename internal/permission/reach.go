@@ -70,8 +70,12 @@ func installing(words []string) bool {
 	if name := guard.ProgramName(words[0]); name != "dae" && name != "daedalus-cli" || len(words) < 2 {
 		return false
 	}
-	// An agent in the background works on with nobody before it: that is for the person to start.
-	if slices.ContainsFunc(words[1:], func(w string) bool { w = strings.TrimLeft(w, "-"); return w == "bg" || w == "background" }) {
+	// An agent in the background works on with nobody before it, and one that brings its own rules,
+	// folders or servers asks about less than this one: both are for the person to start.
+	if slices.ContainsFunc(words[1:], func(w string) bool {
+		flag, _, _ := strings.Cut(strings.TrimLeft(w, "-"), "=")
+		return strings.HasPrefix(w, "-") && widening[flag]
+	}) {
 		return true
 	}
 	verb := ""
@@ -82,15 +86,22 @@ func installing(words []string) bool {
 		}
 	}
 	switch words[1] {
-	case "add":
+	case "add", "setup", "update", "login", "logout":
 		return true
-	case "skills", "packages", "mcp", "config":
+	case "skills", "packages", "mcp", "config", "components", "secrets", "agents":
 		return !slices.Contains([]string{"", "list", "get", "path", "help"}, verb)
-	case "schedule", "service":
+	case "schedule", "service", "services":
 		// What runs later, or whether anything does, is for the person as well.
 		return !slices.Contains([]string{"", "list", "show", "status", "logs", "help"}, verb)
 	}
 	return false
+}
+
+// widening are the flags of this program that start an agent with more rights than the one that calls
+// it, or with nobody to ask.
+var widening = map[string]bool{
+	"bg": true, "background": true, "dangerously-skip-permissions": true, "allowedTools": true, "allowed-tools": true,
+	"add-dir": true, "settings": true, "mcp-config": true,
 }
 
 // fileMakers are programs whose arguments are always files: a new one at the root of the disk is not
@@ -176,8 +187,11 @@ func (rd reader) follow(commands []guard.Command, dir string) {
 			continue
 		}
 		prog := c.Words[0]
-		if name := guard.ProgramName(prog); machinePrograms[name] || strings.HasPrefix(name, "mkfs.") || installing(c.Words) {
-			r.machine = name
+		for _, words := range run(c.Words, 0) {
+			if name := guard.ProgramName(words[0]); machinePrograms[name] || strings.HasPrefix(name, "mkfs.") || installing(words) {
+				r.machine = name
+				break
+			}
 		}
 		if (prog == "cd" || prog == "pushd") && len(c.Words) == 1 {
 			dir = rd.home

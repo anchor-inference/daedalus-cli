@@ -37,8 +37,6 @@ type person struct {
 	events []tui.Event
 	record string
 	opt    Options
-	// patience is how long something may take to come, when it is not the usual half a minute.
-	patience time.Duration
 }
 
 // home is a machine of its own for one test: a project, settings, data.
@@ -46,7 +44,8 @@ func home(t *testing.T) Options {
 	t.Helper()
 	root := permission.Real(t.TempDir())
 	o := Options{Cwd: filepath.Join(root, "project"), ConfigDir: filepath.Join(root, "config"), DataDir: filepath.Join(root, "data"), Home: filepath.Join(root, "home"), Version: engine.Development, Trusted: true, EnginePath: enginetest.Path(t)}
-	for _, d := range []string{o.Cwd, o.ConfigDir, o.DataDir, o.Home} {
+	// Without AppData in the home folder Chromium on Windows starts and never answers.
+	for _, d := range []string{o.Cwd, o.ConfigDir, o.DataDir, filepath.Join(o.Home, "AppData", "Local"), filepath.Join(o.Home, "AppData", "Roaming")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -103,7 +102,7 @@ func (p *person) ctx() context.Context {
 // until reads events up to one that fits.
 func until[T tui.Event](p *person, fits func(T) bool) T {
 	p.t.Helper()
-	timeout := time.After(max(p.patience, 30*time.Second))
+	timeout := time.After(30 * time.Second)
 	for {
 		select {
 		case e, ok := <-p.Events():

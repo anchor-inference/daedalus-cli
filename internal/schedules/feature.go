@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -228,7 +229,17 @@ func (t *toolbox) Prepare(_, name string, input map[string]any) (*hands.Prepared
 		if c.Prompt != nil {
 			c.Mode = t.feature.now().Mode
 		}
-		return does(action+" "+who, permission.Call{}, func(ctx context.Context) (string, error) {
+		call, text := permission.Call{}, action+" "+who
+		if c.Prompt != nil {
+			text += ": " + *c.Prompt
+		}
+		if all, err := List(context.Background(), t.feature.client); err == nil {
+			// What was made elsewhere runs elsewhere, with what is there.
+			if i := slices.IndexFunc(all, func(s Schedule) bool { return s.Name == who && s.Folder != t.session.Cwd }); i >= 0 {
+				call.Confirm = "this schedule belongs to another folder, " + all[i].Folder
+			}
+		}
+		return does(text, call, func(ctx context.Context) (string, error) {
 			s, err := Alter(ctx, t.feature.client, action, c)
 			if err != nil {
 				return "", err
@@ -245,7 +256,8 @@ func (t *toolbox) Prepare(_, name string, input map[string]any) (*hands.Prepared
 func (t *toolbox) prepareLoop(str func(string) string, input map[string]any) (*hands.Prepared, error) {
 	// The loop only says again what the conversation may do anyway.
 	done := func(text, answer string, do func() error) (*hands.Prepared, error) {
-		return &hands.Prepared{Call: permission.Call{ReadOnly: true}, Text: text, Run: func(context.Context) hands.Result {
+		// It begins turns of the conversation, which a subagent has no say in.
+		return &hands.Prepared{Call: permission.Call{ReadOnly: true}, Text: text, MainOnly: true, Run: func(context.Context) hands.Result {
 			if err := do(); err != nil {
 				return hands.Result{Text: err.Error(), IsError: true}
 			}

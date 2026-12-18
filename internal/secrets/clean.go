@@ -482,7 +482,7 @@ func (c *cleaner) deep(v reflect.Value) reflect.Value {
 		}
 		out := reflect.MakeMapWithSize(v.Type(), v.Len())
 		for it := v.MapRange(); it.Next(); {
-			out.SetMapIndex(it.Key(), c.deep(it.Value()))
+			out.SetMapIndex(c.deep(it.Key()), c.deep(it.Value()))
 		}
 		return out
 	}

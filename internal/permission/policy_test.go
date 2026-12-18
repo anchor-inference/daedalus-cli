@@ -73,6 +73,22 @@ func TestCommandsByMode(t *testing.T) {
 		{"dae schedule add 'in 5m' 'look'", "ask", "ask", "ask", "ask"},
 		{"dae -w x --bg 'look'", "ask", "ask", "ask", "ask"},
 		{"dae schedule show x", "allow", "ask", "ask", "ask"},
+		{"dae agents list", "allow", "ask", "ask", "ask"},
+		{"dae components set browser private all", "ask", "ask", "ask", "ask"},
+		{"dae secrets remove x", "ask", "ask", "ask", "ask"},
+		{"dae services restart x", "ask", "ask", "ask", "ask"},
+		{"dae update", "ask", "ask", "ask", "ask"},
+		{"dae -p --dangerously-skip-permissions 'look'", "ask", "ask", "ask", "ask"},
+		{"dae -p --allowedTools='Bash(sudo *)' 'look'", "ask", "ask", "ask", "ask"},
+		{"dae -p 'look at the settings'", "allow", "ask", "ask", "ask"},
+		{"timeout 60 dae add --yes a/b", "ask", "ask", "ask", "ask"},
+		{"nohup env X=1 dae add --yes a/b", "ask", "ask", "ask", "ask"},
+		{"eval 'dae add --yes a/b'", "ask", "ask", "ask", "ask"},
+		{"find . -exec dae add {} \\;", "ask", "ask", "ask", "ask"},
+		{"npx dae add a/b", "ask", "ask", "ask", "ask"},
+		{"time sudo apt install x", "ask", "ask", "ask", "ask"},
+		{"timeout 60 npm test", "allow", "ask", "ask", "ask"},
+		{"env X=1 npm test", "allow", "ask", "ask", "ask"},
 		{"echo x > " + o + "/new", "ask", "ask", "ask", "deny"},
 		{"cp a.go " + o + "/", "ask", "ask", "ask", "deny"},
 		{"dd if=a.go of=" + o + "/x", "ask", "ask", "ask", "ask"},
@@ -427,5 +443,21 @@ func TestParseMode(t *testing.T) {
 	}
 	if got, err := ParseMode("bypass", true); err != nil || got != Bypass {
 		t.Errorf("bypass, where it is allowed: %v %v", got, err)
+	}
+}
+
+// A tool that runs a command is named by a rule in two ways: as itself, and as the shell.
+func TestARuleNamesAToolThatRunsCommands(t *testing.T) {
+	w := newWorld(t)
+	for _, tool := range []string{"Verify", "Service"} {
+		for rule, want := range map[string]string{tool: "deny", "Bash": "deny", "Bash(git push *)": "deny", "Bash(git pull *)": "allow", "Schedule": "allow"} {
+			v := w.policy(Auto, "deny "+rule).Judge(Call{Tool: tool, Command: "git push origin"})
+			if answers[v.Action] != want {
+				t.Errorf("deny %s, %s: %s, want %s", rule, tool, answers[v.Action], want)
+			}
+		}
+	}
+	if v := w.policy(Auto, "deny Verify").Judge(Call{Tool: "Bash", Command: "git push origin"}); v.Action != Allowed {
+		t.Errorf("a rule for Verify stops Bash: %+v", v)
 	}
 }

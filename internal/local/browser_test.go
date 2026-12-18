@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/anchor-inference/daedalus-cli/internal/browser"
 	"github.com/anchor-inference/daedalus-cli/internal/browser/chromium"
@@ -41,8 +40,6 @@ func TestTheAgentUsesAPage(t *testing.T) {
 		says("", aside("BrowserRead", m{"what": "picture"})),
 		says("It counts."),
 	}}}, tui.StartRequest{})
-	// A browser that starts for the first time on a busy machine may take as long as it is given.
-	p.patience = 2 * time.Minute
 	p.send("Try the counter")
 	r := until[tui.PermissionRequested](p, nil).Request
 	if r.Tool != "BrowserAct" || !strings.Contains(r.Text, "click button “Count 0”\non 127.0.0.1") || r.Similar == "" {

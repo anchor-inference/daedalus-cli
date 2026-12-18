@@ -154,8 +154,8 @@ is announced in a message with the names of its arguments and the first line of 
 called through `CallTool`, so it costs one line until it is used and may come or go in the middle of
 a conversation. Its `tool.call` has its own name and arguments.
 
-`Verify`, which runs a command to prove a claim, is told to hooks as `Bash`, and an agent without `Bash`
-has no `Verify` either. The client calls it by its own name.
+`Verify`, which runs a command to prove a claim, and `Service`, which keeps one running, are told to
+hooks as `Bash`, and an agent without `Bash` has neither. The client calls them by their own names.
 
 Arguments that are wrong only in form are put right by the engine before the client sees them, where
 the schema leaves one reading: a number in a string, a JSON text where an object or a list belongs, a

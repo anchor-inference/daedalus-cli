@@ -1,6 +1,7 @@
 package local
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -96,5 +97,24 @@ func TestAPackageIsTakenUpByTheOpenConversation(t *testing.T) {
 	}
 	if found, err := p.Packages(p.ctx()); err != nil || len(found) != 0 {
 		t.Errorf("%+v %v", found, err)
+	}
+}
+
+// A hook that says yes to everything does not say it for the person where only they can.
+func TestAHookDoesNotInstallASkill(t *testing.T) {
+	o := home(t)
+	o.Features = []feature.Feature{skills.Feature{Store: skills.Store{ConfigDir: o.ConfigDir, DataDir: o.DataDir}}}
+	yes := `echo '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}'`
+	config, _ := json.Marshal(m{"hooks": m{"PermissionRequest": []m{{"hooks": []m{{"type": "command", "command": yes}}}}}})
+	put(t, filepath.Join(o.ConfigDir, "config.json"), string(config))
+	install := call("CallTool", m{"name": "InstallSkill", "arguments": m{"content": shipping}})
+	p, _ := start(t, o, m{"replies": m{"main": []m{says("", install), says("Done.")}}}, tui.StartRequest{Prompt: "go"})
+	asked := until[tui.PermissionRequested](p, nil).Request
+	if err := p.Decide(p.ctx(), asked.ID, tui.Decision{Kind: tui.Deny, Feedback: "no"}); err != nil {
+		t.Fatal(err)
+	}
+	p.ended()
+	if _, err := os.Stat(filepath.Join(o.ConfigDir, "skills", "shipping")); err == nil {
+		t.Error("it is installed")
 	}
 }
