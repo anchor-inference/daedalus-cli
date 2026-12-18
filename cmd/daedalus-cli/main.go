@@ -67,13 +67,13 @@ func name() string {
 }
 
 // commandNames are what the first argument may be besides a prompt.
-var commandNames = []string{"login", "logout", "status", "sessions", "resume", "doctor", "mcp", "skills", "add", "packages", "config", "update", "version", "help"}
+var commandNames = []string{"login", "logout", "status", "sessions", "resume", "doctor", "mcp", "skills", "add", "packages", "components", "config", "setup", "update", "version", "help"}
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) > 1 && (args[1] == "-h" || args[1] == "--help") {
 		switch args[0] {
 		case "login", "logout", "status", "sessions", "resume", "doctor", "version":
-			// These have no page of their own; mcp, config and update do.
+			// These have no page of their own; mcp, components, config, setup and update do.
 			usage(stdout)
 			return 0
 		}
@@ -100,6 +100,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return cmdAdd(args[1:], stdin, stdout, stderr)
 		case "packages":
 			return cmdPackages(args[1:], stdin, stdout, stderr)
+		case "components":
+			return cmdComponents(args[1:], stdin, stdout, stderr)
+		case "setup":
+			return cmdSetup(args[1:], stdin, stdout, stderr)
 		case "config":
 			return cmdConfig(args[1:], stdout, stderr)
 		case "update":
@@ -129,7 +133,9 @@ func usage(w io.Writer) {
   %[1]s skills [list|add|update|remove|on|off]
   %[1]s add <source>              install a package of skills, agents, commands, hooks, MCP servers
   %[1]s packages [list|update|remove|on|off]
+  %[1]s components [list|status|install|cancel|remove|set]
   %[1]s config [list|get|set|unset|path]
+  %[1]s setup                     the questions of the first start again
   %[1]s status                    what this is set up with
   %[1]s doctor                    check the setup and say what is wrong
   %[1]s update                    install the newest release (--check: only say whether there is one)

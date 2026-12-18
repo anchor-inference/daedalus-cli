@@ -14,10 +14,10 @@ import (
 	"text/tabwriter"
 
 	"github.com/anchor-inference/daedalus-cli/internal/engine"
-	"github.com/anchor-inference/daedalus-cli/internal/sources"
 	"github.com/anchor-inference/daedalus-cli/internal/local"
 	"github.com/anchor-inference/daedalus-cli/internal/packages"
 	"github.com/anchor-inference/daedalus-cli/internal/skills"
+	"github.com/anchor-inference/daedalus-cli/internal/sources"
 	"github.com/anchor-inference/daedalus-cli/internal/tui"
 )
 

@@ -70,3 +70,31 @@ func TestAStartQuestionFitsItsWindow(t *testing.T) {
 		}
 	}
 }
+
+func TestAChecklistSwitchesRows(t *testing.T) {
+	m := &checker{chooser: newChooser(3), on: []bool{true, false, false}}
+	press := func(keys ...string) (left bool) {
+		for _, k := range keys {
+			_, cmd := m.Update(keyMsg(k))
+			left = cmd != nil
+		}
+		return left
+	}
+	if press("down", "space", "3", "up", "up", "space") {
+		t.Error("it was left")
+	}
+	if m.on[0] || !m.on[1] || !m.on[2] {
+		t.Errorf("%v", m.on)
+	}
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "❯ ☐ row 1") || !strings.Contains(view, "☒ row 2") {
+		t.Error(view)
+	}
+	if !press("enter") || m.chosen < 0 || !strings.Contains(ansi.Strip(m.View().Content), "row 2, row 3") {
+		t.Error(ansi.Strip(m.View().Content))
+	}
+	m = &checker{chooser: newChooser(1), on: []bool{false}}
+	m.q.Back = true
+	if !press("esc") || !m.back || m.chosen >= 0 {
+		t.Error("esc did not go back")
+	}
+}

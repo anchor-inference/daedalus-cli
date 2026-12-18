@@ -12,8 +12,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/anchor-inference/daedalus-cli/internal/sources"
 	"github.com/anchor-inference/daedalus-cli/internal/skills"
+	"github.com/anchor-inference/daedalus-cli/internal/sources"
 )
 
 // manifest is `.claude-plugin/plugin.json`, the format of Claude Code's plugins. Every field may be

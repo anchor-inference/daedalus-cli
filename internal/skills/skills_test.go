@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/anchor-inference/daedalus-cli/internal/feature"
-	"github.com/anchor-inference/daedalus-cli/internal/sources"
 	"github.com/anchor-inference/daedalus-cli/internal/hands"
+	"github.com/anchor-inference/daedalus-cli/internal/sources"
 )
 
 func store(t *testing.T) Store {

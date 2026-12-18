@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/anchor-inference/daedalus-cli/internal/sources"
 	"github.com/anchor-inference/daedalus-cli/internal/skills"
+	"github.com/anchor-inference/daedalus-cli/internal/sources"
 )
 
 // Ref says in short which version it is.

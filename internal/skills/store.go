@@ -30,7 +30,7 @@ type Store struct{ ConfigDir, DataDir string }
 type Record struct {
 	// Source is where it came from; nil for one that comes with dae or that was written here.
 	Source *sources.Source `json:"source,omitempty"`
-	Commit string        `json:"commit,omitempty"`
+	Commit string          `json:"commit,omitempty"`
 	// Digest is of its files as they were put there: whoever changed them since is not overwritten.
 	Digest string    `json:"digest"`
 	Time   time.Time `json:"time"`

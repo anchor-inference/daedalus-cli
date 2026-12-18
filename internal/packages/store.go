@@ -33,10 +33,10 @@ type Package struct {
 	Description string `json:"description,omitempty"`
 	// Source is what was given, and Plugin the name in the marketplace that lies there, if one does.
 	Source  sources.Source `json:"source"`
-	Plugin  string       `json:"plugin,omitempty"`
-	Commit  string       `json:"commit,omitempty"`
-	Time    time.Time    `json:"time"`
-	Enabled bool         `json:"enabled"`
+	Plugin  string         `json:"plugin,omitempty"`
+	Commit  string         `json:"commit,omitempty"`
+	Time    time.Time      `json:"time"`
+	Enabled bool           `json:"enabled"`
 	// Root holds its files, Data what it keeps between conversations and updates.
 	Root string `json:"root"`
 	Data string `json:"data"`
