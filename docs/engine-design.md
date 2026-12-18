@@ -15,13 +15,25 @@ What the crates hand `dae-engine`:
 // dae-providers
 pub struct Catalogue;      // built from the configuration's `providers` and the credentials
 impl Catalogue {
+    pub fn new(providers: &Map<String, Value>, credentials: BTreeMap<String, String>, data_dir: &Path) -> Self;
+    pub fn warnings(&self) -> &[String];               // entries of `providers` left out, and why
+    pub fn providers(&self) -> Vec<ProviderInfo>;      // the rows of `providers.list`
+    pub fn set_credential(&self, provider: &str, key: Option<String>);
+    pub async fn refresh(&self);                       // live lists: local servers, OpenRouter; kept a day
+    pub async fn check(&self, provider: &str, key: Option<&str>) -> Result<Option<usize>, ProviderProblem>;
     pub fn models(&self) -> Vec<Model>;                // of the configured providers
     pub fn model(&self, id: &str) -> Option<Model>;    // "<provider>/<model>"
+    pub fn default_model(&self) -> Option<Model>;      // when the person set none
+    pub fn small_model(&self, id: &str) -> Option<Model>;  // for titles and summaries beside `id`
     pub fn open(&self, id: &str, session_key: &str) -> Result<Opened, ProviderProblem>;
+    pub fn open_with(&self, id: &str, session_key: &str, callbacks: Callbacks) -> Result<Opened, ProviderProblem>;
     // Opened { llm: Arc<dyn LlmProvider>, model: Model }; `session_key` keeps one
     // conversation on one cache shard where the provider has such a field
 }
-pub fn cost(price: &Price, usage: &TokenUsage) -> f64;
+// Callbacks { on_retry, on_usage, on_failure, load_image }: `on_retry` is the protocol's `retry`;
+// `on_usage` hears every request once with the cost the provider reported, which the loop's own
+// usage drops; `ProviderProblem` is { reason, provider, message, retry_after }
+pub fn cost(price: &Price, usage: &TokenUsage) -> f64;     // of one request: long prompts cost more
 
 // dae-extend
 pub struct Extensions;     // everything found for one session's folder
