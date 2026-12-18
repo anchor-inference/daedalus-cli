@@ -78,7 +78,7 @@ ignores that answer.
 exit_code?, tail}` is a notification from the client: a background job, which lives in the client,
 changed. A job that ended is told to the model at its next request, with `tail` (the last lines of
 its output); when no turn is running, one is started for it, with `turn.started` and no
-`user.message`. A job the model itself just read to its end, or killed, should not be reported.
+`user.message`, but not in a `headless` session, where a turn begins with a message only. A job the model itself just read to its end, or killed, should not be reported.
 
 `settings` is an object with the keys of the settings files, laid over all of them; `mcp_servers` has
 the shape of `.mcp.json`, `{mcpServers: {<name>: {…}}}`, and its servers replace those of the same

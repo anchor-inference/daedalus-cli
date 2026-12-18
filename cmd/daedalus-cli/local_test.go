@@ -35,6 +35,15 @@ func says(text string, tools ...m) m { return m{"text": text, "tools": append([]
 // replies are given. It is skipped where the engine is not built.
 func alone(t *testing.T, replies ...m) (root string) {
 	t.Helper()
+	if len(replies) == 0 {
+		return aloneWith(t, nil)
+	}
+	return aloneWith(t, m{"main": replies})
+}
+
+// aloneWith is alone with the replies of each queue of the scripted engine.
+func aloneWith(t *testing.T, replies m) (root string) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the scripted engine is started through a shell script")
 	}
@@ -61,7 +70,7 @@ func alone(t *testing.T, replies ...m) (root string) {
 		t.Setenv(engine.Variable, real)
 		return root
 	}
-	raw, _ := json.Marshal(m{"replies": m{"main": replies}, "record": filepath.Join(home, "requests.jsonl")})
+	raw, _ := json.Marshal(m{"replies": replies, "record": filepath.Join(home, "requests.jsonl")})
 	script, wrapper := filepath.Join(home, "script.json"), filepath.Join(home, "engine.sh")
 	_ = os.WriteFile(script, raw, 0o600)
 	_ = os.WriteFile(wrapper, []byte(fmt.Sprintf("#!/bin/sh\nexec '%s' --script '%s'\n", real, script)), 0o755)
@@ -125,6 +134,37 @@ func TestLocalStreamOfMessages(t *testing.T) {
 	}
 	if strings.Count(out, `"type":"init"`) != 1 {
 		t.Fatal(out)
+	}
+}
+
+// What works in the background when the answer is given: a subagent is waited for and its report is in
+// the answer, a command is ended and named.
+func TestLocalBackgroundWork(t *testing.T) {
+	root := aloneWith(t, m{
+		"main": []m{
+			says("", tool("Task", m{"description": "dig", "prompt": "look", "background": true}), tool("Bash", m{"command": "sleep 300; touch late", "run_in_background": true})),
+			says("Both run."), {"text": "It found gold.", "expect": "the vein is here"}},
+		"task": []m{{"text": "the vein is here", "delay_ms": 300}},
+	})
+	code, out, errOut := dae(t, "", "-p", "dig", "--output-format", "json")
+	var r app.Record
+	if err := json.Unmarshal([]byte(out), &r); err != nil {
+		t.Fatal(err, out, errOut)
+	}
+	if code != 0 || r.Result != "It found gold." || len(r.Background) != 1 || r.Background[0].State != "stopped" || r.Background[0].Command != "sleep 300; touch late" {
+		t.Fatalf("%d %s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(root, "late")); err == nil {
+		t.Fatal("the command ran on")
+	}
+}
+
+func TestLocalBackgroundInAStream(t *testing.T) {
+	alone(t, says("", tool("Bash", m{"command": "read line; sleep 300", "run_in_background": true})), says("It serves."), says("Still."))
+	in := `{"type":"user","message":{"role":"user","content":"first"}}` + "\n" + `{"type":"user","message":{"role":"user","content":"second"}}` + "\n"
+	code, out, errOut := dae(t, in, "-p", "--input-format", "stream-json", "--output-format", "stream-json")
+	if code != 0 || strings.Count(out, `"state":"running"}]`) == 0 || !strings.Contains(out, `"result":"Still."`) {
+		t.Fatalf("%d %s %s", code, out, errOut)
 	}
 }
 

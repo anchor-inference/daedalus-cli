@@ -32,6 +32,11 @@ pub struct Client {
     pub calls: Vec<Value>,
 }
 
+pub fn now_ms() -> i64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    now.unwrap().as_millis() as i64
+}
+
 pub fn tools() -> Value {
     json!([
         {"name": "Read", "description": "Read a file.", "read_only": true, "parallel": true,

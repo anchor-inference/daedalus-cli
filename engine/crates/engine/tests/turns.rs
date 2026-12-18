@@ -544,6 +544,47 @@ fn headless_turns_wait_for_their_helpers() {
 }
 
 #[test]
+fn a_headless_run_does_not_wait_for_a_helper_longer_than_it_has_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut client = Client::start(
+        dir.path(),
+        json!({"replies": {
+            "main": [{"tools": [{"name": "Task", "input":
+                    {"description": "dig", "prompt": "p", "background": true}}]},
+                {"text": "It runs."}, {"text": "No report yet.", "expect": "will not be waited for"}],
+            "task": [{"text": "gold", "delay_ms": 60_000}],
+        }}),
+    );
+    let deadline = common::now_ms() + 4_000;
+    let id = id_of(&client.open(json!({"headless": true, "deadline_ms": deadline})));
+    let ended = client.turn(&id, "Dig");
+    assert_eq!(ended["outcome"], "limit", "{ended}");
+    assert!(common::now_ms() < deadline);
+    assert_eq!(client.requests("main").len(), 3);
+}
+
+/// Whoever runs a headless session counts one turn for each message.
+#[test]
+fn a_headless_session_begins_no_turn_by_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut client = Client::start(
+        dir.path(),
+        json!({"replies": {"main": [{"text": "One."}, {"text": "Two.", "expect": "The background job j1 ended"}]}}),
+    );
+    let id = id_of(&client.open(json!({"headless": true})));
+    client.turn(&id, "First");
+    let job = json!({"session_id": id, "job_id": "j1", "command": "make", "state": "exited"});
+    client.notify("job.changed", job);
+    assert_eq!(client.turn(&id, "Second")["outcome"], "completed");
+    let begun = client
+        .events()
+        .iter()
+        .filter(|(kind, _)| kind == "turn.started")
+        .count();
+    assert_eq!(begun, 2);
+}
+
+#[test]
 fn another_model_takes_over_with_its_own_tools() {
     let (_dir, mut client, id) = start(json!({"replies": {"main": [
         {"tools": [{"name": "Read", "input": {"path": "a"}}]}, {"text": "Taken over."}]}}));

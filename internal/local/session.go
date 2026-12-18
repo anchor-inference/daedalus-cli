@@ -84,7 +84,7 @@ func (b *Backend) closeSession(ctx context.Context, id string) error {
 
 func (b *Backend) snapshotOf(o engine.OpenedSession) tui.Session {
 	var jobs []tui.Job
-	for _, j := range b.jobs() {
+	for _, j := range b.Jobs() {
 		if j.State == tui.JobRunning {
 			jobs = append(jobs, j)
 		}

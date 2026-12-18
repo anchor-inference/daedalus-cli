@@ -799,6 +799,8 @@ impl Session {
     }
 
     /// Tell the model something at its next request, or now when nothing is running.
+    /// A headless session begins no turn by itself: whoever runs it counts one for each message, and
+    /// would take the answer of such a turn for that of the next.
     pub fn tell(&self, text: String, event: Option<(&'static str, Value)>) {
         let mut state = self.state.lock().unwrap();
         state.notes.push(Note {
@@ -806,7 +808,7 @@ impl Session {
             event,
             wakes: true,
         });
-        if state.running.is_none() && !self.closed.is_cancelled() {
+        if state.running.is_none() && !self.headless && !self.closed.is_cancelled() {
             self.start(&mut state, None);
         }
     }
@@ -988,7 +990,7 @@ impl Session {
         if let Some(next) = state.queue.pop_front() {
             self.start(&mut state, Some(next));
             self.emit("queue.changed", json!({"items": queue_of(&state)}));
-        } else if state.notes.iter().any(|note| note.wakes) {
+        } else if !self.headless && state.notes.iter().any(|note| note.wakes) {
             self.start(&mut state, None);
         }
     }
@@ -1585,7 +1587,7 @@ impl Stage for Session {
             let returned = self.returned.notified();
             tokio::pin!(returned);
             returned.as_mut().enable();
-            {
+            let left = {
                 let state = self.open_turn();
                 if state.notes.iter().any(|note| note.wakes) {
                     return true;
@@ -1594,8 +1596,17 @@ impl Stage for Session {
                 if !self.headless || state.background.is_empty() {
                     return false;
                 }
+                let last_answer = state.limits.deadlines().map(|(last, _)| last);
+                last_answer.map(|last| (last - now_ms()).max(0) as u64)
+            };
+            let time = std::time::Duration::from_millis(left.unwrap_or(0));
+            tokio::select! {
+                () = returned => {}
+                () = tokio::time::sleep(time), if left.is_some() => {
+                    let text = "The time is nearly up. The background tasks have not come back, and their reports will not be waited for.";
+                    self.tell(text.to_owned(), None);
+                }
             }
-            returned.await;
         }
     }
 }

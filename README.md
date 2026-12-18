@@ -161,8 +161,12 @@ refused and the agent is told why: allow what the task needs with `--allowedTool
 `--max-turns`, `--max-cost-usd` and `--timeout 10m` bound the run. The agent knows of the last two, and is
 asked for its answer shortly before one is reached.
 
+The answer waits for the subagents the agent left working in the background, and has their reports.
+Commands it left running in the background are stopped with the run and named in the result.
+
 `--input-format stream-json` takes one message a line on stdin,
-`{"type":"user","message":{"role":"user","content":"…"}}`, and runs a turn for each.
+`{"type":"user","message":{"role":"user","content":"…"}}`, and runs a turn for each. Commands in the
+background go on from one to the next there.
 
 `--output-format`:
 
@@ -177,7 +181,8 @@ asked for its answer shortly before one is reached.
 A `result` carries `subtype` (`success`, `error`, `unauthorized`, `unreachable`, `waiting_for_operator`,
 `timeout`, `limit`, `interrupted`, `usage`), `is_error`, `result` (the answer), `session_id`, `run_id`,
 `exit_code`, `duration_ms`, `tool_calls` and, on failure, `error`. On this machine also `num_turns` (model
-requests), `total_cost_usd` (left out when a price is not known), `usage` and `permission_denials`.
+requests), `total_cost_usd` (left out when a price is not known), `usage`, `permission_denials` and
+`background_commands`: what still ran, each with its `id`, `command` and `state`, `stopped` or `running`.
 
 ### Exit codes
 
