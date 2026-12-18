@@ -125,7 +125,7 @@ The same model (Claude Sonnet 5.5, medium effort) in five agents, on 28 tasks of
 </picture>
 
 `dae` solves as many as Claude Code for about a quarter less, and was the quickest on average. Pi and OpenCode cost
-the same as `dae`, within chance. On 15 harder tasks the order was the same and nobody solved half. [How it was measured, what it does not show, and every task](docs/benchmark.md).
+the same as `dae`, within chance. On 15 harder tasks `dae` and Pi were the cheapest again, and nobody solved half. [How it was measured, what it does not show, and every task](docs/benchmark.md).
 
 ## Safety
 

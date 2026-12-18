@@ -45,8 +45,8 @@ each was tried twice by each agent.
 
 - **The agents solve the same tasks.** Five were solved by everybody every time and eight by nobody. The whole
   difference between 11 and 13 is one task, `video-processing`, so it says nothing about which agent is better.
-- **The order of the costs is that of the short tasks.** `dae` and Pi are level again, Claude Code costs a quarter more
-  for a task, Ouroboros twice as much.
+- **`dae` and Pi are the cheapest again**, and level. For a task OpenCode costs a fifth more than `dae`, Claude Code a
+  quarter more, Ouroboros twice as much.
 - Hard does not mean long here: half of the tries were over in about a minute, also where the task allows hours.
   In all but two of the 150 the agent ended by itself.
 - `dae` loses money on commands that run for more than five minutes. The provider's cache is gone by then, and the
