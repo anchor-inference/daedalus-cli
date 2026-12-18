@@ -127,8 +127,11 @@ func TestWhatOneConversationLearnsTheNextKnows(t *testing.T) {
 
 func TestMemorySwitchedOffIsNotThere(t *testing.T) {
 	o := equipped(t)
-	if err := (feature.Config{Dir: o.ConfigDir}).Set("memory", "enabled", false); err != nil {
-		t.Fatal(err)
+	// With no tool but those in the list, a conversation has no way to one that comes later.
+	for _, id := range []string{"memory", "services", "schedules"} {
+		if err := (feature.Config{Dir: o.ConfigDir}).Set(id, feature.Enabled, false); err != nil {
+			t.Fatal(err)
+		}
 	}
 	p, _ := start(t, o, m{"replies": m{"main": []m{says("Hello.")}}}, tui.StartRequest{})
 	p.send("Hi")
