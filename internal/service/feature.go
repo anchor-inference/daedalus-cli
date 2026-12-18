@@ -12,7 +12,7 @@ import (
 )
 
 // ID is the service among the features.
-const ID = "service"
+const ID = feature.Service
 
 // autostartKey is the setting that keeps the service across logins.
 const autostartKey = "autostart"

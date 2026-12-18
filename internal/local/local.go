@@ -19,9 +19,11 @@ import (
 
 	"github.com/anchor-inference/daedalus-cli/internal/auth"
 	"github.com/anchor-inference/daedalus-cli/internal/chatgpt"
+	"github.com/anchor-inference/daedalus-cli/internal/components"
 	"github.com/anchor-inference/daedalus-cli/internal/config"
 	"github.com/anchor-inference/daedalus-cli/internal/engine"
 	"github.com/anchor-inference/daedalus-cli/internal/feature"
+	"github.com/anchor-inference/daedalus-cli/internal/feature/installs"
 	"github.com/anchor-inference/daedalus-cli/internal/hands"
 	"github.com/anchor-inference/daedalus-cli/internal/permission"
 	"github.com/anchor-inference/daedalus-cli/internal/settings"
@@ -71,6 +73,8 @@ type Options struct {
 
 	// Features are the components whose tools this conversation has.
 	Features []feature.Feature
+	// Installs are the installations of components; nil where there are none.
+	Installs *installs.Installs
 	Tether   *tether.Tether
 	Log      *slog.Logger
 	// EnginePath and EngineArgs are for tests; empty finds the engine.
@@ -89,6 +93,7 @@ type Backend struct {
 	policy   *permission.Policy
 	hands    *hands.Hands
 	tools    *toolset
+	keeper   *components.Keeper
 	temp     string
 	pump     *pump
 
@@ -127,6 +132,8 @@ type Backend struct {
 	// opened is closed once the first session is open, done once this is closed: the screen asks for
 	// commands and servers while the session is still being opened.
 	opened, done chan struct{}
+	// installing makes the watcher of the installations look at once.
+	installing chan struct{}
 	// shut says why no session could be opened yet, so that nobody goes on waiting for one.
 	shut error
 }
@@ -145,7 +152,7 @@ func New(opt Options) (*Backend, error) {
 	}
 	opt.Cwd = permission.Real(opt.Cwd)
 	b := &Backend{opt: opt, pump: newPump(), asking: make(chan struct{}, 1), stream: map[string]bool{},
-		pending: map[string]*ask{}, calls: map[string]permission.Call{}, once: map[string]int{}, jobOf: map[string]string{}, opened: make(chan struct{}), done: make(chan struct{})}
+		pending: map[string]*ask{}, calls: map[string]permission.Call{}, once: map[string]int{}, jobOf: map[string]string{}, opened: make(chan struct{}), done: make(chan struct{}), installing: make(chan struct{}, 1)}
 	b.places = settings.Places{Cwd: opt.Cwd, ConfigDir: opt.ConfigDir, Home: opt.Home, Trusted: opt.Trusted, Extra: opt.Settings}
 	b.settings = settings.Load(b.places)
 	b.chatgpt = newSignIn(opt.Store, opt.State, opt.ConfigDir, opt.Version)
@@ -220,6 +227,10 @@ func New(opt Options) (*Backend, error) {
 		b.emit(tui.Notice{Level: tui.NoticeWarning, Text: n})
 	}
 	go b.keepSignedIn()
+	b.keeper = components.New(opt.Features, feature.Config{Dir: opt.ConfigDir}, opt.Installs)
+	if opt.Installs != nil && !opt.Headless {
+		go b.watchInstalls(opt.Installs.All())
+	}
 	return b, nil
 }
 

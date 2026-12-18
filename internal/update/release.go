@@ -1,20 +1,16 @@
 package update
 
 import (
-	"archive/tar"
-	"archive/zip"
 	"bytes"
-	"compress/gzip"
-	"context"
 	"crypto/ed25519"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/anchor-inference/daedalus-cli/internal/fetch"
 )
 
 // releaseKey is the project's public release key, the same line scripts/install.sh carries. The
@@ -68,20 +64,6 @@ func listed(sums []byte, name string) string {
 	return ""
 }
 
-// file downloads url to a path and gives its SHA-256.
-func (s *Source) file(ctx context.Context, url, to string) (string, error) {
-	body, err := s.get(ctx, url)
-	if err != nil {
-		return "", err
-	}
-	defer body.Close()
-	sum := sha256.New()
-	if err := write(to, io.TeeReader(body, sum), 0o600); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(sum.Sum(nil)), nil
-}
-
 func write(path string, from io.Reader, mode os.FileMode) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 	if err != nil {
@@ -102,50 +84,14 @@ func unpack(archive, dir string) error {
 		delete(wanted, name)
 		return write(filepath.Join(dir, name), from, 0o755)
 	}
-	if strings.HasSuffix(archive, ".zip") {
-		z, err := zip.OpenReader(archive)
-		if err != nil {
-			return err
+	err := fetch.Entries(archive, func(e fetch.Entry) error {
+		if !wanted[e.Name] || !e.Mode.IsRegular() || e.Hard {
+			return nil
 		}
-		defer z.Close()
-		for _, f := range z.File {
-			if !wanted[f.Name] || !f.Mode().IsRegular() {
-				continue
-			}
-			r, err := f.Open()
-			if err != nil {
-				return err
-			}
-			err = take(f.Name, r)
-			_ = r.Close()
-			if err != nil {
-				return err
-			}
-		}
-	} else {
-		f, err := os.Open(archive)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		z, err := gzip.NewReader(f)
-		if err != nil {
-			return err
-		}
-		for t := tar.NewReader(z); ; {
-			h, err := t.Next()
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			if err != nil {
-				return err
-			}
-			if wanted[h.Name] && h.Typeflag == tar.TypeReg {
-				if err := take(h.Name, t); err != nil {
-					return err
-				}
-			}
-		}
+		return take(e.Name, e.Body)
+	}, nil)
+	if err != nil {
+		return err
 	}
 	if len(wanted) > 0 {
 		return errors.New("it does not hold both programs")

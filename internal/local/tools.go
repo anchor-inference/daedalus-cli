@@ -78,6 +78,21 @@ func (t *toolset) of(name string) feature.Toolbox {
 	return t.by[name]
 }
 
+// drop ends the toolbox of one component; the next refresh makes it again if it is still there.
+func (t *toolset) drop(id string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	box := t.boxes[id]
+	if box == nil {
+		return
+	}
+	for _, s := range box.Specs() {
+		delete(t.by, s.Name)
+	}
+	delete(t.boxes, id)
+	box.Close()
+}
+
 func (t *toolset) close() {
 	t.mu.Lock()
 	boxes := t.boxes

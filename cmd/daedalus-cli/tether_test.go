@@ -4,6 +4,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/anchor-inference/daedalus-cli/internal/feature/featuretest"
 	"github.com/anchor-inference/daedalus-cli/internal/tether"
 )
 
@@ -15,6 +16,10 @@ func TestMain(m *testing.M) {
 	}
 	// And the background service, which the terminal starts from the program it is.
 	if len(os.Args) == 3 && os.Args[1] == "service" && os.Args[2] == "run" {
+		os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	if os.Getenv(featuretest.Variable) != "" {
+		fakeComponents() // the installer a test has started
 		os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	os.Exit(m.Run())
