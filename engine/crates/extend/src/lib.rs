@@ -25,7 +25,7 @@ mod switches;
 mod testing;
 mod web;
 
-pub use agents::{AgentDefinition, covers};
+pub use agents::{AgentDefinition, AgentMode, covers};
 pub use config::{Compaction, Config, Permissions};
 pub use hooks::{
     Event, HookEvent, HookInfo, HookTable, Hooks, Moment, Outcome, Permission, Report, Went,

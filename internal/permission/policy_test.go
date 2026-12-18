@@ -112,6 +112,35 @@ func TestCommandsByMode(t *testing.T) {
 	}
 }
 
+func TestASubagentsModeOnlyTakesAway(t *testing.T) {
+	w := newWorld(t)
+	edit := Call{Tool: "Edit", Writes: []string{filepath.Join(w.cwd, "a.go")}}
+	run := Call{Tool: "Bash", Command: "npm test"}
+	for _, c := range []struct {
+		session, agent Mode
+		edit, run      string
+	}{
+		{Auto, Auto, "allow", "allow"},
+		{Auto, Ask, "ask", "ask"},
+		{Auto, AcceptEdits, "allow", "ask"},
+		{Auto, Plan, "deny", "ask"},
+		{Ask, AcceptEdits, "ask", "ask"},
+		{Plan, AcceptEdits, "deny", "ask"},
+		{Bypass, Ask, "allow", "allow"},
+		{Bypass, Plan, "deny", "ask"},
+	} {
+		for _, one := range []struct {
+			call Call
+			want string
+		}{{edit, c.edit}, {run, c.run}} {
+			one.call.Limit = c.agent
+			if got := answers[w.policy(c.session).Judge(one.call).Action]; got != one.want {
+				t.Errorf("%s by an agent in %s of a session in %s: %s, not %s", one.call.Tool, c.agent, c.session, got, one.want)
+			}
+		}
+	}
+}
+
 func TestBashRules(t *testing.T) {
 	w := newWorld(t)
 	cases := []struct {

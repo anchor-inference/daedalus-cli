@@ -6,6 +6,59 @@ use crate::frontmatter::{self, Document};
 use crate::hooks::HookTable;
 use crate::roots::{Notice, Reader, Roots, Scope, Unread, files_below, folders};
 
+/// How little a subagent may do without a question, the least first. A definition can only take away
+/// from what the session has: one that came with a repository must not open what the person did not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AgentMode {
+    Plan,
+    Ask,
+    AcceptEdits,
+}
+
+impl AgentMode {
+    /// `None` for `auto`, which is no limit. The error says why a word is not used.
+    fn parse(text: &str) -> Result<Option<Self>, String> {
+        Ok(match text {
+            "plan" => Some(Self::Plan),
+            "default" | "manual" | "ask" => Some(Self::Ask),
+            "acceptEdits" | "accept-edits" => Some(Self::AcceptEdits),
+            "auto" => None,
+            "bypassPermissions" | "bypass" => {
+                return Err(format!(
+                    "has the `permissionMode` {text}, which only the person can give at the start: \
+                     it works in the session's mode"
+                ));
+            }
+            _ => {
+                return Err(format!(
+                    "has the `permissionMode` {text}, which is none of plan, default and \
+                     acceptEdits: it works in the session's mode"
+                ));
+            }
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Plan => "plan",
+            Self::Ask => "ask",
+            Self::AcceptEdits => "accept-edits",
+        }
+    }
+
+    /// The guard that holds for an agent of this mode in a session with `guard`. Where the person
+    /// wants no questions at all, a definition does not bring them back; one that only plans still
+    /// only plans.
+    pub fn within(self, guard: &str) -> &str {
+        match (self, guard) {
+            (_, "plan") => guard,
+            (Self::Plan, _) => self.name(),
+            (_, "ask" | "bypass") => guard,
+            _ => self.name(),
+        }
+    }
+}
+
 /// A kind of subagent the main one can start.
 #[derive(Clone)]
 pub struct AgentDefinition {
@@ -24,8 +77,7 @@ pub struct AgentDefinition {
     pub background: bool,
     /// It starts without the instruction files.
     pub omit_instructions: bool,
-    /// Only for a folder that is trusted.
-    pub permission_mode: Option<String>,
+    pub permission_mode: Option<AgentMode>,
     pub color: Option<String>,
     /// Called while it runs, next to the session's: see [`crate::Hooks::with`].
     pub hooks: HookTable,
@@ -203,6 +255,14 @@ fn read(
         _ => HookTable::default(),
     };
     let list = |name: &str| document.list(name, frontmatter::tools);
+    let mode = document.text("permissionMode");
+    let permission_mode = match mode.map_or(Ok(None), |mode| AgentMode::parse(&mode)) {
+        Ok(mode) => mode,
+        Err(why) => {
+            notices.push(Notice::new(path, None, why));
+            None
+        }
+    };
     Ok(AgentDefinition {
         name,
         description,
@@ -214,7 +274,7 @@ fn read(
         skills: list("skills").unwrap_or_default(),
         background: document.flag("background").unwrap_or(false),
         omit_instructions: document.flag("omitClaudeMd").unwrap_or(false),
-        permission_mode: document.text("permissionMode").filter(|_| trusted),
+        permission_mode,
         color: document.text("color"),
         hooks,
         prompt: document.body.trim().to_owned(),
@@ -279,8 +339,46 @@ mod tests {
         }
         assert_eq!(notices.len(), 1, "the file that is no agent is named");
         let (agents, _) = load_all(&folder, false);
-        assert_eq!(agents[2].permission_mode, None);
+        assert_eq!(agents[2].permission_mode, Some(AgentMode::Plan));
         assert!(agents[2].hooks.is_empty());
+    }
+
+    #[test]
+    fn a_mode_only_takes_away() {
+        let folder = Folder::new();
+        for mode in [
+            "default",
+            "acceptEdits",
+            "bypassPermissions",
+            "dontAsk",
+            "auto",
+        ] {
+            folder.write(
+                &format!("repo/.claude/agents/{mode}.md"),
+                &format!("---\nname: {mode}\ndescription: it\npermissionMode: {mode}\n---\nWork."),
+            );
+        }
+        let (agents, notices) = load_all(&folder, true);
+        let mode = |name: &str| {
+            let agent = agents.iter().find(|agent| agent.name == name);
+            agent.unwrap().permission_mode
+        };
+        assert_eq!(mode("default"), Some(AgentMode::Ask));
+        assert_eq!(mode("acceptEdits"), Some(AgentMode::AcceptEdits));
+        for unlimited in ["bypassPermissions", "dontAsk", "auto"] {
+            assert_eq!(mode(unlimited), None);
+        }
+        assert_eq!(notices.len(), 2);
+        for (mode, guard, holds) in [
+            (AgentMode::Plan, "bypass", "plan"),
+            (AgentMode::Ask, "auto", "ask"),
+            (AgentMode::Ask, "plan", "plan"),
+            (AgentMode::Ask, "bypass", "bypass"),
+            (AgentMode::AcceptEdits, "ask", "ask"),
+            (AgentMode::AcceptEdits, "auto", "accept-edits"),
+        ] {
+            assert_eq!(mode.within(guard), holds, "{mode:?} in {guard}");
+        }
     }
 
     #[test]

@@ -874,7 +874,7 @@ impl Session {
             let what = HookEvent::SessionEnd {
                 reason: reason.to_owned(),
             };
-            self.hook(&self.extensions.hooks(), None, what).await;
+            self.hook(&self.extensions.hooks(), None, None, what).await;
         }
     }
 
@@ -966,6 +966,7 @@ impl Session {
             hooks: self.extensions.hooks(),
             who: None,
             definition: None,
+            mode: None,
             brought: Arc::clone(&self.state.lock().unwrap().brought),
             halted: OnceLock::new(),
             stopped: AtomicUsize::new(0),

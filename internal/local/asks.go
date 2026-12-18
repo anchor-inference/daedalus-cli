@@ -114,7 +114,7 @@ func (b *Backend) toolCall(ctx context.Context, c engine.ToolCall) engine.ToolRe
 			return refusal(err.Error())
 		}
 	}
-	p.Call.Hook, p.Call.Granted = c.Hook, c.Granted
+	p.Call.Hook, p.Call.Granted, p.Call.Limit = c.Hook, c.Granted, limit(c)
 	said := b.permit(ctx, p.Call, question{text: p.Text, description: p.Description, preview: p.Preview})
 	if !said.allowed {
 		return refusal(said.text)
@@ -125,6 +125,7 @@ func (b *Backend) toolCall(ctx context.Context, c engine.ToolCall) engine.ToolRe
 		if p, err = b.hands.Prepare(c.CallID, c.Name, said.input); err != nil {
 			return refusal(err.Error())
 		}
+		p.Call.Limit = limit(c)
 		if v := b.policy.Judge(p.Call); v.Action == permission.Refused {
 			return refusal(v.Reason)
 		}
@@ -157,6 +158,16 @@ func (b *Backend) toolCall(ctx context.Context, c engine.ToolCall) engine.ToolRe
 	return out
 }
 
+// limit is what the definition of the subagent that calls leaves of the session's mode. A word this
+// program does not know leaves the least.
+func limit(c engine.ToolCall) permission.Mode {
+	m, err := permission.ParseMode(c.Mode)
+	if err != nil {
+		return permission.Plan
+	}
+	return m
+}
+
 // permissionRequest decides about a tool the engine runs itself, by the same rules.
 func (b *Backend) permissionRequest(ctx context.Context, r engine.PermissionRequest) engine.PermissionAnswer {
 	text := r.Title
@@ -164,7 +175,7 @@ func (b *Backend) permissionRequest(ctx context.Context, r engine.PermissionRequ
 		input, _ := json.Marshal(r.Input)
 		text = string(input)
 	}
-	said := b.permit(ctx, permission.Call{Tool: r.Name, Input: r.Input, ReadOnly: r.ReadOnly, Hook: r.Hook, Granted: r.Granted}, question{text: text})
+	said := b.permit(ctx, permission.Call{Tool: r.Name, Input: r.Input, ReadOnly: r.ReadOnly, Hook: r.Hook, Granted: r.Granted, Limit: limit(r.ToolCall)}, question{text: text})
 	if !said.allowed {
 		return engine.PermissionAnswer{Decision: "deny", Message: said.text}
 	}
@@ -263,7 +274,7 @@ func (b *Backend) judge(call permission.Call, q question) (word, bool) {
 		return word{allowed: true}, true
 	case permission.Refused:
 		b.refused(call, v.Reason)
-		if b.policy.Mode() != permission.Plan {
+		if b.policy.Mode() != permission.Plan && call.Limit != permission.Plan {
 			b.block(call, q.text, v.Reason)
 		}
 		return word{text: v.Reason}, true

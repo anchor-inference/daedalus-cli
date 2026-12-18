@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use dae_extend::{AgentDefinition, Hooks};
+use dae_extend::{AgentDefinition, AgentMode, Hooks};
 use protocore::contracts::llm::{LLMRequest, LlmError};
 use protocore::contracts::types::{Message, MessageRole};
 use serde_json::Value;
@@ -176,6 +176,8 @@ pub struct Agent {
     /// Id and name, for a subagent.
     pub who: Option<(String, String)>,
     pub definition: Option<AgentDefinition>,
+    /// What its definition leaves it of the session's guard, or that of the agent that sent it out.
+    pub mode: Option<AgentMode>,
     pub brought: Arc<Mutex<Brought>>,
     /// Why a hook ended the turn.
     pub halted: OnceLock<String>,

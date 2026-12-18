@@ -73,6 +73,9 @@ type Call struct {
 	// Hook is "allow" or "ask" when a hook said so, Granted the rules a skill in use brings.
 	Hook    string
 	Granted []string
+	// Limit is the mode the definition of the subagent that calls asks for. It narrows the session's
+	// mode and never widens it; Auto is no limit.
+	Limit Mode
 }
 
 // Verdict is the answer and why.
@@ -193,6 +196,8 @@ type judgement struct {
 	*Policy
 	call  Call
 	rules []Rule
+	// mode is the session's, narrowed for a subagent.
+	mode  Mode
 	reach reach
 }
 
@@ -200,7 +205,26 @@ type judgement struct {
 func (p *Policy) Judge(call Call) Verdict {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.open(call).judge()
+	j := p.open(call)
+	v := j.judge()
+	if v.Action == MustAsk && v.Reason == "" && j.mode != p.mode {
+		v.Reason = "the definition of this subagent has the mode " + j.mode.String()
+	}
+	return v
+}
+
+// narrowed is the stricter of the session's mode and an agent's. Where the person wants no questions
+// at all a definition does not bring them back, and one that only plans still only plans.
+func (m Mode) narrowed(limit Mode) Mode {
+	switch {
+	case limit == Auto || m == Plan:
+		return m
+	case limit == Plan:
+		return Plan
+	case m == Ask || m == Bypass:
+		return m
+	}
+	return limit
 }
 
 // Forbids says why a call may not be made in any mode, or nothing.
@@ -211,7 +235,7 @@ func (p *Policy) Forbids(call Call) string {
 }
 
 func (p *Policy) open(call Call) *judgement {
-	j := judgement{Policy: p, call: call, rules: p.rules}
+	j := judgement{Policy: p, call: call, rules: p.rules, mode: p.mode.narrowed(call.Limit)}
 	for _, text := range call.Granted {
 		if r, ok := Parse(KindAllow, text, ScopeSkill, p.cwd); ok {
 			j.rules = append(slices.Clip(j.rules), r)
@@ -252,6 +276,9 @@ func (j *judgement) judge() Verdict {
 	// that promises to change nothing.
 	planning := j.mode == Plan && !reading
 	if planning && (j.call.Command == "" || len(j.reach.writes) > 0 || j.onlyFiles()) {
+		if j.Policy.mode != Plan {
+			return Verdict{Action: Refused, Reason: "Your definition has the mode plan: you may change nothing. Say in your report what should be changed."}
+		}
 		return Verdict{Action: Refused, Reason: "Plan mode is on: nothing may be changed yet. Go on reading, then propose the plan with ExitPlanMode."}
 	}
 	if r := j.named(KindAsk); r != nil {

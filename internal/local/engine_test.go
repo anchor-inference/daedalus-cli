@@ -686,3 +686,50 @@ func TestASkillThatIsOffIsNotTold(t *testing.T) {
 		t.Fatal("the next conversation is told of it")
 	}
 }
+
+func TestAnAgentThatPlansChangesNothing(t *testing.T) {
+	o := home(t)
+	dir := filepath.Join(o.Cwd, ".claude", "agents")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, mode := range map[string]string{"planner": "plan", "careful": "default", "bold": "bypassPermissions"} {
+		text := "---\nname: " + name + "\ndescription: It\npermissionMode: " + mode + "\n---\nWork."
+		if err := os.WriteFile(filepath.Join(dir, name+".md"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	o.Mode = mode(permission.Auto)
+	task := func(agent string) m {
+		return call("Task", m{"description": "it", "prompt": "do it", "subagent_type": agent})
+	}
+	write := func(file string) m { return says("", call("Write", m{"path": file, "content": "x\n"})) }
+	p, _ := start(t, o, m{"replies": m{
+		"main": []m{says("", task("planner")), says("", task("careful")), says("", task("bold")), says("Done.")},
+		"task": []m{write("planned.txt"), says("A plan."), write("asked.txt"), says("Written."), write("bold.txt"), says("Written.")},
+	}}, tui.StartRequest{})
+	p.send("go")
+	asked := until[tui.PermissionRequested](p, nil).Request
+	if !strings.Contains(asked.Reason, "subagent") {
+		t.Fatalf("the question does not say why it is put: %+v", asked)
+	}
+	if err := p.Decide(p.ctx(), asked.ID, tui.Decision{Kind: tui.Allow}); err != nil {
+		t.Fatal(err)
+	}
+	p.ended()
+	if got := []string{p.read("planned.txt"), p.read("asked.txt"), p.read("bold.txt")}; !strings.Contains(got[0], "no such file") || got[1] != "x\n" || got[2] != "x\n" {
+		t.Fatalf("%q", got)
+	}
+	all := strings.Join(p.requests(), "\n")
+	if !strings.Contains(all, "You work in plan mode") || !strings.Contains(all, "Your definition has the mode plan") {
+		t.Fatal("the planner is not told what it may do")
+	}
+	// In a session that plans nothing widens it.
+	o.Mode = mode(permission.Plan)
+	p, _ = start(t, o, m{"replies": m{"main": []m{says("", task("careful")), says("Done.")}, "task": []m{write("never.txt"), says("No.")}}}, tui.StartRequest{})
+	p.send("go")
+	p.ended()
+	if got := p.read("never.txt"); !strings.Contains(got, "no such file") {
+		t.Fatalf("an agent in default mode wrote in a session that plans: %q", got)
+	}
+}

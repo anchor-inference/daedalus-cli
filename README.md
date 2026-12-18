@@ -41,7 +41,8 @@ out. `-p` never asks; it goes on without them and says so.
 
 Shift+Tab goes through the modes, `--permission-mode` starts in one, and `permissions.default_mode` in
 the settings makes it yours. A mode changes when you say so, and never what the agent is told or able
-to do, except that plan mode is announced to it.
+to do, except that plan mode is announced to it. A subagent's definition may name a `permissionMode`
+(`plan`, `default`, `acceptEdits`), which narrows the mode for that subagent and never widens it.
 
 | Mode | What runs without asking |
 |---|---|
