@@ -41,7 +41,8 @@ var builtins = []Command{
 	{Name: "memory", Description: "See and edit the files of instructions and memory"},
 	{Name: "mcp", Description: "Look after the MCP servers"},
 	{Name: "agents", Description: "See the agents a task can be given to"},
-	{Name: "skills", Description: "See the skills, and switch them off and on"},
+	{Name: "skills", Description: "See the skills, switch them off and on, install and update them"},
+	{Name: "packages", Description: "Look after the packages of skills, agents, commands, hooks and MCP servers"},
 	{Name: "hooks", Description: "See the hooks"},
 	{Name: "add-dir", Description: "Let the agent work in another folder too", Args: "<folder>"},
 	{Name: "export", Description: "Save or copy the conversation as Markdown", Args: "[file]"},
@@ -75,6 +76,8 @@ func (m *Model) offered(name string) bool {
 		_, has = m.backend.(AgentLister)
 	case "hooks":
 		_, has = m.backend.(HookLister)
+	case "packages":
+		_, has = m.backend.(Extender)
 	case "permissions", "add-dir":
 		_, has = m.backend.(RuleKeeper)
 	case "rename":
@@ -223,6 +226,8 @@ func (m *Model) runSlash(line string) tea.Cmd {
 		return m.openAgents()
 	case "skills":
 		return m.openSkills()
+	case "packages":
+		return m.openPackages()
 	case "hooks":
 		return m.openHooks()
 	case "add-dir":

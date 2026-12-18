@@ -1,0 +1,34 @@
+╭─ Daedalus ───────────────────────────────────────────────────────────────╮
+│                                                                          │
+│   ▚▖ ▟▙ ▗▞   claude-sonnet · medium · http://127.0.0.1:8765              │
+│   ▝▜▛▘▝▜▛▘   /work/project                                               │
+│     ▜▄▄▛     / commands  @ files  ! shell  ? shortcuts                   │
+│                                                                          │
+╰──────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Skills
+
+  A folder, owner/repo at GitHub, or an address: someone/skills/changelog_
+
+  Global
+  ❯ /release-notes  Draft release notes from the commits since the last tag
+
+  Project
+    /review         Review the changes on this branch
+    house-style     How text in this project is written
+
+  From      /home/you/.claude/skills/release-notes/SKILL.md
+
+  enter to look at it · esc to go back

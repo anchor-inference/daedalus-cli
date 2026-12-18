@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -14,6 +12,7 @@ import (
 
 	"github.com/anchor-inference/daedalus-cli/internal/auth"
 	"github.com/anchor-inference/daedalus-cli/internal/chatgpt"
+	"github.com/anchor-inference/daedalus-cli/internal/config"
 	"github.com/anchor-inference/daedalus-cli/internal/settings"
 	"github.com/anchor-inference/daedalus-cli/internal/tui"
 )
@@ -77,7 +76,7 @@ func (s *signIn) token(ctx context.Context) (string, error) {
 	}
 	fresh := func() bool { return time.Until(t.Expires) >= renewBefore }
 	if !fresh() {
-		unlock, err := s.lock(ctx)
+		unlock, err := config.Lock(ctx, filepath.Join(s.dir, "chatgpt.lock"))
 		if err != nil {
 			return t.Access, err
 		}
@@ -101,39 +100,6 @@ func (s *signIn) token(ctx context.Context) (string, error) {
 	s.expires = t.Expires
 	s.mu.Unlock()
 	return t.Access, nil
-}
-
-// stale is the age at which a lock is taken for one that a program left behind when it was killed: a
-// refresh gives up long before.
-const stale = time.Minute
-
-func (s *signIn) lock(ctx context.Context) (func(), error) {
-	path := filepath.Join(s.dir, "chatgpt.lock")
-	for denied := 0; ; {
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if err == nil {
-			_ = f.Close()
-			return func() { _ = os.Remove(path) }, nil
-		}
-		st, statErr := os.Stat(path)
-		switch {
-		case statErr == nil && time.Since(st.ModTime()) > stale:
-			_ = os.Remove(path)
-		case errors.Is(err, os.ErrExist):
-		case runtime.GOOS == "windows" && errors.Is(err, os.ErrPermission) && denied < 25:
-			// Windows refuses a name whose file is just being removed, as it refuses a folder one may not
-			// write to. The first is over in a moment, so five seconds tell them apart.
-			denied++
-		default:
-			// Nothing can be made there, and waiting would not change it.
-			return nil, err
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(200 * time.Millisecond):
-		}
-	}
 }
 
 // end signs out: at OpenAI too, as well as that goes, and then here.

@@ -14,17 +14,17 @@
 
 
 
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Skills
 
-  ❯  type to search
+  Global
+  ❯ /release-notes  Draft release notes from the commits since the last tag                    off
 
-  ❯ /review         Review the changes on this branch                                          off
-    /release-notes  Draft release notes from the commits since the last tag                   user
-    house-style     How text in this project is written                                    project
+  Project
+    /review         Review the changes on this branch
+    house-style     How text in this project is written
 
-  From      /work/project/.claude/skills/review/SKILL.md
-  Off       in this folder: it does not start, and the next conversation is not told of it
+  From      /home/you/.claude/skills/release-notes/SKILL.md
+  Off       everywhere: it does not start, and the next conversation is not told of it
 
-  enter to use one · space to switch on or off · esc to close
+  enter to use · space on or off · i install · u update · d remove · esc to close

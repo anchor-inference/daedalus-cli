@@ -554,3 +554,60 @@ func LongHistory(n int) []Event {
 	}
 	return out
 }
+
+func (f *Fake) Packages(context.Context) ([]PackageInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]PackageInfo(nil), f.packages...), nil
+}
+
+func (f *Fake) EnablePackage(_ context.Context, name string, enabled bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := range f.packages {
+		if f.packages[i].Name == name {
+			f.packages[i].Enabled = enabled
+		}
+	}
+	return nil
+}
+
+func (f *Fake) Offer(_ context.Context, kind Extension, source, name string) (Offer, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if kind == SkillExtension {
+		f.offer = PackageInfo{}
+		return Offer{Name: "changelog", Asks: true, Summary: "changelog: Use when a changelog entry is wanted\n\nFrom: " + source + ", commit 1f0c9d2\nFiles: SKILL.md",
+			Text: "---\nname: changelog\ndescription: Use when a changelog entry is wanted\n---\nRead the commits since the last tag."}, nil
+	}
+	if name == "" {
+		return Offer{Choices: []OfferChoice{{Label: "checks", Detail: "Runs the linters after every edit", Source: source, Name: "checks"}, {Label: "diagrams", Detail: "Draws what the code does", Source: source, Name: "diagrams"}}}, nil
+	}
+	f.offer = PackageInfo{Name: name, Description: "Runs the linters after every edit", Version: "1.2.0 (1f0c9d2)", From: source, Contents: "1 skill, 1 hook", Runs: []string{"hook PostToolUse (Edit): ${CLAUDE_PLUGIN_ROOT}/lint.sh"}, Enabled: true}
+	return Offer{Name: name, Asks: true, Summary: name + " 1.2.0\nRuns the linters after every edit\n\nFrom: " + source + ", commit 1f0c9d2\n\nRuns on your machine, or has rights there, with your account:\n  hook PostToolUse (Edit): ${CLAUDE_PLUGIN_ROOT}/lint.sh"}, nil
+}
+
+func (f *Fake) OfferUpdate(_ context.Context, _ Extension, name string) (Offer, error) {
+	return Offer{Name: name, Nothing: true}, nil
+}
+
+func (f *Fake) TakeOffer(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.offer.Name != "" {
+		f.packages = append(f.packages, f.offer)
+	}
+	return nil
+}
+
+func (f *Fake) Remove(_ context.Context, _ Extension, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := range f.packages {
+		if f.packages[i].Name == name {
+			f.packages = append(f.packages[:i:i], f.packages[i+1:]...)
+			break
+		}
+	}
+	return nil
+}

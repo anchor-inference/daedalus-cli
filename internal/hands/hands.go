@@ -132,8 +132,12 @@ type Prepared struct {
 	// Text is the call in one line or a few, for the prompt; Description the agent's own words.
 	Text        string
 	Description string
+	// First is what has to be allowed before the preview may look, such as a download, and FirstText
+	// that in one line.
+	First     *permission.Call
+	FirstText string
 	// Preview is what it would change, or why it cannot be done. It reads the files, so it is asked for
-	// only once reading them is known to be allowed.
+	// only once reading them is known to be allowed. It may put what it found into Text.
 	Preview func() ([]Change, error)
 	Run     func(ctx context.Context) Result
 }

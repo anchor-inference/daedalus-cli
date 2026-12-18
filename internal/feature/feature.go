@@ -133,6 +133,8 @@ type Session struct {
 	// Tell gives the model a fact the person did not type, such as a wait that ended. It begins a turn
 	// when nothing runs, except in a headless run, which reads it only if it goes on by itself.
 	Tell func(text string)
+	// Reload makes the conversation take up skills and packages that were installed or removed.
+	Reload func(ctx context.Context) error
 	// Notice shows the person a line.
 	Notice func(text string)
 	Log    *slog.Logger

@@ -269,6 +269,7 @@ func TestOtherTools(t *testing.T) {
 	fetch := Call{Tool: "WebFetch", Input: map[string]any{"url": "https://docs.example.com/a"}, ReadOnly: true}
 	mcp := Call{Tool: "mcp__github__create_issue", Input: map[string]any{"title": "x"}}
 	agent := Call{Tool: "Task", Input: map[string]any{"subagent_type": "explore"}, ReadOnly: true}
+	install := Call{Tool: "InstallSkill", Input: map[string]any{}, Confirm: "it brings instructions", Hook: "allow"}
 	cases := []struct {
 		mode  Mode
 		rules []string
@@ -283,6 +284,10 @@ func TestOtherTools(t *testing.T) {
 		{Ask, []string{"allow mcp__git"}, mcp, "ask"},
 		{Ask, []string{"deny mcp__github__create_issue", "allow mcp__github"}, mcp, "deny"},
 		{Auto, []string{"ask mcp__github(title:x)"}, mcp, "ask"},
+		{Auto, []string{"allow InstallSkill"}, install, "ask"},
+		{Bypass, nil, install, "allow"},
+		{Ask, []string{"deny InstallSkill"}, install, "deny"},
+		{Plan, nil, install, "deny"},
 		{Auto, []string{"deny WebFetch(domain:*.example.com)"}, fetch, "deny"},
 		{Auto, []string{"deny WebFetch(domain:example.com)"}, fetch, "allow"},
 		{Auto, []string{"deny Agent(explore)"}, agent, "deny"},
