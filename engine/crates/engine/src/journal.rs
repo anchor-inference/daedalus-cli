@@ -68,25 +68,21 @@ impl Journal {
         options.read(true).append(true);
         let file = options.open(&path).map_err(|error| failed(&path, &error))?;
         hold(&file, &path)?;
-        let mut transcript = Transcript::default();
-        let whole = read(&file, &path, |line| {
-            match serde_json::from_slice::<Record>(line) {
-                Ok(record) => {
-                    transcript.apply(&record);
-                }
-                Err(error) => tracing::warn!(path = %path.display(), %error, "a damaged line"),
-            }
-        })?;
-        if transcript.header.is_none() {
-            let message = format!("{} is not a session file", path.display());
-            return Err(Problem::new(Reason::UnknownSession, message));
-        }
+        let (transcript, whole) = transcript(&file, &path)?;
         file.set_len(whole).map_err(|error| failed(&path, &error))?;
         let journal = Self {
             path,
             file: Some(file),
         };
         Ok((journal, transcript))
+    }
+
+    /// The conversation of session `id` as it stands, without taking the session up: it may be open
+    /// somewhere, and nothing is changed.
+    pub fn look(data_dir: &Path, id: &str) -> Result<Transcript, Problem> {
+        let path = find(data_dir, id)?;
+        let file = File::open(&path).map_err(|error| failed(&path, &error))?;
+        transcript(&file, &path).map(|(transcript, _)| transcript)
     }
 
     /// A copy of session `id` under a new name, written at once.
@@ -134,6 +130,24 @@ impl Journal {
         let (mut journal, _) = Self::resume(data_dir, id)?;
         journal.write(record)
     }
+}
+
+/// The conversation a file holds, and where its last whole line ends.
+fn transcript(file: &File, path: &Path) -> Result<(Transcript, u64), Problem> {
+    let mut transcript = Transcript::default();
+    let whole = read(file, path, |line| {
+        match serde_json::from_slice::<Record>(line) {
+            Ok(record) => {
+                transcript.apply(&record);
+            }
+            Err(error) => tracing::warn!(path = %path.display(), %error, "a damaged line"),
+        }
+    })?;
+    if transcript.header.is_none() {
+        let message = format!("{} is not a session file", path.display());
+        return Err(Problem::new(Reason::UnknownSession, message));
+    }
+    Ok((transcript, whole))
 }
 
 /// Call `take` with every whole line, and give back where the last one ends.

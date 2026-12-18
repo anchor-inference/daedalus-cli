@@ -47,6 +47,7 @@ Errors use JSON-RPC's `error` with a `code`, a `message` a person can read, and 
 | `session.open` | `{cwd, trusted, resume?: <id>, continue?: bool, fork?: bool, model?, effort?, tools: [ToolSpec], append_system_prompt?, headless?, ephemeral?, max_turns?, max_cost_usd?, deadline_ms?}` → `{session: SessionInfo, history: [Event], queue, todos, usage, context}` |
 | `session.close` | `{session_id}` → `{}`: what still runs is interrupted |
 | `session.list` | `{cwd?, query?, limit?}` → `{sessions: [{id, title, cwd, branch, created_at, updated_at, messages, last_prompt, cost_usd}]}`, newest first |
+| `session.history` | `{session_id}` → `{history: [Event]}`: a saved conversation read from its file, for a preview. The session is not opened: no hook and no MCP server starts |
 | `session.rename`, `session.delete` | `{session_id, title}` / `{session_id}` → `{}` |
 | `session.messages` | `{session_id, after?: int}` → `{messages: [Message], next: int}`: the core's message records, for export and for mirroring the conversation in the app |
 | `session.rewind` | `{session_id, prompt_id, summarize?: bool}` → `{session, history}`: cuts the conversation before that prompt; with `summarize` the cut part is replaced by a summary of it |

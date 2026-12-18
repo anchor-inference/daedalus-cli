@@ -361,6 +361,10 @@ fn sessions_are_listed_renamed_forked_rewound_and_cleared() {
         json!({"session_id": fork_id, "title": "Mine"}),
     );
     client.ask("session.close", json!({"session_id": fork_id}));
+    let saved = client.ask("session.history", json!({"session_id": fork_id}));
+    assert_eq!(saved["history"], fork["history"]);
+    let unknown = client.try_ask("session.history", json!({"session_id": "../config"}));
+    assert_eq!(unknown.unwrap_err()["data"]["reason"], "unknown_session");
     let reopened = client.open(json!({"resume": fork_id}));
     assert_eq!(reopened["session"]["title"], "Mine");
     assert_eq!(reopened["history"].as_array().unwrap().len(), 4);
