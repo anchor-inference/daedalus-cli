@@ -127,8 +127,17 @@ pub async fn summarise(
     reason: &str,
 ) -> Result<(), Problem> {
     let history = agent.stage.history();
-    if history.len() < 2 {
-        return Err(Problem::invalid("there is nothing to summarise yet"));
+    let unanswered = history
+        .iter()
+        .rposition(|message| message.role != MessageRole::User)
+        .map_or(0, |last| last + 1);
+    if unanswered == 0 {
+        // All there is has just been said. Nothing can be left out of it.
+        return Err(if reason == "auto" {
+            Problem::new(Reason::ContextTooLong, "the message is too long")
+        } else {
+            Problem::invalid("there is nothing to summarise yet")
+        });
     }
     let offered = definitions(&agent.toolbox, &model.id);
     let before = weight::used(
@@ -151,7 +160,8 @@ pub async fn summarise(
     let from = tail(
         &history,
         tuning::tail_tokens(model.context_window).min(total / 4),
-    );
+    )
+    .min(unanswered);
     let head = Arc::new(head(agent, &history[..from], &summary));
     let fixed = weight::text(&agent.system) + weight::tools(&offered);
     let after = fixed + weight::message(&head) + weight::messages(&history[from..]);

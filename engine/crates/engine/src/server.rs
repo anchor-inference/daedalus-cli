@@ -16,6 +16,7 @@ use crate::journal::{self, Journal};
 use crate::models::{Catalogue, Plain};
 use crate::protocol::{OpenParams, PROTOCOL, Problem, Reason, SendMode, SendParams, params};
 use crate::rpc::{Answer, Peer, Service};
+use crate::script::Scripted;
 use crate::session::Session;
 use crate::transcript::Record;
 
@@ -25,18 +26,22 @@ pub struct Engine {
     pub catalogue: Arc<dyn Catalogue>,
     pub config: Config,
     pub data_dir: PathBuf,
+    script: Option<Arc<Scripted>>,
 }
 
 impl Engine {
     pub async fn extensions(&self, _: &OpenParams) -> Arc<dyn Extensions> {
-        Arc::new(Bare)
+        match &self.script {
+            Some(script) => Arc::clone(script) as Arc<dyn Extensions>,
+            None => Arc::new(Bare),
+        }
     }
 }
 
 pub struct Server {
     peer: Arc<Peer>,
     /// Models from a script instead of the configured ones.
-    script: Option<Arc<dyn Catalogue>>,
+    script: Option<Arc<Scripted>>,
     engine: OnceLock<Arc<Engine>>,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     over: CancellationToken,
@@ -85,11 +90,7 @@ struct Named {
 }
 
 impl Server {
-    pub fn new(
-        peer: Arc<Peer>,
-        script: Option<Arc<dyn Catalogue>>,
-        over: CancellationToken,
-    ) -> Self {
+    pub fn new(peer: Arc<Peer>, script: Option<Arc<Scripted>>, over: CancellationToken) -> Self {
         Self {
             peer,
             script,
@@ -117,8 +118,8 @@ impl Server {
             log_to(path);
         }
         let config = Config::read(&asked.config_dir)?;
-        let catalogue = match &self.script {
-            Some(script) => Arc::clone(script),
+        let catalogue: Arc<dyn Catalogue> = match &self.script {
+            Some(script) => script.clone(),
             None => Arc::new(Plain::new(&config, asked.credentials)),
         };
         let engine = Engine {
@@ -126,6 +127,7 @@ impl Server {
             catalogue,
             config,
             data_dir: asked.data_dir,
+            script: self.script.clone(),
         };
         if self.engine.set(Arc::new(engine)).is_err() {
             return Err(Problem::invalid("already initialized"));

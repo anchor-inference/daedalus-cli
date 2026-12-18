@@ -1231,8 +1231,8 @@ fn model_record(choice: &Choice) -> Record {
     }
 }
 
-/// The model's list: the client's hands as it gave them, then the engine's own, then those of the
-/// extensions that are always there.
+/// The model's list: the client's hands, the engine's own, and those of the extensions that are
+/// always there.
 fn toolbox(
     mut hands: Vec<Arc<dyn Hand>>,
     extensions: &dyn Extensions,
