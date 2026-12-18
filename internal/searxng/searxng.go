@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/anchor-inference/daedalus-cli/internal/feature"
+	"github.com/anchor-inference/daedalus-cli/internal/fetch"
 )
 
 // SearXNG publishes no releases: a commit of its repository is its version. With another commit the
@@ -30,7 +31,13 @@ const (
 	version = "2026.9.8+3fdc6d753"
 	archive = "https://github.com/searxng/searxng/archive/" + commit + ".tar.gz"
 	digest  = "99656d7b2b72b97c716b0d43f83536183dc8cec94aeb6dbda604c5d4f0b672e0"
+	// size is about what the archive and the packages weigh together.
+	size = 38 << 20
 )
+
+// source is the archive. A variable for the tests. GitHub packs it when it is asked for and does not say
+// how long it is.
+var source = fetch.File{URL: archive, SHA256: digest}
 
 var (
 	//go:embed files/requirements.txt
@@ -61,9 +68,6 @@ func (f *Feature) Info() feature.Info {
 	}
 }
 
-// size is about what the archive and the packages weigh together.
-const size = 36 << 20
-
 // mark is what the installation writes last: the engine takes SearXNG for installed when it is there.
 type mark struct {
 	Version string `json:"version"`
@@ -85,7 +89,7 @@ func (f *Feature) State(ctx context.Context) feature.State {
 		return feature.State{Condition: feature.Broken, Text: "The Python it was installed with is gone. Install it again."}
 	}
 	if m.Version != version {
-		return feature.State{Condition: feature.Ready, Text: fmt.Sprintf("version %s; install it again for %s", m.Version, version)}
+		return feature.State{Condition: feature.Ready, Text: fmt.Sprintf("version %s; remove it and install it again for %s", m.Version, version)}
 	}
 	return feature.State{Condition: feature.Ready, Text: "version " + version + ", starts with the first search"}
 }
@@ -104,7 +108,8 @@ func (f *Feature) Install(ctx context.Context, report func(feature.Progress)) er
 	if err != nil {
 		return err
 	}
-	if err := f.Remove(ctx); err != nil {
+	// What was downloaded of the archive stays, so that another try goes on from there.
+	if err := f.clear(ctx, "src", "venv", "download"); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(f.dir, 0o700); err != nil {
@@ -112,12 +117,15 @@ func (f *Feature) Install(ctx context.Context, report func(feature.Progress)) er
 	}
 	const step = "Downloading SearXNG"
 	report(feature.Progress{Step: step})
-	unpacked := f.path("download")
-	err = fetch(ctx, archive, digest, unpacked, func(done, total int64) {
+	packed, unpacked := f.path("searxng.tar.gz"), f.path("download")
+	err = source.Get(ctx, packed, func(done, total int64) {
 		report(feature.Progress{Step: step, Done: done, Total: total})
 	})
 	if err != nil {
 		return fmt.Errorf("SearXNG could not be downloaded: %w", err)
+	}
+	if err := fetch.Unpack(ctx, packed, unpacked, nil); err != nil {
+		return err
 	}
 	// The program and its licence; the rest is documentation and tools for its developers.
 	top := filepath.Join(unpacked, "searxng-"+commit)
@@ -129,7 +137,7 @@ func (f *Feature) Install(ctx context.Context, report func(feature.Progress)) er
 			return err
 		}
 	}
-	if err := os.RemoveAll(unpacked); err != nil {
+	if err := errors.Join(os.RemoveAll(unpacked), os.Remove(packed)); err != nil {
 		return err
 	}
 	for name, text := range map[string][]byte{
@@ -180,14 +188,20 @@ GIT_URL = "https://github.com/searxng/searxng"
 GIT_BRANCH = "` + commit + `"
 `
 
-// Remove takes it away, the mark first: what is half gone must not look as if it were there.
-func (f *Feature) Remove(ctx context.Context) error {
+// Remove takes it away.
+func (f *Feature) Remove(ctx context.Context) error { return f.clear(ctx, "") }
+
+// clear ends the instance and deletes these parts, the mark first: what is half gone must not look as if
+// it were there.
+func (f *Feature) clear(ctx context.Context, parts ...string) error {
 	if err := os.Remove(f.path("installed.json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	f.stop(ctx)
-	if err := os.RemoveAll(f.dir); err != nil {
-		return fmt.Errorf("a part of it could not be removed, try again in a moment: %w", err)
+	for _, part := range parts {
+		if err := os.RemoveAll(f.path(part)); err != nil {
+			return fmt.Errorf("a part of it could not be removed, try again in a moment: %w", err)
+		}
 	}
 	return nil
 }

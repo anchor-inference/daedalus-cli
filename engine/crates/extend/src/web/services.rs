@@ -684,7 +684,10 @@ fn plain(text: &str) -> String {
     ] {
         out = out.replace(escape, letter);
     }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
+    // Whoever wrote the page may have put in what moves the cursor of a terminal.
+    let words = out.split(|it: char| it.is_whitespace() || it.is_control());
+    let words = words.filter(|word| !word.is_empty());
+    words.collect::<Vec<_>>().join(" ")
 }
 
 /// How old a result may be.
@@ -782,7 +785,7 @@ mod tests {
         assert_eq!(found.date, date);
     }
 
-    const TEXT: &str = "some <b>text</b> &amp; more";
+    const TEXT: &str = "some <b>text</b> \u{1b}&amp; more";
     const URL: &str = "https://a.example/x";
 
     #[tokio::test]

@@ -98,8 +98,9 @@ os.environ["SEARXNG_SECRET"] = secrets.token_hex(32)
 from searx.webapp import app  # noqa: E402
 from werkzeug.serving import make_server  # noqa: E402
 
-# The log of the requests would keep what the person searched for.
-logging.getLogger("werkzeug").setLevel(logging.ERROR)
+# Both name the address of every request, and with it what the person searched for.
+for name in ("werkzeug", "searx.network"):
+    logging.getLogger(name).setLevel(logging.ERROR)
 
 server = make_server("127.0.0.1", 0, app, threaded=True)
 with lock:

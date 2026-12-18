@@ -1,0 +1,34 @@
+╭─ Daedalus ───────────────────────────────────────────────────────────────╮
+│                                                                          │
+│   ▚▖ ▟▙ ▗▞   claude-sonnet · medium · http://127.0.0.1:8765              │
+│   ▝▜▛▘▝▜▛▘   /work/project                                               │
+│     ▜▄▄▛     / commands  @ files  ! shell  ? shortcuts                   │
+│                                                                          │
+╰──────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Try a search
+
+  ❯ sqlite wal
+    Pages from any time
+
+  Exa has reached its limit (429): Too many requests this minute
+  Brave Search answered in 0.6 s with 2 results
+
+  Write-Ahead Logging  2026-08-25
+  https://www.sqlite.org/wal.html
+  The default method by which SQLite implements atomic commit and rollback is a rollback journal.
+
+  Checkpoint a database
+  https://www.sqlite.org/c3ref/wal_checkpoint_v2.html
+  Checkpoint as many frames as possible without waiting for any database readers.
+
+  enter to search · tab for the time · esc to go back
