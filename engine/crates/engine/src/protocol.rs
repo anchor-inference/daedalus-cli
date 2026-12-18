@@ -129,6 +129,10 @@ pub struct ToolSpec {
     /// The model families it is offered to; all of them when absent.
     #[serde(default)]
     pub families: Option<Vec<String>>,
+    /// Kept out of the model's list: announced by the first line of its description, and called
+    /// through `CallTool`.
+    #[serde(default)]
+    pub deferred: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

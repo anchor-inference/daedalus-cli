@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{Client, assert_begins_with, check};
+use common::{Client, assert_begins_with, check, tools};
 use serde_json::{Value, json};
 
 fn misses(client: &Client) -> Vec<Value> {
@@ -248,4 +248,56 @@ fn the_beginning_of_every_conversation_is_small() {
         messages < 2_000,
         "the system prompt takes about {messages} tokens"
     );
+}
+
+#[test]
+fn the_clients_tools_outside_the_list_come_and_go_without_touching_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let call = |name: &str| {
+        json!({"tools": [{"name": "CallTool", "input":
+        {"name": name, "arguments": {"path": "x"}}}]})
+    };
+    let script = json!({"replies": {"main": [
+        call("Verify"), {"text": "Checked."}, call("Browse"), {"text": "Seen."}, call("Verify"), {"text": "Gone."},
+    ]}});
+    let aside = |name: &str, about: &str| {
+        json!({"name": name, "description": about, "deferred": true,
+            "input_schema": {"properties": {"path": {"type": "string"}}}})
+    };
+    let mut tools = tools();
+    let offered = tools.as_array_mut().unwrap();
+    offered.push(aside("Verify", "Check a claim.\nAt length."));
+    let mut client = Client::start(dir.path(), script);
+    let opened = client.open(json!({"tools": tools}));
+    let id = opened["session"]["id"].as_str().unwrap().to_owned();
+    client.turn(&id, "Check it");
+    let first = client.requests("main")[0].clone();
+    let names: Vec<&str> = first["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    assert!(
+        names.contains(&"CallTool") && !names.contains(&"Verify"),
+        "{names:?}"
+    );
+    let told = first["messages"].to_string();
+    assert!(
+        told.contains("- Verify: Check a claim.") && !told.contains("At length."),
+        "{told}"
+    );
+    assert_eq!(client.calls[0]["params"]["name"], "Verify");
+
+    // One was installed and the other switched off.
+    let now = json!([aside("Browse", "Open a page.")]);
+    client.ask("session.set_tools", json!({"session_id": id, "tools": now}));
+    client.turn(&id, "Look at it");
+    assert_eq!(client.calls[1]["params"]["name"], "Browse");
+    client.turn(&id, "And again");
+    assert_eq!(client.calls.len(), 2);
+    let last = client.requests("main").pop().unwrap()["messages"].to_string();
+    assert!(last.contains("There is no such tool"), "{last}");
+    assert!(check(&client) >= 6);
+    assert_eq!(misses(&client), Vec::<Value>::new());
 }

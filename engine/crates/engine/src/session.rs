@@ -26,13 +26,13 @@ use crate::models::Catalogue;
 use crate::prompt::{self, SystemPrompt};
 use crate::protocol::{
     Attachment, Event, Image, OpenParams, Problem, Reason, SendMode, SendParams, SessionInfo, Todo,
-    TodoStatus, now_ms,
+    TodoStatus, ToolSpec, now_ms,
 };
 use crate::server::Engine;
 use crate::shape::Shape;
 use crate::side;
 use crate::tools::ask::AskUser;
-use crate::tools::call_tool::CallTool;
+use crate::tools::call_tool::{self, CallTool};
 use crate::tools::task::{self, Task};
 use crate::tools::todo::{self, TodoWrite};
 use crate::tools::{ExtensionTool, Hand, Toolbox};
@@ -121,6 +121,19 @@ struct State {
     background: HashMap<String, CancellationToken>,
 }
 
+/// The client's tools outside the list. They may change while the conversation goes on.
+struct Aside {
+    specs: Vec<ToolSpec>,
+    hands: Vec<Arc<dyn Hand>>,
+}
+
+impl Aside {
+    fn new(specs: Vec<ToolSpec>) -> Result<Self, Problem> {
+        let hands = Toolbox::client(specs.clone())?;
+        Ok(Self { specs, hands })
+    }
+}
+
 pub struct Session {
     pub id: String,
     pub cwd: String,
@@ -142,6 +155,8 @@ pub struct Session {
     pub shape: Option<Shape>,
     /// The client's tools and the engine's own: the list without the extensions'.
     hands: Vec<Arc<dyn Hand>>,
+    /// The client's tools outside the list.
+    aside: Mutex<Aside>,
     toolbox: Mutex<Toolbox>,
     /// The list is settled before the first request and holds still from then on.
     settled: Once,
@@ -187,13 +202,18 @@ impl Session {
         let catalogue = engine.catalogue_for(&config.providers);
         let lender = Arc::<Lender>::default();
         let offered = extensions.toolbox(lender.clone());
-        let mut hands = Toolbox::client(params.tools.clone())?;
+        let (aside, listed): (Vec<ToolSpec>, Vec<ToolSpec>) =
+            params.tools.iter().cloned().partition(|spec| spec.deferred);
+        let aside = Aside::new(aside)?;
+        let mut hands = Toolbox::client(listed)?;
         hands.push(Arc::new(TodoWrite::new()));
         if !params.headless {
             hands.push(Arc::new(AskUser::new()));
         }
         hands.push(Arc::new(Task::new(&extensions.agents())));
-        let reaches = !extensions.mcp().list().is_empty() || engine.has_scripted_tools();
+        let reaches = !aside.hands.is_empty()
+            || !extensions.mcp().list().is_empty()
+            || engine.has_scripted_tools();
         if reaches {
             hands.push(Arc::new(CallTool::new()));
         }
@@ -300,6 +320,7 @@ impl Session {
             system,
             shape,
             hands,
+            aside: Mutex::new(aside),
             toolbox: Mutex::default(),
             settled: Once::new(),
             memory: Arc::default(),
@@ -492,7 +513,11 @@ impl Session {
     /// How to open another session like this one, with nothing in it.
     pub fn another(&self) -> OpenParams {
         let choice = self.state.lock().unwrap().choice.clone();
+        let mut tools = self.asked.tools.clone();
+        tools.retain(|spec| !spec.deferred);
+        tools.extend(self.aside.lock().unwrap().specs.iter().cloned());
         OpenParams {
+            tools,
             resume: None,
             continue_last: false,
             fork: false,
@@ -523,11 +548,31 @@ impl Session {
 
     /// The tools there are beside the model's list.
     pub fn deferred(&self) -> Vec<Arc<dyn Hand>> {
-        self.brought_by_extensions(false)
+        let mut tools = self.aside.lock().unwrap().hands.clone();
+        tools.extend(self.brought_by_extensions(false));
+        tools
     }
 
-    /// The extensions' tool of this name.
+    /// Put other tools in the place of the client's outside the list: one was installed, or
+    /// switched off. The next message announces those that are new.
+    pub fn set_tools(&self, mut tools: Vec<ToolSpec>) -> Result<(), Problem> {
+        let listed = |hand: &Arc<dyn Hand>| hand.definition().name == call_tool::NAME;
+        if !self.hands.iter().any(listed) {
+            let text =
+                "this conversation began without tools outside its list, and has no way to them";
+            return Err(Problem::invalid(text));
+        }
+        tools.retain(|spec| spec.deferred);
+        *self.aside.lock().unwrap() = Aside::new(tools)?;
+        Ok(())
+    }
+
+    /// The tool of this name outside the list.
     pub fn reach(&self, name: &str) -> Option<Arc<dyn Hand>> {
+        let own = self.aside.lock().unwrap().hands.clone();
+        if let Some(tool) = own.into_iter().find(|tool| tool.definition().name == name) {
+            return Some(tool);
+        }
         let mut scripted = self.engine.scripted_tools();
         let cx = host::outside();
         let found = self.offered.find(name);

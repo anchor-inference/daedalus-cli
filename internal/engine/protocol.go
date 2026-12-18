@@ -86,6 +86,9 @@ type ToolSpec struct {
 	Parallel    bool           `json:"parallel"`
 	TimeoutMs   int64          `json:"timeout_ms,omitempty"`
 	Families    []string       `json:"families,omitempty"`
+	// Deferred keeps the tool out of the model's list: it is announced by the first line of its
+	// description and called through CallTool.
+	Deferred bool `json:"deferred,omitempty"`
 }
 
 type OpenSession struct {

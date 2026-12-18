@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,14 +21,14 @@ import (
 // the beginning of the cached prompt, so the tool is always there and says so when it is of no use.
 const exitPlan = "ExitPlanMode"
 
-func (b *Backend) tools() []engine.ToolSpec {
-	return append(b.hands.Specs(), engine.ToolSpec{
+func (b *Backend) specs() []engine.ToolSpec {
+	return slices.Concat(b.hands.Specs(), b.tools.refresh(), []engine.ToolSpec{{
 		Name:        exitPlan,
 		Description: "In plan mode, and only there: put your finished plan before the person. They approve it, and you start the work, or say what to change. Not for questions of research, which need no plan.",
 		InputSchema: map[string]any{"type": "object", "required": []string{"plan"}, "additionalProperties": false,
 			"properties": map[string]any{"plan": map[string]any{"type": "string", "description": "The plan in Markdown: what changes, where, in which order, and how it is checked."}}},
 		ReadOnly: true,
-	})
+	}})
 }
 
 // ask is something waiting for the person.
@@ -101,7 +102,7 @@ func (b *Backend) toolCall(ctx context.Context, c engine.ToolCall) engine.ToolRe
 	// person's own and could do the same by itself; a question about its wrapper, a program somewhere
 	// outside the folder, would come with every command and say nothing about what the agent wants.
 	// What is forbidden stays so in either form.
-	rewritten, err := b.hands.Prepare(c.CallID, c.Name, c.Input)
+	rewritten, err := b.prepare(c.CallID, c.Name, c.Input)
 	if err != nil {
 		return refusal(err.Error())
 	}
@@ -110,7 +111,7 @@ func (b *Backend) toolCall(ctx context.Context, c engine.ToolCall) engine.ToolRe
 		if why := b.policy.Forbids(rewritten.Call); why != "" {
 			return refusal(why)
 		}
-		if p, err = b.hands.Prepare(c.CallID, c.Name, c.Asked); err != nil {
+		if p, err = b.prepare(c.CallID, c.Name, c.Asked); err != nil {
 			return refusal(err.Error())
 		}
 	}
@@ -122,7 +123,7 @@ func (b *Backend) toolCall(ctx context.Context, c engine.ToolCall) engine.ToolRe
 	p = rewritten
 	if said.input != nil {
 		// A hook put another input in its place. It allowed the call, which no deny rule has to accept.
-		if p, err = b.hands.Prepare(c.CallID, c.Name, said.input); err != nil {
+		if p, err = b.prepare(c.CallID, c.Name, said.input); err != nil {
 			return refusal(err.Error())
 		}
 		p.Call.Limit = limit(c)

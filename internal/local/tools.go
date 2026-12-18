@@ -1,0 +1,136 @@
+package local
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"github.com/anchor-inference/daedalus-cli/internal/engine"
+	"github.com/anchor-inference/daedalus-cli/internal/feature"
+	"github.com/anchor-inference/daedalus-cli/internal/hands"
+)
+
+// toolset is the tools the components give one conversation. A component that is installed or
+// switched on later brings its own in the middle of it.
+type toolset struct {
+	features []feature.Feature
+	session  feature.Session
+
+	mu    sync.Mutex
+	boxes map[string]feature.Toolbox // by the id of the feature
+	by    map[string]feature.Toolbox // by the name of the tool
+}
+
+func newToolset(features []feature.Feature, s feature.Session) *toolset {
+	return &toolset{features: features, session: s, boxes: map[string]feature.Toolbox{}, by: map[string]feature.Toolbox{}}
+}
+
+// refresh looks at every component again and returns the tools there are now. A toolbox that is still
+// wanted is kept, with whatever it has running.
+func (t *toolset) refresh() []engine.ToolSpec {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.boxes == nil {
+		return nil
+	}
+	var specs []engine.ToolSpec
+	t.by = map[string]feature.Toolbox{}
+	for _, f := range t.features {
+		tooled, ok := f.(feature.Tooled)
+		if !ok {
+			continue
+		}
+		id := f.Info().ID
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ready := f.State(ctx).Condition == feature.Ready
+		cancel()
+		box := t.boxes[id]
+		if !ready {
+			if box != nil {
+				box.Close()
+				delete(t.boxes, id)
+			}
+			continue
+		}
+		if box == nil {
+			var err error
+			if box, err = tooled.Tools(t.session); err != nil {
+				t.session.Log.Warn("the tools of a component are missing", "component", id, "err", err)
+				continue
+			}
+			if box == nil {
+				continue
+			}
+			t.boxes[id] = box
+		}
+		for _, s := range box.Specs() {
+			specs = append(specs, s)
+			t.by[s.Name] = box
+		}
+	}
+	return specs
+}
+
+func (t *toolset) of(name string) feature.Toolbox {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.by[name]
+}
+
+func (t *toolset) close() {
+	t.mu.Lock()
+	boxes := t.boxes
+	t.boxes = nil
+	t.mu.Unlock()
+	for _, box := range boxes {
+		box.Close()
+	}
+}
+
+// prepare reads a call of one of the hands or of a component's tool.
+func (b *Backend) prepare(callID, name string, input map[string]any) (*hands.Prepared, error) {
+	box := b.tools.of(name)
+	if box == nil {
+		return b.hands.Prepare(callID, name, input)
+	}
+	p, err := box.Prepare(callID, name, input)
+	if err != nil {
+		return nil, err
+	}
+	p.Call.Tool, p.Call.Input = name, input
+	return p, nil
+}
+
+// tell gives the agent a fact the person did not type.
+func (b *Backend) tell(text string) {
+	b.mu.Lock()
+	p, id, live, closed := b.proc, b.session.ID, b.live, b.closed
+	b.mu.Unlock()
+	if p == nil || !live || closed {
+		b.note("While nobody was here", text)
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = p.Call(ctx, "session.tell", map[string]any{"session_id": id, "text": text}, nil)
+	}()
+}
+
+// FeaturesChanged gives the open conversation the tools the components have now. The screen calls it
+// after a component was installed, removed or switched.
+func (b *Backend) FeaturesChanged(ctx context.Context) error {
+	var aside []engine.ToolSpec
+	for _, s := range b.tools.refresh() {
+		if s.Deferred {
+			aside = append(aside, s)
+		}
+	}
+	b.mu.Lock()
+	p, id, live := b.proc, b.session.ID, b.live
+	b.mu.Unlock()
+	if p == nil || !live {
+		return nil // the session that is opened next asks for them itself
+	}
+	return p.Call(ctx, "session.set_tools", map[string]any{"session_id": id, "tools": aside}, nil)
+}

@@ -20,6 +20,7 @@ import (
 	"github.com/anchor-inference/daedalus-cli/internal/chatgpt"
 	"github.com/anchor-inference/daedalus-cli/internal/config"
 	"github.com/anchor-inference/daedalus-cli/internal/engine"
+	"github.com/anchor-inference/daedalus-cli/internal/feature"
 	"github.com/anchor-inference/daedalus-cli/internal/hands"
 	"github.com/anchor-inference/daedalus-cli/internal/permission"
 	"github.com/anchor-inference/daedalus-cli/internal/settings"
@@ -64,8 +65,10 @@ type Options struct {
 	Headless  bool
 	Ephemeral bool
 
-	Tether *tether.Tether
-	Log    *slog.Logger
+	// Features are the components whose tools this conversation has.
+	Features []feature.Feature
+	Tether   *tether.Tether
+	Log      *slog.Logger
 	// EnginePath and EngineArgs are for tests; empty finds the engine.
 	EnginePath string
 	EngineArgs []string
@@ -81,6 +84,7 @@ type Backend struct {
 	chatgpt  *signIn
 	policy   *permission.Policy
 	hands    *hands.Hands
+	tools    *toolset
 	temp     string
 	pump     *pump
 
@@ -203,6 +207,9 @@ func New(opt Options) (*Backend, error) {
 			return os.Getenv(name)
 		},
 	})
+	b.tools = newToolset(opt.Features, feature.Session{ID: b.SessionID, Cwd: opt.Cwd, ConfigDir: opt.ConfigDir, DataDir: opt.DataDir,
+		Outputs: outputs, Temp: b.temp, Env: b.settings.Env, Headless: opt.Headless, Tell: b.tell, Log: opt.Log,
+		Notice: func(text string) { b.emit(tui.Notice{Level: tui.NoticeInfo, Text: text}) }})
 	for _, n := range b.settings.Notices {
 		b.emit(tui.Notice{Level: tui.NoticeWarning, Text: n})
 	}
@@ -239,6 +246,7 @@ func (b *Backend) Close() {
 	b.mu.Unlock()
 	b.settleAll()
 	b.hands.Close()
+	b.tools.close()
 	if proc != nil {
 		proc.Close()
 	}
@@ -481,7 +489,7 @@ func (b *Backend) open(ctx context.Context, request engine.OpenSession) (engine.
 	if err != nil {
 		return opened, err
 	}
-	request.Cwd, request.Trusted, request.Tools = b.opt.Cwd, b.opt.Trusted, b.tools()
+	request.Cwd, request.Trusted, request.Tools = b.opt.Cwd, b.opt.Trusted, b.specs()
 	request.AppendSystemPrompt, request.Headless, request.Ephemeral = b.opt.AppendSystemPrompt, b.opt.Headless, b.opt.Ephemeral
 	request.MaxTurns, request.MaxCostUSD = b.opt.MaxTurns, b.opt.MaxCostUSD
 	if b.opt.Settings != nil {

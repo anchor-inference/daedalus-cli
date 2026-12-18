@@ -14,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::journal::{self, Journal};
 use crate::models::{self, Catalogue};
-use crate::protocol::{OpenParams, PROTOCOL, Problem, Reason, SendParams, params};
+use crate::protocol::{OpenParams, PROTOCOL, Problem, Reason, SendParams, ToolSpec, params};
 use crate::rpc::{Answer, Peer, Service};
 use crate::script::Scripted;
 use crate::session::Session;
@@ -119,6 +119,8 @@ struct Named {
     after: usize,
     #[serde(default)]
     guard: String,
+    #[serde(default)]
+    tools: Vec<ToolSpec>,
     #[serde(default)]
     model: String,
     #[serde(default)]
@@ -286,6 +288,8 @@ impl Server {
             | "queue.withdraw"
             | "session.set_model"
             | "session.set_guard"
+            | "session.set_tools"
+            | "session.tell"
             | "session.set_compaction"
             | "session.usage"
             | "session.context"
@@ -325,6 +329,8 @@ impl Server {
                 return Ok(json!({"model": choice.model, "effort": choice.effort}));
             }
             "session.set_guard" => session.set_guard(asked.guard),
+            "session.set_tools" => session.set_tools(asked.tools)?,
+            "session.tell" => session.tell(asked.text, None),
             "session.set_compaction" => {
                 session.set_compaction(asked.compaction)?;
                 return Ok(session.context());

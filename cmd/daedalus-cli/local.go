@@ -21,6 +21,7 @@ import (
 	"github.com/anchor-inference/daedalus-cli/internal/auth"
 	"github.com/anchor-inference/daedalus-cli/internal/config"
 	"github.com/anchor-inference/daedalus-cli/internal/engine"
+	"github.com/anchor-inference/daedalus-cli/internal/features"
 	"github.com/anchor-inference/daedalus-cli/internal/local"
 	"github.com/anchor-inference/daedalus-cli/internal/permission"
 	"github.com/anchor-inference/daedalus-cli/internal/settings"
@@ -206,6 +207,7 @@ func localOptions() (local.Options, error) {
 	o.State = settings.LoadState(o.ConfigDir)
 	o.Trusted = o.State.Trusts(o.Cwd)
 	o.Version, o.Log = version, logger()
+	o.Features = features.All(features.Places{ConfigDir: o.ConfigDir, DataDir: o.DataDir, Version: version, Store: o.Store})
 	return o, nil
 }
 

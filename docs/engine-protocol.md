@@ -60,6 +60,8 @@ Errors use JSON-RPC's `error` with a `code`, a `message` a person can read, and 
 | `queue.withdraw` | `{session_id, id}` → `{text}` |
 | `session.set_model` | `{session_id, model, effort?}` → `{model, effort}`; from the next request on |
 | `session.set_guard` | `{session_id, guard}` → `{}`: so the prompt can say plan mode is on |
+| `session.set_tools` | `{session_id, tools: [ToolSpec]}` → `{}`: puts these in the place of the client's `deferred` tools, when a component was installed or switched off. Those that are not `deferred` are left out, because the list holds still. An error when the conversation began without any tool outside its list |
+| `session.tell` | `{session_id, text}` → `{}`: a fact for the model that the person did not type: a wait that ended, a schedule that came due. It is read at the next request, and begins a turn of its own when nothing runs, except in a headless session |
 | `session.set_compaction` | `{session_id, compaction: {auto?: bool, at?: number} \| null}` → `Context`: when this conversation is summarised by itself, kept with it; `at` is a share of the window from 0.1 to 1, or a number of tokens from 20000. `null` goes back to `compaction` of the configuration |
 | `session.compact` | `{session_id, focus?, prompt_id?}` → `{}`; progress comes as events. With `prompt_id` what came before that prompt is summarised, and the prompt and everything after it stay as they are; not while a turn runs, nor when the prompt is in a summary itself |
 | `session.context` | `{session_id}` → `Context`: what fills the window, by part |
@@ -109,12 +111,14 @@ the model is told at 50, 25 and 10 % remaining. Shortly before any of the three 
 engine cuts what runs, refuses further tool calls and asks once for the final answer; the turn then
 ends with the outcome `limit`.
 
-`ToolSpec` is `{name, description, input_schema, read_only, parallel, timeout_ms?, families?}`. The
+`ToolSpec` is `{name, description, input_schema, read_only, parallel, timeout_ms?, families?, deferred?}`. The
 client describes its own hands, so the engine holds no list of them. `parallel` calls of one reply run
 together. `families` is a list out of `openai`, `anthropic` and `other`: the tool is offered only to
 models of these families, to all of them when it is absent. So a GPT model gets `ApplyPatch` and the
 others `Edit`. The set a model sees changes only when the model does, because the tools are the
-beginning of the cached prompt.
+beginning of the cached prompt. A `deferred` tool is not in that set: it is announced in a message with
+the first line of its description and called through `CallTool`, so it costs one line until it is used
+and may come or go in the middle of a conversation. Its `tool.call` has its own name and arguments.
 
 Arguments that are wrong only in form are put right by the engine before the client sees them, where
 the schema leaves one reading: a number in a string, a JSON text where an object or a list belongs, a

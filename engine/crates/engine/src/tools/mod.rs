@@ -135,7 +135,7 @@ impl Toolbox {
         // The two ways to the tools outside the list, for an agent that may use some of them.
         let reaches = agent.tools.as_ref().is_none_or(|tools| {
             let mut tools = tools.iter();
-            tools.any(|tool| tool == "*" || tool.starts_with("mcp__"))
+            tools.any(|tool| tool == "*" || self.get(tool).is_none())
         });
         let hands = self.hands.iter().filter(|hand| {
             let name = hand.definition().name.as_str();

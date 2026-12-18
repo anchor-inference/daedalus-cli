@@ -21,7 +21,7 @@ pub const SIDE: &str = include_str!("side.txt");
 pub const LAST_ANSWER: &str = include_str!("last_answer.txt");
 
 const ALONE: &str = "\n- Nobody is at the terminal, so there is no one to ask and no AskUser. Decide yourself, and say in your answer what you assumed. The run ends with your answer and background commands end with it: wait for those that matter.";
-const REACHES: &str = "\n# Tools outside your list\nCallTool reaches tools that are not in your list, and ToolSearch finds them by what they do. Their names are announced in the conversation as they come.\n";
+const REACHES: &str = "\n# Tools outside your list\nCallTool reaches tools that are not in your list. Their names are announced in the conversation as they come; with a name alone it tells you the tool's arguments. Use them as you would your own: where one of them fits, it beats a workaround in the shell.\n";
 /// For a subagent, which proposes nothing to the person.
 pub const PLANS: &str = "You work in plan mode: read and search, but change nothing. Edits are refused. Put what should be changed, and where, into your report.";
 const PLAN_OFF: &str = "Plan mode is off: you may change things again.";

@@ -273,7 +273,8 @@ pub fn announced(tools: &[Arc<dyn Hand>]) -> Option<String> {
     for tool in tools {
         let definition = tool.definition();
         text.push_str(&format!("\n- {}", definition.name));
-        if tools.len() <= tuning::DESCRIBED_TOOLS {
+        // `ToolSearch` knows the tools of servers only, so any other has to say here what it does.
+        if tools.len() <= tuning::DESCRIBED_TOOLS || !definition.name.starts_with("mcp__") {
             let about = definition.description.lines().next().unwrap_or_default();
             let about: String = about.chars().take(120).collect();
             text.push_str(&format!(": {about}"));
