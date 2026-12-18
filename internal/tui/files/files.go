@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"io/fs"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
@@ -60,12 +59,15 @@ func Build(ctx context.Context, root string, limit int) (*Index, error) {
 	return newIndex(paths, limit), nil
 }
 
+// Git is a git command that only looks at the folder. It takes no lock, since the person or the agent
+// may be committing at the same moment, and starts no file monitor: a downloaded folder may name any
+// program for one in its .git/config, and nobody has asked for anything yet when the first of these runs.
+func Git(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	return exec.CommandContext(ctx, "git", append([]string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-C", dir}, args...)...)
+}
+
 func gitFiles(ctx context.Context, root string) ([]string, error) {
-	cmd := exec.CommandContext(ctx, "git", "ls-files", "-co", "--exclude-standard", "-z")
-	cmd.Dir = root
-	// No lock files: the index is read while the person may be committing in another window.
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
-	out, err := cmd.Output()
+	out, err := Git(ctx, root, "ls-files", "-co", "--exclude-standard", "-z").Output()
 	if err != nil {
 		return nil, err
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/anchor-inference/daedalus-cli/internal/tui/diff"
+	"github.com/anchor-inference/daedalus-cli/internal/tui/files"
 )
 
 // diffDialog is /diff: the files that differ from the last commit, and those each turn changed, with
@@ -88,9 +89,7 @@ func workTree(ctx context.Context, cwd string) ([]FileChange, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitWall)
 	defer cancel()
 	git := func(args ...string) (string, error) {
-		// Looking must not take the index lock the agent's own git may need.
-		cmd := exec.CommandContext(ctx, "git", append([]string{"--no-optional-locks", "-C", cwd}, args...)...)
-		out, err := cmd.Output()
+		out, err := files.Git(ctx, cwd, args...).Output()
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
 			return "", errors.New(firstLine(strings.TrimSpace(string(exit.Stderr))))
