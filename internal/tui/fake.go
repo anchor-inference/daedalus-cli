@@ -31,6 +31,8 @@ type Fake struct {
 	RealShell bool
 	// Now is the clock the fake stamps events with.
 	Now func() time.Time
+	// Offers are the models, when a test wants others than the usual.
+	Offers []ModelOption
 	// History is what Start returns for a resumed session.
 	History []Event
 	// Suggestion is the next prompt it predicts after each turn.
@@ -254,6 +256,9 @@ func (f *Fake) RunCommand(ctx context.Context, line string) error {
 }
 
 func (f *Fake) Models(ctx context.Context) ([]ModelOption, error) {
+	if f.Offers != nil {
+		return f.Offers, nil
+	}
 	return []ModelOption{
 		{ID: "claude-opus", Label: "Opus", Efforts: []string{"low", "medium", "high", "max"}, ContextWindow: 200_000, Provider: "Anthropic", Description: "For the hardest work", Price: &Price{Input: 5, Output: 25}},
 		{ID: "claude-sonnet", Label: "Sonnet", Efforts: []string{"low", "medium", "high"}, Default: true, ContextWindow: 200_000, Provider: "Anthropic", Description: "For everyday work", Price: &Price{Input: 3, Output: 15}},
@@ -272,6 +277,20 @@ func (f *Fake) SetModel(ctx context.Context, model, effort string) error {
 	f.mu.Unlock()
 	f.emit(ModelChanged{Model: info.Model, Effort: info.Effort})
 	return nil
+}
+
+func (f *Fake) SetCompaction(ctx context.Context, chosen *Compaction, _ bool) (ContextUsage, error) {
+	u, err := f.Context(ctx)
+	switch {
+	case chosen == nil:
+	case chosen.Off:
+		u.CompactAt = u.Window
+	case chosen.At <= 1:
+		u.CompactAt = int(float64(u.Window) * chosen.At)
+	default:
+		u.CompactAt = int(chosen.At)
+	}
+	return u, err
 }
 
 func (f *Fake) Compact(ctx context.Context, focus string) error {

@@ -473,7 +473,8 @@ func TestLocalScreen(t *testing.T) {
 	s.send("\r")
 	s.wait("beside.txt")
 	s.send("1")
-	s.wait("The answer is heron.")
+	// One word: an answer drawn in two frames is not in one piece among what the terminal was sent.
+	s.wait("heron.")
 	if _, err := os.Stat(filepath.Join(filepath.Dir(root), "beside.txt")); err != nil {
 		t.Fatal(err)
 	}

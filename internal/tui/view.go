@@ -159,7 +159,7 @@ func (m *Model) View() tea.View {
 		m.drawn.screen = m.fitted(m.pager.view(m))
 		v := tea.NewView(strings.Join(m.highlight(m.drawn.screen), "\n"))
 		v.AltScreen = true
-		v.MouseMode = tea.MouseModeCellMotion
+		v.MouseMode = tea.MouseModeAllMotion
 		v.WindowTitle = m.windowTitle()
 		return v
 	}
@@ -185,8 +185,9 @@ func (m *Model) View() tea.View {
 	v.AltScreen = !m.inline()
 	if !m.inline() {
 		// Mouse reporting gives the wheel to the transcript. It takes plain drag-selection from the
-		// terminal, which is why the help names Shift+drag, the override every terminal honours.
-		v.MouseMode = tea.MouseModeCellMotion
+		// terminal, which is why the help names Shift+drag, the override every terminal honours. Moves
+		// without a button are wanted too: what can be clicked shows it under the mouse.
+		v.MouseMode = tea.MouseModeAllMotion
 	}
 	v.ReportFocus = true
 	v.WindowTitle = m.windowTitle()
@@ -273,6 +274,9 @@ func (m *Model) transcriptWindow(height int) []string {
 	m.drawn.first, m.drawn.firstRow = m.port.entry, m.port.row
 	if m.port.follow {
 		m.drawn.first, m.drawn.firstRow = m.port.end(s, height)
+	}
+	if entry, ok := m.hoveredEntry(entries); ok {
+		rows = m.linked(rows, entries, entry)
 	}
 	if m.port.follow {
 		m.unseen = 0

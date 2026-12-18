@@ -165,6 +165,7 @@ func (m *Model) usageRows() []string {
 
 // configPage lists the settings; enter or space changes the one under the pointer and saves at once.
 func (m *Model) configPage() *picker {
+	_, compacts := m.backend.(Compactor)
 	p := &picker{filterable: true, footer: "enter to change " + m.theme.Glyphs.Separator + " esc to close"}
 	onOff := map[bool]string{true: "on", false: "off"}
 	refresh := func(m *Model) {
@@ -187,6 +188,9 @@ func (m *Model) configPage() *picker {
 			{label: "Reduce motion", right: onOff[m.prefs.ReducedMotion], value: "motion"},
 			{label: "Screen reader", right: onOff[m.prefs.ScreenReader], value: "reader"},
 		}
+		if compacts {
+			p.items = append(p.items, pickItem{label: "Summarise the conversation by itself", right: m.theme.Glyphs.Ellipsis, value: "compaction"})
+		}
 	}
 	flip := func(v bool) *bool {
 		v = !v
@@ -194,6 +198,8 @@ func (m *Model) configPage() *picker {
 	}
 	p.choose = func(m *Model, item pickItem) tea.Cmd {
 		switch item.value {
+		case "compaction":
+			return m.openCompaction("")
 		case "theme":
 			names := m.themeNames()
 			i := 0
@@ -460,9 +466,44 @@ func price(p *Price) string {
 	return "$" + short(p.Input) + "/$" + short(p.Output)
 }
 
+// free reports a model that costs nothing, beside others of the same provider that do.
+func (o ModelOption) free() bool {
+	return !o.Plan && o.Price != nil && o.Price.Input == 0 && o.Price.Output == 0
+}
+
+// byProvider puts the models of each provider together, those that cost nothing first: among hundreds
+// nobody would find them one by one. It gives the heading of each as well.
+func byProvider(models []ModelOption, sep string) (sorted []ModelOption, groups []string) {
+	var providers []string
+	free, paid := map[string][]ModelOption{}, map[string][]ModelOption{}
+	for _, o := range models {
+		if len(free[o.Provider])+len(paid[o.Provider]) == 0 {
+			providers = append(providers, o.Provider)
+		}
+		if o.free() {
+			free[o.Provider] = append(free[o.Provider], o)
+		} else {
+			paid[o.Provider] = append(paid[o.Provider], o)
+		}
+	}
+	for _, p := range providers {
+		for _, o := range free[p] {
+			heading := firstOf(o.ProviderLabel, p)
+			if len(paid[p]) > 0 {
+				heading += " " + sep + " free"
+			}
+			sorted, groups = append(sorted, o), append(groups, heading)
+		}
+		for _, o := range paid[p] {
+			sorted, groups = append(sorted, o), append(groups, firstOf(o.ProviderLabel, p))
+		}
+	}
+	return sorted, groups
+}
+
 // openModels lists the models; left and right change the effort of the one pointed at.
 func (m *Model) openModels(line string) tea.Cmd {
-	p := &picker{title: "Model", loading: true, numbered: true, footer: "enter to choose " + m.theme.Glyphs.Separator + " ←/→ for the effort " + m.theme.Glyphs.Separator + " esc to cancel"}
+	p := &picker{title: "Model", loading: true, footer: "enter to choose " + m.theme.Glyphs.Separator + " ←/→ for the effort " + m.theme.Glyphs.Separator + " esc to cancel"}
 	type choice struct {
 		option ModelOption
 		effort int
@@ -479,15 +520,28 @@ func (m *Model) openModels(line string) tea.Cmd {
 			return
 		}
 		m.models = models
-		for _, o := range models {
-			c := &choice{option: o, effort: len(o.Efforts) / 2}
-			for i, e := range o.Efforts {
-				if e == m.session.Effort {
-					c.effort = i
-				}
+		// A list too long for its digits is searched instead.
+		p.filterable = len(models) > 9
+		p.numbered = !p.filterable
+		sorted, groups := byProvider(models, m.theme.Glyphs.Separator)
+		for at, o := range sorted {
+			c := &choice{option: o, effort: max(slices.Index(o.Efforts, o.Effort), 0)}
+			if i := slices.Index(o.Efforts, m.session.Effort); i >= 0 {
+				c.effort = i
+			}
+			cost := price(o.Price)
+			switch {
+			case o.Plan:
+				cost = "in the plan"
+			case o.free():
+				cost = "free"
+			}
+			window := ""
+			if o.ContextWindow > 0 {
+				window = formatTokens(o.ContextWindow) + " context"
 			}
 			var detail []string
-			for _, d := range []string{o.Description, price(o.Price)} {
+			for _, d := range []string{o.Description, cost, window} {
 				if d != "" {
 					detail = append(detail, d)
 				}
@@ -495,7 +549,7 @@ func (m *Model) openModels(line string) tea.Cmd {
 			if len(detail) == 0 {
 				detail = []string{o.ID}
 			}
-			item := pickItem{label: firstOf(o.Label, o.ID), detail: strings.Join(detail, " "+m.theme.Glyphs.Separator+" "), value: c, group: o.Provider, right: label(m, c)}
+			item := pickItem{label: firstOf(o.Label, o.ID), detail: strings.Join(detail, " "+m.theme.Glyphs.Separator+" "), value: c, group: groups[at], find: o.ID, right: label(m, c)}
 			if o.ID == m.session.Model {
 				item.label += " " + m.theme.Glyphs.Check
 				p.cursor = len(p.items)
@@ -528,10 +582,13 @@ type effortDialog struct {
 	at     int
 }
 
+// noEfforts is said of a model without levels to choose from.
+const noEfforts = " has no levels of effort: it thinks as long as it finds right."
+
 func (m *Model) openEffort(line string) tea.Cmd {
 	d := &effortDialog{line: line, levels: m.efforts()}
 	if len(d.levels) == 0 {
-		return m.answer(line, m.modelName()+" has one effort only.")
+		return m.answer(line, m.modelName()+noEfforts)
 	}
 	for i, e := range d.levels {
 		if e == m.session.Effort {

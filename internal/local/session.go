@@ -325,9 +325,19 @@ func (b *Backend) Models(ctx context.Context) ([]tui.ModelOption, error) {
 	if err := p.Call(ctx, "models.list", nil, &found); err != nil {
 		return nil, err
 	}
+	var providers struct {
+		Providers []engine.Provider `json:"providers"`
+	}
+	if err := p.Call(ctx, "providers.list", nil, &providers); err != nil {
+		return nil, err
+	}
+	labels := map[string]string{}
+	for _, provider := range providers.Providers {
+		labels[provider.ID] = provider.Label
+	}
 	out := make([]tui.ModelOption, 0, len(found.Models))
 	for _, m := range found.Models {
-		option := tui.ModelOption{ID: m.ID, Label: m.Label, Efforts: m.Efforts, Default: m.ID == found.Default, ContextWindow: m.ContextWindow, Provider: m.Provider}
+		option := tui.ModelOption{ID: m.ID, Label: m.Label, Efforts: m.Efforts, Effort: m.DefaultEffort, Default: m.ID == found.Default, ContextWindow: m.ContextWindow, Provider: m.Provider, ProviderLabel: labels[m.Provider], Plan: m.Plan}
 		if m.Price != nil {
 			price := tui.Price(*m.Price)
 			option.Price = &price
@@ -576,6 +586,41 @@ func (b *Backend) Context(ctx context.Context) (tui.ContextUsage, error) {
 		out.Parts = append(out.Parts, tui.ContextPart(p))
 	}
 	return out, nil
+}
+
+// SetCompaction says when the conversation is summarised by itself: in the session's own file, and with
+// always in the person's configuration too.
+func (b *Backend) SetCompaction(ctx context.Context, chosen *tui.Compaction, always bool) (tui.ContextUsage, error) {
+	var value map[string]any
+	switch {
+	case chosen == nil:
+	case chosen.Off:
+		value = map[string]any{"auto": false}
+	default:
+		value = map[string]any{"auto": true, "at": chosen.At}
+	}
+	own := value
+	if always && value == nil {
+		// The session was opened with the configuration as it was: an empty choice of its own is what
+		// no choice at all will mean to the next.
+		own = map[string]any{}
+	}
+	if err := b.call(ctx, "session.set_compaction", map[string]any{"compaction": own}, nil); err != nil {
+		return tui.ContextUsage{}, err
+	}
+	if always {
+		err := b.places.Edit(permission.ScopeUser, func(o *config.Object) error {
+			if value == nil {
+				o.Delete("compaction")
+				return nil
+			}
+			return o.Set("compaction", value)
+		})
+		if err != nil {
+			return tui.ContextUsage{}, fmt.Errorf("it counts for this session; it could not be kept for the next: %w", err)
+		}
+	}
+	return b.Context(ctx)
 }
 
 func (b *Backend) AskAside(ctx context.Context, text string) (string, error) {

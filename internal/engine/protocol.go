@@ -34,6 +34,12 @@ type Provider struct {
 	Configured bool   `json:"configured"`
 	Env        string `json:"env"`
 	KeyURL     string `json:"key_url"`
+	// Group is how it is paid: "plan", "api" or "local".
+	Group string `json:"group"`
+	// SignIn is the way to sign in where no key is typed: "chatgpt".
+	SignIn string `json:"sign_in"`
+	// Note is what a person should know before they choose it.
+	Note string `json:"note"`
 }
 
 type ProviderCheck struct {
@@ -54,6 +60,8 @@ type Model struct {
 	DefaultEffort   string   `json:"default_effort"`
 	Images          bool     `json:"images"`
 	Price           *Price   `json:"price"`
+	// Plan is true where a subscription pays for it, whatever its price.
+	Plan bool `json:"plan"`
 }
 
 type Price struct {

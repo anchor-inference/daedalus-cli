@@ -343,6 +343,9 @@ func printableLines(text string) []string {
 // collapsedRows is how many lines of a tool's output show before the rest folds behind ctrl+o.
 const collapsedRows = 3
 
+// unfoldHint ends the row that stands for what is not shown.
+const unfoldHint = "(ctrl+o to expand)"
+
 // collapse hangs output under a call, folding everything after the first few lines into one
 // `… +N lines (ctrl+o to expand)` row unless the transcript is expanded.
 func collapse(ctx renderContext, lines []string, style lipgloss.Style) []string {
@@ -365,7 +368,7 @@ func collapse(ctx renderContext, lines []string, style lipgloss.Style) []string 
 	}
 	hidden := len(clipped) - collapsedRows
 	out := resultLines(ctx, clipped[:collapsedRows], style)
-	more := fmt.Sprintf("%s +%d %s (ctrl+o to expand)", ctx.theme.Glyphs.Ellipsis, hidden, plural(hidden, "line", "lines"))
+	more := fmt.Sprintf("%s +%d %s %s", ctx.theme.Glyphs.Ellipsis, hidden, plural(hidden, "line", "lines"), unfoldHint)
 	return append(out, strings.Repeat(" ", resultIndent)+ctx.theme.Faint().Render(more))
 }
 
@@ -780,7 +783,7 @@ func codeRows(t *theme.Theme, path, text string, width, max int) []string {
 	var out []string
 	for i, line := range lines {
 		if max > 0 && i == max && len(lines) > max+1 {
-			out = append(out, t.Faint().Render(fmt.Sprintf("%s +%d lines (ctrl+o to expand)", t.Glyphs.Ellipsis, len(lines)-max)))
+			out = append(out, t.Faint().Render(fmt.Sprintf("%s +%d lines %s", t.Glyphs.Ellipsis, len(lines)-max, unfoldHint)))
 			break
 		}
 		code := t.Fg(t.Palette.Text).Render(strings.ReplaceAll(line, "\t", "    "))

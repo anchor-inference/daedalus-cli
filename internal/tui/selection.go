@@ -82,6 +82,9 @@ func wordAt(row string, x int) (from, to int, ok bool) {
 }
 
 func (m *Model) mouseMotion(msg tea.MouseMotionMsg) tea.Cmd {
+	if m.sel == nil && msg.Button == tea.MouseNone {
+		return m.pointAt(msg.X, msg.Y)
+	}
 	if m.sel == nil || m.sel.word || msg.Button != tea.MouseLeft {
 		return nil
 	}
@@ -97,7 +100,8 @@ func (m *Model) mouseRelease(msg tea.MouseReleaseMsg) tea.Cmd {
 		return nil
 	}
 	if s.fromX == s.toX && s.fromY == s.toY && !s.word {
-		return m.clickOn(s.fromX, s.fromY)
+		m.hover.x, m.hover.y, m.hover.on = msg.X, msg.Y, true
+		return tea.Batch(m.clickOn(s.fromX, s.fromY), m.pointSoon())
 	}
 	text := selectedText(m.drawn.screen, s, m.width)
 	if strings.TrimSpace(text) == "" {
@@ -122,7 +126,7 @@ func (m *Model) clickOn(x, y int) tea.Cmd {
 		switch i := m.drawn.entries[y]; {
 		case i == jumpRow:
 			m.port.follow, m.unseen = true, 0
-		case i < len(m.items) && !m.focusView && (m.items[i].fold != foldNone || m.items[i].blocks[0].tool != nil):
+		case m.unfolds(i):
 			if m.port.follow {
 				// What opens grows downwards, from where the person clicked.
 				m.port = viewport{entry: m.drawn.first, row: m.drawn.firstRow}

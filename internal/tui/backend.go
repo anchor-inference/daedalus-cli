@@ -289,16 +289,21 @@ type Command struct {
 
 // ModelOption is one model the server offers.
 type ModelOption struct {
-	ID            string
-	Label         string
-	Efforts       []string
+	ID      string
+	Label   string
+	Efforts []string
+	// Effort is the one of Efforts it is used with when nobody chose.
+	Effort        string
 	Default       bool
 	ContextWindow int
 	// Description is a few words on what the model is for; Provider groups the list.
-	Description string
-	Provider    string
+	Description   string
+	Provider      string
+	ProviderLabel string
 	// Price is nil when it is not known.
 	Price *Price
+	// Plan is a model the person's subscription pays for.
+	Plan bool
 }
 
 // Price is what a model costs, in dollars per million tokens.

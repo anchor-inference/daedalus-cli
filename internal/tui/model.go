@@ -175,6 +175,7 @@ type Model struct {
 	sel   *selection
 	// clicked is the last mouse press.
 	clicked click
+	hover   hover
 	comp    *completion
 	help    bool
 	// focusView shows the last prompt, what was done and the answer, and nothing else.
@@ -588,7 +589,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else if msg.Button == tea.MouseWheelDown {
 			m.scrollBy(3)
 		}
-		return m, nil
+		return m, m.pointSoon()
 	case tea.MouseClickMsg:
 		return m, m.mouseClick(msg)
 	case tea.MouseMotionMsg:
@@ -749,7 +750,7 @@ func (m *Model) inline() bool { return m.prefs.Inline || m.prefs.ScreenReader }
 func (m *Model) quit() tea.Cmd {
 	m.quitting = true
 	m.cancel()
-	return tea.Quit
+	return m.releasePointer(tea.Quit)
 }
 
 // savePrefs writes the prefs off the update loop; a failure to save is reported, not fatal.

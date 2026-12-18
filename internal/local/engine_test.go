@@ -746,3 +746,44 @@ func TestTheNextPromptIsPredicted(t *testing.T) {
 		t.Fatalf("%q %v", text, err)
 	}
 }
+
+func TestTheThresholdOfASessionAndOfAllNewOnes(t *testing.T) {
+	o := home(t)
+	p, _ := start(t, o, m{"replies": m{"main": []m{says("Hello.")}}}, tui.StartRequest{})
+	at := func(chosen *tui.Compaction, always bool) int {
+		t.Helper()
+		u, err := p.SetCompaction(p.ctx(), chosen, always)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u.CompactAt
+	}
+	usual := at(nil, false)
+	if got := at(&tui.Compaction{At: 50_000}, false); got != 50_000 {
+		t.Fatal(got)
+	}
+	fresh := func() int {
+		t.Helper()
+		if _, err := p.Clear(p.ctx()); err != nil {
+			t.Fatal(err)
+		}
+		u, err := p.Context(p.ctx())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u.CompactAt
+	}
+	if got := fresh(); got != usual {
+		t.Fatalf("a choice for one session reached the next: %d", got)
+	}
+	at(&tui.Compaction{At: 60_000}, true)
+	if got := fresh(); got != 60_000 {
+		t.Fatalf("the choice for every session did not reach the next: %d", got)
+	}
+	if got := at(nil, true); got != usual {
+		t.Fatalf("the choice was not taken back here: %d", got)
+	}
+	if got := fresh(); got != usual {
+		t.Fatalf("nor for the next: %d", got)
+	}
+}

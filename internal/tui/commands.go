@@ -21,6 +21,7 @@ var builtins = []Command{
 	{Name: "help", Description: "Show the keys and the commands"},
 	{Name: "clear", Description: "Start a new session in this folder; the old one stays in /resume", Aliases: []string{"new", "reset"}},
 	{Name: "compact", Description: "Summarise the conversation to make room", Args: "[what to keep]"},
+	{Name: "autocompact", Description: "Say when the conversation is summarised by itself", Args: "[70% | 200k]"},
 	{Name: "resume", Description: "Go on with an earlier session", Aliases: []string{"continue"}},
 	{Name: "rewind", Description: "Go back to an earlier prompt, files included", Aliases: []string{"checkpoint", "undo"}},
 	{Name: "branch", Description: "Go on in a copy of this session", Aliases: []string{"fork"}},
@@ -161,6 +162,8 @@ func (m *Model) runSlash(line string) tea.Cmd {
 	case "compact":
 		m.compacting, m.compactAt = true, m.now()
 		return tea.Batch(m.call("compact", func(ctx context.Context) error { return m.backend.Compact(ctx, args) }), m.tick())
+	case "autocompact":
+		return m.setCompaction(line, args)
 	case "resume":
 		if args != "" {
 			return m.startAnother(StartRequest{Resume: args})
@@ -348,6 +351,9 @@ func (m *Model) setModel(line, model, effort string) tea.Cmd {
 		}
 	}
 	for _, o := range m.models {
+		if o.ID == model && effort != "" && len(o.Efforts) == 0 {
+			return m.answer(line, o.Label+noEfforts)
+		}
 		if o.ID == model && effort != "" && !contains(o.Efforts, effort) {
 			return m.answer(line, o.Label+" has no effort "+effort+"; it has "+strings.Join(o.Efforts, ", "))
 		}

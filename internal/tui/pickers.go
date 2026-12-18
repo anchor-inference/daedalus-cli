@@ -121,6 +121,8 @@ type pickItem struct {
 	second string
 	// group is a heading drawn above the first row of it.
 	group string
+	// find is what else a search finds it by, beside what is drawn.
+	find string
 }
 
 // picker is a list to choose from: the sessions, the models, the rewind points, the settings.
@@ -161,7 +163,7 @@ func (p *picker) visible() []int {
 	words := strings.Fields(strings.ToLower(p.filter))
 next:
 	for i, item := range p.items {
-		text := strings.ToLower(item.label + " " + item.detail + " " + item.second)
+		text := strings.ToLower(item.label + " " + item.detail + " " + item.second + " " + item.group + " " + item.find)
 		for _, w := range words {
 			if !strings.Contains(text, w) {
 				continue next

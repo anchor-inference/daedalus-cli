@@ -208,7 +208,7 @@ func (m *Model) act(action string, msg tea.KeyPressMsg) (cmd tea.Cmd, done bool)
 		if runtime.GOOS == "windows" {
 			return nil, false
 		}
-		return tea.Suspend, true
+		return m.releasePointer(tea.Suspend), true
 	case "history:search":
 		m.openHistory()
 	case "history:previous":
@@ -633,13 +633,13 @@ func (m *Model) openInEditor(path string, done func(text string, err error) tea.
 		return nil
 	}
 	cmd := exec.Command(parts[0], append(parts[1:], path)...)
-	return tea.ExecProcess(cmd, func(err error) tea.Msg {
+	return m.releasePointer(tea.ExecProcess(cmd, func(err error) tea.Msg {
 		if err != nil {
 			return done("", err)
 		}
 		data, err := os.ReadFile(path)
 		return done(string(data), err)
-	})
+	}))
 }
 
 // openTextInEditor opens text in the editor through a file that is deleted afterwards.
