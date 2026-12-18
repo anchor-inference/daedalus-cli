@@ -1,6 +1,7 @@
 package local
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/anchor-inference/daedalus-cli/internal/engine"
 	"github.com/anchor-inference/daedalus-cli/internal/hands"
+	"github.com/anchor-inference/daedalus-cli/internal/secrets"
 	"github.com/anchor-inference/daedalus-cli/internal/tui"
 )
 
@@ -32,8 +34,26 @@ func (h handler) Request(ctx context.Context, method string, params json.RawMess
 		return decoded(params, func(r engine.PermissionRequest) (any, error) { return h.b.permissionRequest(ctx, r), nil })
 	case "question.ask":
 		return decoded(params, func(q engine.QuestionRequest) (any, error) { return h.b.question(ctx, q), nil })
+	case "text.clean":
+		// What a server or a hook said to the engine. It is cleaned as every answer is, in Outgoing.
+		decoder := json.NewDecoder(bytes.NewReader(params))
+		decoder.UseNumber()
+		var v any
+		err := decoder.Decode(&v)
+		return v, err
 	}
 	return nil, &engine.Error{Code: -32601, Message: "the client has no method " + method, Data: engine.ErrorData{Reason: engine.ReasonInvalid}}
+}
+
+// Outgoing takes the person's secrets out of everything that goes to the engine, and so to a model and
+// into the conversation's file. Nothing else has to think of them: not a new tool, not a new message.
+// The keys of the providers are for the engine itself.
+func (h handler) Outgoing(method string, v any) any {
+	switch method {
+	case "initialize", "credentials.set", "providers.check":
+		return v
+	}
+	return secrets.Everywhere(h.b.opt.Secrets, v)
 }
 
 func decoded[T any](params json.RawMessage, do func(T) (any, error)) (any, error) {
@@ -82,6 +102,10 @@ func (b *Backend) event(e engine.Event) {
 		var p engine.UsageChanged
 		_ = json.Unmarshal(e.Payload, &p)
 		b.usage = usageOf(p.Usage, p.ContextUsed, p.ContextWindow)
+	case "goal.changed":
+		var p engine.GoalChanged
+		_ = json.Unmarshal(e.Payload, &p)
+		b.goal = p.Goal
 	case "session.updated":
 		var p struct {
 			Session engine.SessionInfo `json:"session"`
@@ -91,7 +115,18 @@ func (b *Backend) event(e engine.Event) {
 	}
 	b.follow(e)
 	stream := b.stream
+	p, id := b.proc, b.session.ID
 	b.mu.Unlock()
+	var shorter engine.Compaction
+	if e.Kind == "compaction" && json.Unmarshal(e.Payload, &shorter) == nil && shorter.State == "finished" && p != nil {
+		// The provider has to read the conversation anew as it is, so what the components say may
+		// be as it is now. This is the engine's reader, which must not wait for the engine.
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			b.brief(ctx, p, id)
+		}()
+	}
 	for _, out := range b.translate(e, stream) {
 		b.emit(out)
 	}
@@ -104,7 +139,7 @@ func (b *Backend) history(events []engine.Event) []tui.Event {
 	for _, e := range events {
 		out = append(out, b.translate(e, stream)...)
 	}
-	return out
+	return secrets.Everywhere(b.opt.Secrets, out)
 }
 
 // translate turns one event of the engine into the screen's. stream holds the messages whose text
@@ -184,6 +219,10 @@ func (b *Backend) translate(e engine.Event, stream map[string]bool) []tui.Event 
 		}) []tui.Event {
 			return []tui.Event{tui.SessionUpdated{Info: b.info(p.Session)}, tui.ModelChanged{Model: p.Session.Model, Effort: p.Session.Effort}}
 		})
+	case "goal.changed":
+		return decode(e, func(p engine.GoalChanged) []tui.Event { return one(tui.GoalChanged{Goal: goalOf(p.Goal)}) })
+	case "goal.note":
+		return decode(e, func(p engine.GoalNote) []tui.Event { return one(goalNote(p)) })
 	case "mcp.changed":
 		return decode(e, func(p struct {
 			Servers []engine.MCPServer `json:"servers"`
@@ -301,7 +340,8 @@ func (b *Backend) onOutput(callID, text string) {
 	}
 }
 
-// onJob tells the screen of a background job, and the agent when it ended and it does not know.
+// onJob tells the screen of a background job, and the engine: a goal is not judged while one runs, and
+// the agent hears of an end it does not know.
 func (b *Backend) onJob(e hands.JobEvent) {
 	b.emit(tui.JobsChanged{Items: b.Jobs()})
 	b.mu.Lock()
@@ -311,10 +351,10 @@ func (b *Backend) onJob(e hands.JobEvent) {
 	}
 	mine := b.jobOf[e.ID] == id
 	b.mu.Unlock()
-	if e.State == hands.JobRunning || e.Known || p == nil || !live || closed || !mine {
+	if p == nil || !live || closed || !mine {
 		return
 	}
-	_ = p.Notify("job.changed", engine.JobChanged{SessionID: id, JobID: e.ID, Command: e.Command, State: string(e.State), ExitCode: e.ExitCode, Tail: e.Tail})
+	_ = p.Notify("job.changed", engine.JobChanged{SessionID: id, JobID: e.ID, Command: e.Command, State: string(e.State), ExitCode: e.ExitCode, Tail: e.Tail, Known: e.Known})
 }
 
 // Jobs are the background commands, ended ones too.

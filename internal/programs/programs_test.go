@@ -14,7 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anchor-inference/daedalus-cli/internal/auth"
 	"github.com/anchor-inference/daedalus-cli/internal/feature"
+	"github.com/anchor-inference/daedalus-cli/internal/secrets"
 	"github.com/anchor-inference/daedalus-cli/internal/service"
 )
 
@@ -40,10 +42,15 @@ type agent struct {
 
 func begin(t *testing.T, dir string) *agent {
 	t.Helper()
+	t.Setenv(auth.EnvStore, "file")
 	client := service.NewClient(dir, dir, "1.0.0")
 	ctx, cancel := context.WithCancel(context.Background())
 	ended := make(chan error, 1)
-	keeper := NewKeeper()
+	store, err := auth.OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keeper := NewKeeper(secrets.New(dir, store, nil))
 	keeper.pause = 10 * time.Millisecond
 	go func() {
 		ended <- service.Run(ctx, service.Options{Place: client.Place, Version: "1.0.0", Exe: client.Exe, Parts: []service.Part{keeper}})
@@ -196,6 +203,27 @@ func TestWhatFails(t *testing.T) {
 			t.Errorf("%+v", told)
 		}
 	})
+}
+
+// A command gets the secret it names each time it starts, and what is kept of it names only the variable.
+func TestAProgramWithASecret(t *testing.T) {
+	const value = "a-value-nobody-sees"
+	dir := t.TempDir()
+	a := begin(t, dir)
+	store, err := auth.OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := secrets.New(dir, store, nil).Set(secrets.Secret{Name: "db"}, value); err != nil {
+		t.Fatal(err)
+	}
+	a.says(`{"action":"start","name":"x","command":"test ${#DAE_SECRET_DB} = 19 && echo it has it && sleep 100"}`, false, "running")
+	a.says(`{"action":"log","name":"x"}`, false, "it has it")
+	a.says(`{"action":"restart","name":"x"}`, false, "running")
+	if kept, err := os.ReadFile(service.At(dir).File(file)); err != nil || strings.Contains(string(kept), value) {
+		t.Errorf("%s, %v", kept, err)
+	}
+	a.says(`{"action":"start","name":"y","command":"echo $DAE_SECRET_OTHER"}`, true, "no secret other")
 }
 
 func TestWhatCannotBeStarted(t *testing.T) {

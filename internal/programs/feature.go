@@ -121,7 +121,7 @@ func (t *toolbox) Prepare(_, _ string, input map[string]any) (*hands.Prepared, e
 	case "log":
 		return &hands.Prepared{Call: permission.Call{ReadOnly: true}, Text: "log " + name, Run: func(ctx context.Context) hands.Result { return t.log(ctx, name, num("lines")) }}, nil
 	case "start":
-		p := Program{Name: name, Command: str("command"), Folder: t.session.Cwd, Port: num("port"), Health: str("health"), Restart: true, Env: t.env(), Session: t.session.ID()}
+		p := Program{Name: name, Command: str("command"), Folder: t.session.Cwd, Project: t.session.Cwd, Port: num("port"), Health: str("health"), Restart: true, Env: t.env(), Session: t.session.ID()}
 		if restart, ok := input["restart"].(bool); ok {
 			p.Restart = restart
 		}

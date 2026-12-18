@@ -136,6 +136,8 @@ type Session struct {
 	Env map[string]string
 	// Headless is a run with nobody to ask.
 	Headless bool
+	// Ephemeral is one of which nothing is to be kept.
+	Ephemeral bool
 	// Tell gives the model a fact the person did not type, such as a wait that ended. It begins a turn
 	// when nothing runs, except in a headless run, which reads it only if it goes on by itself.
 	Tell func(text string)
@@ -169,4 +171,12 @@ type Toolbox interface {
 	Prepare(callID, name string, input map[string]any) (*hands.Prepared, error)
 	// Close ends whatever the conversation started and nobody else uses.
 	Close()
+}
+
+// Briefed is a Toolbox with something the model must know from the beginning: what it remembers, for
+// instance. The text stands at the end of the system prompt, so every request carries it. It is asked
+// for when a conversation opens and after a summary, and stays as it was in between: a change there
+// would make the provider read the conversation anew. Empty is nothing to say.
+type Briefed interface {
+	Brief() string
 }

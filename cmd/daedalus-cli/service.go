@@ -180,12 +180,12 @@ func logLines(command string, args []string) (int, []string, error) {
 func runService(c *service.Client) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	dataDir, err := config.DataDir()
+	o, err := localOptions()
 	if err != nil {
 		return err
 	}
 	return service.Run(ctx, service.Options{Place: c.Place, Version: version, Exe: c.Exe, Autostart: c.KeepAutostart,
-		Parts: []service.Part{programs.NewKeeper(), schedules.NewKeeper(dataDir)}})
+		Parts: []service.Part{programs.NewKeeper(o.Secrets), schedules.NewKeeper(o.DataDir)}})
 }
 
 // serviceState is what `dae service` says.

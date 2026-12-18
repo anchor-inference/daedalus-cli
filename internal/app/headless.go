@@ -67,6 +67,10 @@ type Headless struct {
 	Request tui.StartRequest
 	// Display is what the prompt of Run is shown as when somebody opens the conversation later.
 	Display string
+	// Goal makes the prompt of Run a goal: the run ends when it is reached or cannot go on.
+	Goal bool
+	// Context goes with the prompt of Run.
+	Context []tui.ContextNote
 
 	enc     *json.Encoder
 	sid     string
@@ -77,7 +81,7 @@ type Headless struct {
 
 // Record is one object of the json and stream-json formats. Type says which fields mean something:
 // init, text, thinking, tool_use, tool_result, tool_output, permission, question, notice, connection,
-// retry, compaction, subagent, result.
+// retry, compaction, subagent, goal, result.
 type Record struct {
 	Type      string         `json:"type"`
 	SessionID string         `json:"session_id,omitempty"`
@@ -104,9 +108,24 @@ type Record struct {
 	Usage      *Tokens        `json:"usage,omitempty"`
 	Denials    []local.Denial `json:"permission_denials,omitempty"`
 	Background []Job          `json:"background_commands,omitempty"`
+	// Goal is how the goal of --goal came out. In a record of type goal, State, Text and NextStep are
+	// what the judge said after a turn.
+	Goal     *Goal  `json:"goal,omitempty"`
+	NextStep string `json:"next_step,omitempty"`
 	// Structured is the answer as the schema of --json-schema wants it.
 	Structured json.RawMessage `json:"structured_output,omitempty"`
 	Error      string          `json:"error,omitempty"`
+}
+
+// Goal is a goal at the end of a run. State is reached, impossible, asking or paused, or running when
+// the run was over before it; Reason is the judge's summary, its question, or what paused it.
+type Goal struct {
+	Text       string   `json:"text"`
+	State      string   `json:"state"`
+	Reason     string   `json:"reason,omitempty"`
+	Turns      int      `json:"turns"`
+	DurationMs int64    `json:"duration_ms"`
+	CostUSD    *float64 `json:"cost_usd,omitempty"`
 }
 
 // Job is a command that still ran in the background when the turn ended. State is "stopped", or
@@ -177,7 +196,7 @@ func (h *Headless) Run(ctx context.Context, prompt string) int {
 	if code, ok := h.open(ctx); !ok {
 		return code
 	}
-	return h.turn(ctx, tui.Prompt{Text: prompt, Display: h.Display})
+	return h.turn(ctx, tui.Prompt{Text: prompt, Display: h.Display, Context: h.Context})
 }
 
 // RunStream runs a turn for every message on in, one JSON object a line in the form Claude Code
@@ -294,6 +313,7 @@ type end struct {
 	// stands around it.
 	structured json.RawMessage
 	usage      *tui.Usage
+	goal       *tui.Goal
 	err        error
 }
 
@@ -303,10 +323,20 @@ func (h *Headless) turn(ctx context.Context, prompt tui.Prompt) int {
 		out.code, out.err = code, err
 		return h.finish(out)
 	}
-	if err := h.Backend.Send(ctx, prompt); err != nil {
+	send := h.Backend.Send
+	if h.Goal {
+		keeper, ok := h.Backend.(tui.GoalKeeper)
+		if !ok {
+			return finish(ExitUsage, errors.New("--goal is for the agent on this machine, and this conversation is on a server"))
+		}
+		send = keeper.SetGoal
+	}
+	if err := send(ctx, prompt); err != nil {
 		return finish(codeOf(ctx, err), err)
 	}
 	started := false
+	// With a goal the end of a turn is not the end: it waits here for the judge's word or the next turn.
+	var over *tui.TurnEnded
 	// The last message is the answer. A server keeps it in the transcript, which is asked instead: a
 	// connection that dropped part way leaves the streamed copy short.
 	var message string
@@ -339,8 +369,16 @@ func (h *Headless) turn(ctx context.Context, prompt tui.Prompt) int {
 		run := out.run
 		switch e := ev.(type) {
 		case tui.TurnStarted:
-			started = true
+			started, over = true, nil
 			out.run = e.RunID
+		case tui.GoalChanged:
+			out.goal = e.Goal
+			if over != nil && (e.Goal == nil || e.Goal.State != tui.GoalRunning) {
+				return finish(h.ending(ctx, &out, *over))
+			}
+		case tui.GoalNote:
+			h.stream(Record{Type: "goal", RunID: run, State: string(e.Verdict), Text: e.Text, NextStep: e.Next})
+			h.progress("goal: %s", strings.TrimSpace(string(e.Verdict)+" "+firstLine(orElse(e.Next, e.Text))))
 		case tui.TextDelta:
 			if started {
 				if e.MessageID != message {
@@ -428,26 +466,65 @@ func (h *Headless) turn(ctx context.Context, prompt tui.Prompt) int {
 				continue
 			}
 			out.answer, out.structured = answer(), e.Structured
-			if e.Usage.Requests > 0 {
-				out.usage = &e.Usage
+			out.add(e.Usage)
+			if out.goal != nil && out.goal.State == tui.GoalRunning {
+				over = &e
+				continue
 			}
-			switch e.Outcome {
-			case tui.TurnCompleted:
-				return finish(ExitOK, nil)
-			case tui.TurnInterrupted:
-				return finish(ExitInterrupted, errors.New("the turn was stopped"))
-			case tui.TurnLimited:
-				if end, ok := ctx.Deadline(); ok && time.Until(end) < end.Sub(out.start)/3 {
-					// The engine asks for a last answer shortly before the time is up, and ends there.
-					return finish(ExitTimeout, errors.New("the time was up before it was done"))
-				}
-				out.limit = true
-				return finish(ExitFailed, errors.New(orElse(e.Err, "the turn reached its limit before it was done")))
-			default:
-				return finish(exitFor(e.Reason), errors.New(orElse(e.Err, "the turn failed")))
-			}
+			return finish(h.ending(ctx, &out, e))
 		}
 	}
+}
+
+// ending is the exit code after the last turn. How that turn ended comes first: a goal only pauses
+// because a turn failed, and the failure is what a script has to know.
+func (h *Headless) ending(ctx context.Context, out *end, e tui.TurnEnded) (int, error) {
+	deadline, timed := ctx.Deadline()
+	// The engine asks for a last answer shortly before the time is up, and ends there.
+	late := timed && time.Until(deadline) < deadline.Sub(out.start)/3
+	switch e.Outcome {
+	case tui.TurnInterrupted:
+		return ExitInterrupted, errors.New("the turn was stopped")
+	case tui.TurnFailed:
+		return exitFor(e.Reason), errors.New(orElse(e.Err, "the turn failed"))
+	}
+	if goal := out.goal; goal != nil {
+		switch {
+		case goal.State == tui.GoalReached:
+			return ExitOK, nil
+		case goal.State == tui.GoalAsking:
+			return ExitWaiting, errors.New("the goal needs an answer: " + goal.Reason)
+		case goal.State == tui.GoalImpossible:
+			return ExitFailed, errors.New("the goal cannot be reached: " + goal.Reason)
+		case e.Outcome != tui.TurnLimited || !late:
+			return ExitFailed, errors.New("the goal is not reached: " + goal.Reason)
+		}
+	}
+	if e.Outcome != tui.TurnLimited {
+		return ExitOK, nil
+	}
+	if late {
+		return ExitTimeout, errors.New("the time was up before it was done")
+	}
+	out.limit = true
+	return ExitFailed, errors.New(orElse(e.Err, "the turn reached its limit before it was done"))
+}
+
+// add counts the usage of one more turn.
+func (e *end) add(u tui.Usage) {
+	if u.Requests == 0 {
+		return
+	}
+	if e.usage == nil {
+		e.usage = &tui.Usage{}
+	}
+	e.usage.Requests += u.Requests
+	e.usage.InputTokens += u.InputTokens
+	e.usage.OutputTokens += u.OutputTokens
+	e.usage.CacheRead += u.CacheRead
+	e.usage.CacheWrite += u.CacheWrite
+	e.usage.CostUSD += u.CostUSD
+	e.usage.CostUnknown = e.usage.CostUnknown || u.CostUnknown
 }
 
 func orElse(s, other string) string {
@@ -492,6 +569,9 @@ func (h *Headless) finish(e end) int {
 	if e.limit {
 		subtype = "limit"
 	}
+	if e.goal != nil && e.code == ExitFailed && (e.goal.State == tui.GoalImpossible || e.goal.State == tui.GoalPaused) {
+		subtype = "goal_" + string(e.goal.State)
+	}
 	if h.Format == FormatText {
 		if len(e.structured) > 0 {
 			e.answer = string(e.structured)
@@ -515,6 +595,13 @@ func (h *Headless) finish(e end) int {
 		r.Usage = &Tokens{Input: u.InputTokens, Output: u.OutputTokens, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite}
 		if !u.CostUnknown {
 			r.CostUSD = &u.CostUSD
+		}
+	}
+	if g := e.goal; g != nil {
+		r.Goal = &Goal{Text: g.Text, State: string(g.State), Reason: g.Reason, Turns: g.Turns, DurationMs: g.Worked.Milliseconds()}
+		if !g.CostUnknown {
+			// The judge's requests are in it, which belong to no turn.
+			r.Goal.CostUSD, r.CostUSD = &g.CostUSD, &g.CostUSD
 		}
 	}
 	if b, ok := h.Backend.(interface{ Denials() []local.Denial }); ok {

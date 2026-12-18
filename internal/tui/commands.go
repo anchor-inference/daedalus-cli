@@ -34,6 +34,7 @@ var builtins = []Command{
 	{Name: "config", Description: "Change the settings", Aliases: []string{"settings"}},
 	{Name: "permissions", Description: "See and change what runs without asking", Aliases: []string{"allowed-tools"}},
 	{Name: "plan", Description: "Read and plan only, until you approve", Args: "[task]"},
+	{Name: "goal", Description: "Set a goal and let the agent work until it is reached", Args: "[goal | pause | resume | clear]"},
 	{Name: "diff", Description: "Look through the changes, by file and by turn"},
 	{Name: "tasks", Description: "Look after the commands in the background", Aliases: []string{"ps", "jobs", "bashes"}},
 	{Name: "services", Description: "See the programs, the schedules and the log of the background service", Aliases: []string{"background"}},
@@ -41,7 +42,8 @@ var builtins = []Command{
 	{Name: "loop", Description: "Repeat a prompt in this conversation", Args: "[5m] [--max N] [--until \"…\"] <prompt> | stop"},
 	{Name: "btw", Description: "Ask something aside, without adding it to the conversation", Args: "<question>"},
 	{Name: "init", Description: "Write an AGENTS.md that describes this project"},
-	{Name: "memory", Description: "See and edit the files of instructions and memory"},
+	{Name: "memory", Description: "See and change what the agent remembers, and the files of instructions"},
+	{Name: "secrets", Description: "Give the agent passwords and tokens to use and not to see"},
 	{Name: "mcp", Description: "Look after the MCP servers"},
 	{Name: "components", Description: "Install, change and switch off what dae has beyond the plain agent", Args: "[name]"},
 	{Name: "agents", Description: "See the agents a task can be given to"},
@@ -75,6 +77,8 @@ func (m *Model) offered(name string) bool {
 		has = m.options.Background != nil
 	case "memory":
 		_, has = m.backend.(MemoryLister)
+	case "secrets":
+		_, has = m.backend.(SecretKeeper)
 	case "mcp":
 		_, has = m.backend.(MCPKeeper)
 	case "components":
@@ -89,6 +93,8 @@ func (m *Model) offered(name string) bool {
 		_, has = m.backend.(SessionKeeper)
 	case "doctor":
 		_, has = m.backend.(Doctor)
+	case "goal":
+		_, has = m.backend.(GoalKeeper)
 	case "logout":
 		if _, has = m.backend.(ProviderKeeper); !has {
 			_, has = m.backend.(Unpairer)
@@ -212,6 +218,8 @@ func (m *Model) runSlash(line string) tea.Cmd {
 			cmds = append(cmds, m.answer(line, "Plan mode is on: "+m.options.AgentName+" reads and plans, and changes nothing until you approve."))
 		}
 		return tea.Batch(cmds...)
+	case "goal":
+		return m.goalCommand(line, args)
 	case "diff":
 		return m.openDiff()
 	case "tasks":
@@ -237,6 +245,8 @@ func (m *Model) runSlash(line string) tea.Cmd {
 		return m.send(Prompt{Text: initPrompt}, line)
 	case "memory":
 		return m.openMemory()
+	case "secrets":
+		return m.openSecrets()
 	case "mcp":
 		return m.openMCP()
 	case "components":

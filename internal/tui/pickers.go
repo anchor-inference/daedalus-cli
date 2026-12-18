@@ -127,7 +127,9 @@ type pickItem struct {
 
 // picker is a list to choose from: the sessions, the models, the rewind points, the settings.
 type picker struct {
-	title    string
+	title string
+	// about names the list for an event that changes what it shows.
+	about    string
 	subtitle string
 	items    []pickItem
 	cursor   int

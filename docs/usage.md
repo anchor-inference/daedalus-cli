@@ -23,6 +23,9 @@ out. `-p` never asks; it goes on without them and says so.
 turn the empty prompt shows, dim, what you may want to say next, and Tab or → takes it over. The small model
 is asked for it, and only when that costs at most a fiftieth of the turn; `/config` turns it off.
 
+The agent [remembers](memory.md) what it learnt in earlier conversations; `/memory` shows it. Passwords and
+tokens it may use and not see are in [`/secrets`](secrets.md).
+
 ## Conversations
 
 Each is a file on this machine. Prompts you send while the agent works reach it at its next step. `!`
@@ -30,6 +33,8 @@ runs a command of yours, `@file` attaches a file. Before a tool changes a file, 
 was, so `/rewind` can take back the conversation, the files, or both, or put a summary in place of what
 was said before a prompt, or from it on. Text under the mouse that unfolds is underlined: a click shows the
 rest. A file somebody else has changed since is left alone and named. What a shell command changed is not covered: that is what git is for.
+
+`/goal <text>` lets the agent work turn after turn until something is reached: [goals](goal.md).
 
 `dae -w [name]` works in a git worktree: the last commit once more in a folder of its own, under the
 program's data, on the branch `worktree-<name>`. What is not committed here is not in it. On leaving, a

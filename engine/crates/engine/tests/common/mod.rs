@@ -30,6 +30,8 @@ pub struct Client {
     /// Whether `permission.request` is allowed as soon as it arrives.
     pub allow: bool,
     pub calls: Vec<Value>,
+    /// What `text.clean` takes out.
+    pub secret: String,
 }
 
 pub fn now_ms() -> i64 {
@@ -116,6 +118,7 @@ impl Client {
             answer: true,
             allow: false,
             calls: Vec::new(),
+            secret: "hunter2".to_owned(),
         };
         let answer = client.ask(
             "initialize",
@@ -188,6 +191,10 @@ impl Client {
                 let result = hands(&message["params"]);
                 self.reply(&message, result);
             }
+        }
+        if message["method"] == "text.clean" {
+            let value = message["params"].to_string().replace(&self.secret, "«»");
+            self.reply(&message, serde_json::from_str(&value).unwrap());
         }
         if message["method"] == "permission.request" && self.allow {
             self.reply(&message, json!({"decision": "allow"}));

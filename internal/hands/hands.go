@@ -8,6 +8,7 @@ package hands
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -20,6 +21,7 @@ import (
 	"github.com/anchor-inference/daedalus-cli/internal/engine"
 	"github.com/anchor-inference/daedalus-cli/internal/permission"
 	"github.com/anchor-inference/daedalus-cli/internal/ptyd/sidechan"
+	"github.com/anchor-inference/daedalus-cli/internal/secrets"
 )
 
 // Recorder is told of every change to a file before it is made and after, for /rewind.
@@ -47,7 +49,9 @@ type Options struct {
 	OnJobs func(JobEvent)
 	// OnOutput is called with what a foreground command prints, for the screen.
 	OnOutput func(callID, text string)
-	Log      *slog.Logger
+	// Secrets are what the person lets commands use. Nil is none.
+	Secrets *secrets.Keeper
+	Log     *slog.Logger
 }
 
 // Hands run the tools of one session.
@@ -55,8 +59,8 @@ type Hands struct {
 	opt   Options
 	shell shell
 	exec  *sidechan.Exec
-	// secrets takes the keys out of what commands print.
-	secrets *strings.Replacer
+	// keys takes the keys of the environment out of what commands print.
+	keys *strings.Replacer
 
 	mu sync.Mutex
 	// seen is every file the agent has read or written, by what it held then.
@@ -83,7 +87,7 @@ func New(opt Options) (*Hands, error) {
 	if err := os.MkdirAll(opt.Outputs, 0o700); err != nil {
 		return nil, fmt.Errorf("create %s: %w", opt.Outputs, err)
 	}
-	h := &Hands{opt: opt, shell: findShell(), exec: sidechan.NewOpenExec(os.Environ(), home, opt.Log), secrets: secretsOf(os.Environ(), opt.Env), seen: map[string][32]byte{}, foreground: make(chan struct{})}
+	h := &Hands{opt: opt, shell: findShell(), exec: sidechan.NewOpenExec(os.Environ(), home, opt.Log), keys: keysOf(os.Environ(), opt.Env), seen: map[string][32]byte{}, foreground: make(chan struct{})}
 	if opt.Tether != nil {
 		h.exec.Tie(opt.Tether)
 	}
@@ -136,11 +140,16 @@ type Prepared struct {
 	// only once reading them is known to be allowed.
 	Preview func() ([]Change, error)
 	Run     func(ctx context.Context) Result
+	// MainOnly keeps a call from subagents, which do not see enough to make it.
+	MainOnly bool
 }
 
 // Prepare reads a call. The error is for the model.
 func (h *Hands) Prepare(callID, name string, input map[string]any) (*Prepared, error) {
 	a := args(input)
+	if name := h.placeholder(name, input); name != "" {
+		return nil, fmt.Errorf("«secret:%s» stands for a value you do not see, and would be written as it is. A command can use the value: it is in $%s%s. Where a file holds it, change the rest of the file only", name, secrets.Prefix, strings.ToUpper(name))
+	}
 	p, err := h.prepare(callID, name, a)
 	if err != nil {
 		return nil, err
@@ -150,6 +159,17 @@ func (h *Hands) Prepare(callID, name string, input map[string]any) (*Prepared, e
 		p.Description = a.str("description")
 	}
 	return p, nil
+}
+
+// placeholder is the name of a secret whose placeholder a call would put somewhere in the place of
+// the value. To look for one does no harm.
+func (h *Hands) placeholder(tool string, input map[string]any) string {
+	switch tool {
+	case "Read", "Grep", "Glob", "BashOutput", "TaskOutput", "KillShell", "KillBash", "TaskStop":
+		return ""
+	}
+	raw, _ := json.Marshal(input)
+	return h.opt.Secrets.Shown(string(raw))
 }
 
 func (h *Hands) prepare(callID, name string, a args) (*Prepared, error) {
@@ -247,6 +267,7 @@ func (h *Hands) keep(text string) string {
 
 // limited is text as a result: cut when it must be, with the whole on disk.
 func (h *Hands) limited(text string) string {
+	text = h.opt.Secrets.Clean(text)
 	if out, fits := shorten(text, ""); fits {
 		return out
 	}

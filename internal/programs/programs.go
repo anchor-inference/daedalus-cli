@@ -23,6 +23,7 @@ import (
 
 	"github.com/anchor-inference/daedalus-cli/internal/detached"
 	"github.com/anchor-inference/daedalus-cli/internal/hands"
+	"github.com/anchor-inference/daedalus-cli/internal/secrets"
 	"github.com/anchor-inference/daedalus-cli/internal/service"
 )
 
@@ -44,6 +45,8 @@ type Program struct {
 	Name    string `json:"name"`
 	Command string `json:"command"`
 	Folder  string `json:"folder"`
+	// Project is the working folder of the conversation, which says whose secrets the command may use.
+	Project string `json:"project,omitempty"`
 	// Port is where it listens, 0 for a program that does not. Health is a path on it, such as
 	// /health, that answers while the program is well.
 	Port   int    `json:"port,omitempty"`
@@ -93,6 +96,8 @@ const (
 // Keeper is the part of the service that has them.
 type Keeper struct {
 	d *service.Daemon
+	// secrets are what commands may use. Their values are asked for at each start and not written down.
+	secrets *secrets.Keeper
 	// pause is before the first new start after a failure; it doubles with each one after that.
 	pause time.Duration
 
@@ -112,8 +117,8 @@ type program struct {
 	silent int
 }
 
-// NewKeeper makes the part.
-func NewKeeper() *Keeper { return &Keeper{pause: time.Second} }
+// NewKeeper makes the part. s may be nil, for no secrets.
+func NewKeeper(s *secrets.Keeper) *Keeper { return &Keeper{secrets: s, pause: time.Second} }
 
 const file = "programs.json"
 
@@ -217,6 +222,10 @@ func (k *Keeper) launch(p *program) error {
 	if st, err := os.Stat(p.Folder); err != nil || !st.IsDir() {
 		return fmt.Errorf("there is no folder %s", p.Folder)
 	}
+	secret, err := k.secrets.Environment(p.Project, p.Command)
+	if err != nil {
+		return err
+	}
 	path := k.log(p.Name)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
@@ -231,6 +240,9 @@ func (k *Keeper) launch(p *program) error {
 	fmt.Fprintf(out, "=== %s start: %s\n", time.Now().Format(time.DateTime), p.Command)
 	env := os.Environ()
 	for name, value := range p.Env {
+		env = append(env, name+"="+value)
+	}
+	for name, value := range secret {
 		env = append(env, name+"="+value)
 	}
 	if p.Port > 0 {
@@ -577,7 +589,7 @@ func (k *Keeper) begin(ctx context.Context, want Program) (any, error) {
 	if err := want.check(); err != nil {
 		return nil, err
 	}
-	want = Program{Name: want.Name, Command: want.Command, Folder: want.Folder, Port: want.Port, Health: want.Health, Restart: want.Restart, Env: want.Env, Session: want.Session}
+	want = Program{Name: want.Name, Command: want.Command, Folder: want.Folder, Project: want.Project, Port: want.Port, Health: want.Health, Restart: want.Restart, Env: want.Env, Session: want.Session}
 	if want.Port > 0 && taken(want.Port) {
 		return nil, fmt.Errorf("something listens on port %d already: choose another one, or end what is there", want.Port)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -269,6 +270,107 @@ func (f *Fake) Hooks(ctx context.Context) ([]HookInfo, error) {
 
 func (f *Fake) MemoryFiles(ctx context.Context) ([]MemoryFile, error) {
 	return []MemoryFile{{Path: f.info.Cwd + "/AGENTS.md", Scope: "project", Tokens: 1_240}, {Path: f.info.Cwd + "/AGENTS.local.md", Scope: "only you, only here", Tokens: 460}}, nil
+}
+
+// fakeMemory is what the fake remembers, made when it is first looked at.
+type fakeMemory struct {
+	memory    Memory
+	forgotten []Fact
+	secrets   []SecretInfo
+}
+
+func (f *Fake) remembered() *fakeMemory {
+	if f.known == nil {
+		data := "/home/you/.local/share/daedalus-cli/memory"
+		f.known = &fakeMemory{memory: Memory{On: true, OnHere: true, Own: "/home/you/.config/daedalus-cli/memory", Project: data + "/" + baseName(f.info.Cwd) + "-1c9e03ab", Facts: []Fact{
+			{Name: "short-answers", Description: "Wants the result first, in a few plain sentences", Kind: "preference", Updated: "2026-03-02", From: "Fix the cursor bug", Text: "Wants the result first, in a few plain sentences.\n\nWhy: reads on the phone between meetings.\nCounts for reports at the end of a task, not for documentation."},
+			{Name: "knows-go-not-rust", Description: "Has written Go for ten years and is new to Rust", Kind: "person", Updated: "2026-02-14", From: "Port the parser", Text: "Has written Go for ten years and is new to Rust. Explain lifetimes by what Go does instead."},
+			{Name: "release-freeze", Description: "Nothing but fixes goes into main until 2026-03-20", Kind: "project", Project: true, Updated: "2026-03-01", From: "Plan the release", Text: "Nothing but fixes goes into main until 2026-03-20, when 2.0 is tagged."},
+		}}, secrets: []SecretInfo{
+			{Name: "router_admin", Variable: "DAE_SECRET_ROUTER_ADMIN", Description: "the admin password of the router at 192.0.2.1", Updated: f.now()},
+			{Name: "staging_db", Variable: "DAE_SECRET_STAGING_DB", Description: "the password of the staging database", Folder: f.info.Cwd, Here: true, Updated: f.now()},
+		}}
+	}
+	return f.known
+}
+
+func (f *Fake) Memory(ctx context.Context) (Memory, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	k := f.remembered()
+	out := k.memory
+	out.Facts = slices.Clone(out.Facts)
+	if n := len(k.forgotten); n > 0 {
+		out.Forgotten = k.forgotten[n-1].Name
+	}
+	return out, nil
+}
+
+func (f *Fake) FactEdited(ctx context.Context, fact Fact) error { return nil }
+
+func (f *Fake) ForgetFact(ctx context.Context, fact Fact) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	k := f.remembered()
+	k.memory.Facts = slices.DeleteFunc(slices.Clone(k.memory.Facts), func(o Fact) bool { return o == fact })
+	k.forgotten = append(k.forgotten, fact)
+	return nil
+}
+
+func (f *Fake) RestoreFact(ctx context.Context) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	k := f.remembered()
+	n := len(k.forgotten)
+	if n == 0 {
+		return "", errors.New("nothing was forgotten lately")
+	}
+	back := k.forgotten[n-1]
+	k.forgotten = k.forgotten[:n-1]
+	k.memory.Facts = append(k.memory.Facts, back)
+	return back.Name, nil
+}
+
+func (f *Fake) SwitchMemory(ctx context.Context, on, always bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if k := f.remembered(); always {
+		k.memory.On = on
+	} else {
+		k.memory.OnHere = on
+	}
+	return nil
+}
+
+func (f *Fake) Secrets(ctx context.Context) ([]SecretInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.remembered().secrets), nil
+}
+
+func (f *Fake) SetSecret(ctx context.Context, s SecretInfo, value string) error {
+	if s.Name == "" {
+		return errors.New("a name begins with a letter and has letters, digits and _ only, such as router_admin")
+	}
+	if err := f.RemoveSecret(ctx, s); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if s.Here {
+		s.Folder = f.info.Cwd
+	}
+	s.Variable, s.Updated = "DAE_SECRET_"+strings.ToUpper(s.Name), f.now()
+	f.known.secrets = append(f.known.secrets, s)
+	return nil
+}
+
+func (f *Fake) RemoveSecret(ctx context.Context, s SecretInfo) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	k := f.remembered()
+	k.secrets = slices.DeleteFunc(slices.Clone(k.secrets), func(o SecretInfo) bool { return o.Name == s.Name && o.Here == s.Here })
+	return nil
 }
 
 func fakeRules(cwd string) Permissions {

@@ -110,6 +110,9 @@ type OpenSession struct {
 	MaxCostUSD         float64    `json:"max_cost_usd,omitempty"`
 	DeadlineMs         int64      `json:"deadline_ms,omitempty"`
 	AnswerSchema       any        `json:"answer_schema,omitempty"`
+	// Clean says that values must be taken out of what the engine's own tools return: it asks with
+	// text.clean.
+	Clean bool `json:"clean,omitempty"`
 	// Settings and MCPServers come from the command line and count for this session alone.
 	Settings   any `json:"settings,omitempty"`
 	MCPServers any `json:"mcp_servers,omitempty"`
@@ -122,6 +125,9 @@ type OpenedSession struct {
 	Todos   []TodoItem   `json:"todos"`
 	Usage   Usage        `json:"usage"`
 	Context Context      `json:"context"`
+	Goal    *Goal        `json:"goal"`
+	// GoalLimits are those of a goal that names none; `session.clear` leaves them out.
+	GoalLimits *GoalLimits `json:"goal_limits"`
 }
 
 type SessionInfo struct {
@@ -245,6 +251,8 @@ type JobChanged struct {
 	State     string `json:"state"`
 	ExitCode  *int   `json:"exit_code,omitempty"`
 	Tail      string `json:"tail"`
+	// Known is an end the agent needs no word of: it ended the job, or saw it end.
+	Known bool `json:"known,omitempty"`
 }
 
 // ToolCall is the engine asking for one of the client's tools.

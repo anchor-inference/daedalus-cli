@@ -166,6 +166,7 @@ func (m *Model) usageRows() []string {
 // configPage lists the settings; enter or space changes the one under the pointer and saves at once.
 func (m *Model) configPage() *picker {
 	_, compacts := m.backend.(Compactor)
+	_, goals := m.backend.(GoalKeeper)
 	p := &picker{filterable: true, footer: "enter to change " + m.theme.Glyphs.Separator + " esc to close"}
 	onOff := map[bool]string{true: "on", false: "off"}
 	refresh := func(m *Model) {
@@ -191,6 +192,9 @@ func (m *Model) configPage() *picker {
 		if compacts {
 			p.items = append(p.items, pickItem{label: "Summarise the conversation by itself", right: m.theme.Glyphs.Ellipsis, value: "compaction"})
 		}
+		if goals {
+			p.items = append(p.items, pickItem{label: "When a goal pauses by itself", right: m.theme.Glyphs.Ellipsis, value: "goal"})
+		}
 	}
 	flip := func(v bool) *bool {
 		v = !v
@@ -200,6 +204,8 @@ func (m *Model) configPage() *picker {
 		switch item.value {
 		case "compaction":
 			return m.openCompaction("")
+		case "goal":
+			return m.openUsualGoalLimits()
 		case "theme":
 			names := m.themeNames()
 			i := 0
@@ -340,7 +346,7 @@ func (m *Model) drawContext(line string, u ContextUsage) tea.Cmd {
 
 // partShade is the colour of a part of the context.
 func partShade(t *theme.Theme, name string, n int) color.Color {
-	i, ok := map[string]int{"system": 3, "tools": 2, "mcp": 5, "instructions": 4, "skills": 6, "agents": 7, "messages": 1}[name]
+	i, ok := map[string]int{"system": 3, "tools": 2, "mcp": 5, "instructions": 4, "skills": 6, "agents": 7, "notes": 8, "messages": 1}[name]
 	if !ok {
 		i = n
 	}
@@ -971,29 +977,6 @@ func (m *Model) openSkills() tea.Cmd {
 		return out
 	}
 	return reload
-}
-
-func (m *Model) openMemory() tea.Cmd {
-	lister, ok := m.backend.(MemoryLister)
-	if !ok {
-		return nil
-	}
-	p := &picker{title: "Memory", loading: true, subtitle: "These files are in the prompt of every turn.", empty: "None yet. /init writes an AGENTS.md for this project.", footer: "enter to edit " + m.theme.Glyphs.Separator + " esc to close"}
-	p.loaded = func(m *Model, p *picker, data any) {
-		files, _ := data.([]MemoryFile)
-		for _, f := range files {
-			p.items = append(p.items, pickItem{label: shortPath(f.Path), detail: f.Scope, right: formatTokens(f.Tokens) + " tokens", value: f.Path})
-		}
-	}
-	p.choose = func(m *Model, item pickItem) tea.Cmd {
-		path := item.value.(string)
-		m.closeDialog()
-		return m.openInEditor(path, func(_ string, err error) tea.Msg {
-			return sideMsg{line: "/memory", text: "Edited " + shortPath(path) + "; it is read again at the next message", err: err}
-		})
-	}
-	m.dialog = p
-	return m.load("memory", func(ctx context.Context) (any, error) { return lister.MemoryFiles(ctx) })
 }
 
 // openTasks lists what runs in the background; enter shows the output and x stops the command.

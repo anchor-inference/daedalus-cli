@@ -26,6 +26,7 @@ import (
 	"github.com/anchor-inference/daedalus-cli/internal/feature/installs"
 	"github.com/anchor-inference/daedalus-cli/internal/hands"
 	"github.com/anchor-inference/daedalus-cli/internal/permission"
+	"github.com/anchor-inference/daedalus-cli/internal/secrets"
 	"github.com/anchor-inference/daedalus-cli/internal/settings"
 	"github.com/anchor-inference/daedalus-cli/internal/snapshot"
 	"github.com/anchor-inference/daedalus-cli/internal/tether"
@@ -71,6 +72,8 @@ type Options struct {
 	Headless  bool
 	Ephemeral bool
 
+	// Secrets are what the person lets the agent's commands use. Nil is none.
+	Secrets *secrets.Keeper
 	// Features are the components whose tools this conversation has.
 	Features []feature.Feature
 	// Installs are the installations of components; nil where there are none.
@@ -116,6 +119,9 @@ type Backend struct {
 	running string // the run id, empty when idle
 	stream  map[string]bool
 	usage   tui.Usage
+	goal    *engine.Goal
+	// usual are the limits of a goal set from now on.
+	usual   engine.GoalLimits
 	snap    *snapshot.Store
 	pending map[string]*ask
 	blocked []tui.Blocked
@@ -193,7 +199,7 @@ func New(opt Options) (*Backend, error) {
 	}
 	b.temp = permission.Real(temp)
 	outputs = filepath.Join(outputs, slug(opt.Cwd))
-	handOptions := hands.Options{Cwd: opt.Cwd, Outputs: outputs, Temp: b.temp, Env: b.settings.Env, Record: recorder{b}, OnJobs: b.onJob, OnOutput: b.onOutput, Log: opt.Log,
+	handOptions := hands.Options{Cwd: opt.Cwd, Outputs: outputs, Temp: b.temp, Env: b.settings.Env, Record: recorder{b}, OnJobs: b.onJob, OnOutput: b.onOutput, Log: opt.Log, Secrets: opt.Secrets,
 		Unread: func() func(string) bool { return b.policy.Unread() }}
 	if opt.Tether != nil {
 		handOptions.Tether = opt.Tether
@@ -221,7 +227,7 @@ func New(opt Options) (*Backend, error) {
 		},
 	})
 	b.tools = newToolset(opt.Features, feature.Session{ID: b.SessionID, Cwd: opt.Cwd, ConfigDir: opt.ConfigDir, DataDir: opt.DataDir,
-		Outputs: outputs, Temp: b.temp, Env: b.settings.Env, Headless: opt.Headless, Tell: b.tell, Turn: b.turn, Log: opt.Log,
+		Outputs: outputs, Temp: b.temp, Env: b.settings.Env, Headless: opt.Headless, Ephemeral: opt.Ephemeral, Tell: b.tell, Turn: b.turn, Log: opt.Log,
 		Notice: func(text string) { b.emit(tui.Notice{Level: tui.NoticeInfo, Text: text}) }})
 	for _, n := range b.settings.Notices {
 		b.emit(tui.Notice{Level: tui.NoticeWarning, Text: n})
@@ -248,7 +254,8 @@ func slug(path string) string {
 // Events is the screen's stream.
 func (b *Backend) Events() <-chan tui.Event { return b.pump.out }
 
-func (b *Backend) emit(e tui.Event) { b.pump.add(e) }
+// emit is the one way to the screen, and from there to a phone that looks on. No secret goes along.
+func (b *Backend) emit(e tui.Event) { b.pump.add(secrets.Everywhere(b.opt.Secrets, e)) }
 
 // Close ends the commands and the engine.
 func (b *Backend) Close() {
@@ -422,6 +429,7 @@ func (b *Backend) watch(p *engine.Process) {
 	death := p.Death()
 	b.opt.Log.Error("the engine ended", "err", death)
 	b.settleAll()
+	b.orphaned()
 	text := death.Error()
 	if id != "" {
 		text += "\nThe conversation is kept; your next message goes on with it."
@@ -463,6 +471,10 @@ func (b *Backend) ready(ctx context.Context) (*engine.Process, string, error) {
 		if _, err := b.open(ctx, engine.OpenSession{Resume: id}); err != nil {
 			return nil, "", fmt.Errorf("take the conversation up again: %w", err)
 		}
+		b.mu.Lock()
+		goal := goalOf(b.goal)
+		b.mu.Unlock()
+		b.emit(tui.GoalChanged{Goal: goal})
 		return p, id, nil
 	}
 	// Nothing was said in it yet, so there is nothing to take up: a new one in its place.
@@ -508,6 +520,7 @@ func (b *Backend) open(ctx context.Context, request engine.OpenSession) (engine.
 		return opened, err
 	}
 	request.Cwd, request.Trusted, request.Tools = b.opt.Cwd, b.opt.Trusted, b.specs()
+	request.Clean = b.opt.Secrets != nil
 	request.AppendSystemPrompt, request.Headless, request.Ephemeral = b.opt.AppendSystemPrompt, b.opt.Headless, b.opt.Ephemeral
 	request.MaxTurns, request.MaxCostUSD = b.opt.MaxTurns, b.opt.MaxCostUSD
 	if b.opt.Settings != nil {
@@ -534,7 +547,7 @@ func (b *Backend) open(ctx context.Context, request engine.OpenSession) (engine.
 		_ = p.Call(ctx, "session.close", map[string]any{"session_id": opened.Session.ID}, nil)
 		err = fmt.Errorf("this conversation belongs to another folder. Go on with it there:\n  cd %s && dae --resume %s", ShellQuote(opened.Session.Cwd), opened.Session.ID)
 	}
-	b.adopt(p, opened, err)
+	b.adopt(p, opened, request.Tools, err)
 	return opened, err
 }
 
@@ -548,7 +561,7 @@ func ShellQuote(s string) string {
 
 // adopt makes an opened session the shown one, and then lets the events through that came before its
 // answer was read.
-func (b *Backend) adopt(p *engine.Process, opened engine.OpenedSession, err error) {
+func (b *Backend) adopt(p *engine.Process, opened engine.OpenedSession, offered []engine.ToolSpec, err error) {
 	b.mu.Lock()
 	b.shut = nil
 	if err != nil && b.session.ID == "" {
@@ -566,6 +579,10 @@ func (b *Backend) adopt(p *engine.Process, opened engine.OpenedSession, err erro
 		// Who waits in a conversation that is left waits for nothing.
 		b.settleTurns(func(a *awaited) bool { return a.session != opened.Session.ID }, "interrupted")
 		b.running = ""
+		b.goal = opened.Goal
+		if opened.GoalLimits != nil {
+			b.usual = *opened.GoalLimits
+		}
 		b.stream = map[string]bool{}
 		b.usage = usageOf(opened.Usage, opened.Context.Used, opened.Context.Window)
 		select {
@@ -589,6 +606,7 @@ func (b *Backend) adopt(p *engine.Process, opened engine.OpenedSession, err erro
 	b.mu.Unlock()
 	if err == nil {
 		b.tellMode(p, opened.Session.ID)
+		b.equip(p, opened.Session.ID, offered)
 	}
 }
 

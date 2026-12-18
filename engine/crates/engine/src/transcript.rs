@@ -14,6 +14,7 @@ use protocore::contracts::types::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::goal::Goal;
 use crate::protocol::{Event, Todo};
 use crate::tools::call_tool;
 use crate::usage::{Spent, Usage};
@@ -118,6 +119,13 @@ pub enum Record {
     Todos {
         items: Vec<Todo>,
     },
+    /// The goal as it stands from here on, or that there is none.
+    Goal {
+        goal: Option<Goal>,
+        /// What the screen shows of the change, where it is worth a line.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<Value>,
+    },
 }
 
 /// The state before a prompt.
@@ -147,6 +155,7 @@ pub struct Transcript {
     pub effort: Option<String>,
     pub compaction: Option<Compaction>,
     pub usage: Usage,
+    pub goal: Option<Goal>,
     /// Messages ever added: names them on the screen.
     count: u64,
     calls: HashMap<String, Value>,
@@ -207,9 +216,20 @@ impl Transcript {
                 self.effort.clone_from(effort);
             }
             Record::Compaction { chosen } => self.compaction.clone_from(chosen),
-            Record::Spent(spent) => self.usage.add(spent),
+            Record::Spent(spent) => {
+                self.usage.add(spent);
+                if let Some(goal) = self.goal.as_mut().filter(|goal| goal.runs()) {
+                    goal.pay(spent.cost_usd);
+                }
+            }
             Record::Worked { ms } => self.usage.duration_ms += ms,
             Record::Todos { items } => self.todos.clone_from(items),
+            Record::Goal { goal, note } => {
+                self.goal.clone_from(goal);
+                let note = note.clone().map(|note| Event::new("goal.note", note));
+                self.screen.extend(note.clone());
+                return note.into_iter().collect();
+            }
         }
         Vec::new()
     }

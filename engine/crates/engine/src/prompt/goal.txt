@@ -1,0 +1,5 @@
+You have a goal in this conversation:
+
+{goal}
+
+Work toward it on your own for as many turns as it takes. After each of your turns a judge, a model of its own, reads the goal beside the end of this conversation. While the goal is not reached, the next turn begins by itself with the judge's next step, so never ask whether to go on. Your word that the goal is reached does not count: show it, with the tests run or the output looked at. If it cannot be reached, say so plainly and say why. If something is left that only the person can decide or provide, ask for it at the end of your turn.

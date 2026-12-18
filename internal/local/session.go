@@ -90,7 +90,7 @@ func (b *Backend) snapshotOf(o engine.OpenedSession) tui.Session {
 			jobs = append(jobs, j)
 		}
 	}
-	return tui.Session{Info: b.info(o.Session), History: b.history(o.History), Queue: queue(o.Queue), Todos: todos(o.Todos), Usage: b.LastUsage(), Jobs: jobs}
+	return tui.Session{Info: b.info(o.Session), History: b.history(o.History), Queue: queue(o.Queue), Todos: todos(o.Todos), Usage: b.LastUsage(), Jobs: jobs, Goal: goalOf(o.Goal)}
 }
 
 // transcript is the file the engine keeps a session in.
@@ -144,6 +144,12 @@ func (b *Backend) sessions(ctx context.Context, asked map[string]any) ([]tui.Ses
 
 // Send gives the agent a prompt, with the files it names.
 func (b *Backend) Send(ctx context.Context, prompt tui.Prompt) error {
+	return b.deliver(ctx, prompt, func(send engine.SendTurn) (string, any) { return "turn.send", send })
+}
+
+// deliver makes the person's words into a message, with what they name and what waits to be told, and
+// hands it to the engine as the call `as` makes of it.
+func (b *Backend) deliver(ctx context.Context, prompt tui.Prompt, as func(engine.SendTurn) (string, any)) error {
 	p, id, err := b.ready(ctx)
 	if err != nil {
 		return err
@@ -174,7 +180,8 @@ func (b *Backend) Send(ctx context.Context, prompt tui.Prompt) error {
 	}
 	items, images := b.attached(ctx, prompt.Text)
 	send.Context, send.Images = append(send.Context, items...), append(send.Images, images...)
-	if err := p.Call(ctx, "turn.send", send, nil); err != nil {
+	method, params := as(send)
+	if err := p.Call(ctx, method, params, nil); err != nil {
 		b.mu.Lock()
 		b.notes = append(notes, b.notes...)
 		b.mu.Unlock()
@@ -418,9 +425,10 @@ func (b *Backend) Clear(ctx context.Context) (tui.Session, error) {
 	b.holding = true
 	b.mu.Unlock()
 	var opened engine.OpenedSession
+	offered := b.tools.refresh()
 	err = p.Call(ctx, "session.clear", map[string]any{"session_id": id}, &opened)
 	opened.Context.Window = b.LastUsage().ContextWindow
-	b.adopt(p, opened, err)
+	b.adopt(p, opened, offered, err)
 	if err != nil {
 		return tui.Session{}, err
 	}
@@ -506,7 +514,7 @@ func (b *Backend) Rewind(ctx context.Context, id string, scope tui.RewindScope) 
 // Shell runs what the person typed after `!`. Nothing is judged: it is their own command.
 func (b *Backend) Shell(ctx context.Context, command string) (tui.ShellResult, error) {
 	out, code, job, err := b.hands.Shell(ctx, b.newID("shell"), command)
-	return tui.ShellResult{Output: out, ExitCode: code, Job: job}, err
+	return tui.ShellResult{Output: b.opt.Secrets.Clean(out), ExitCode: code, Job: job}, err
 }
 
 var modes = map[tui.Guard]permission.Mode{tui.GuardAuto: permission.Auto, tui.GuardAsk: permission.Ask, tui.GuardEdits: permission.AcceptEdits, tui.GuardPlan: permission.Plan, tui.GuardBypass: permission.Bypass}
@@ -651,7 +659,8 @@ func (b *Backend) Suggest(ctx context.Context) (string, error) {
 func (b *Backend) Background(context.Context) error { return b.hands.Background() }
 
 func (b *Backend) JobOutput(_ context.Context, id string) (string, error) {
-	return b.hands.JobOutput(id)
+	out, err := b.hands.JobOutput(id)
+	return b.opt.Secrets.Clean(out), err
 }
 
 func (b *Backend) KillJob(_ context.Context, id string) error { return b.hands.KillJob(id) }
