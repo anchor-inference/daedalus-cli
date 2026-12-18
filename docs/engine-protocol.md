@@ -165,7 +165,8 @@ payload}`; `seq` grows by one within a session while the engine runs.
 
 `history` in a result is the same events, without deltas, as they would be replayed: `user.message`,
 `message.done` (with `channel: "thinking"` for reasoning), `tool.started`, `tool.finished`,
-`compaction`. After them `session.open` adds a `notice` for every entry of the configuration that was
+`compaction`. After them `session.open` adds a `notice` when the configuration names a model that does
+not exist and the default one is used (a `headless` session is not opened then), and for every entry of the configuration that was
 left out.
 
 A tool that is not in the model's list (an MCP server's, which may come at any time) is announced to

@@ -472,6 +472,11 @@ func (m *Model) submit(mode SendMode) tea.Cmd {
 			return m.runSlash(text)
 		}
 	}
+	if m.shut {
+		m.editor.SetValue(raw)
+		m.addNotice(NoticeWarning, "Nothing is open to send this to. /model chooses a model, /login adds a provider, /resume opens an earlier conversation.")
+		return m.commit()
+	}
 	if m.editor.Empty() {
 		// A draft that came back keeps the pictures it names.
 		m.images = nil

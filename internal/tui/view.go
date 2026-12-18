@@ -880,6 +880,9 @@ func (m *Model) connLabel() string {
 	case Online:
 		return ""
 	case Connecting:
+		if m.shut {
+			return t.Fg(t.Palette.Warning).Render("nothing open")
+		}
 		return t.Fg(t.Palette.Warning).Render("connecting" + t.Glyphs.Ellipsis)
 	case Reconnecting:
 		return t.Fg(t.Palette.Warning).Render("reconnecting" + t.Glyphs.Ellipsis)

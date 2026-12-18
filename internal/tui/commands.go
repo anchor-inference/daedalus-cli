@@ -340,7 +340,7 @@ func (m *Model) setModel(line, model, effort string) tea.Cmd {
 			return m.answer(line, o.Label+" has no effort "+effort+"; it has "+strings.Join(o.Efforts, ", "))
 		}
 	}
-	return m.side(line, func(ctx context.Context) (string, error) {
+	change := m.side(line, func(ctx context.Context) (string, error) {
 		if err := m.backend.SetModel(ctx, model, effort); err != nil {
 			return "", err
 		}
@@ -356,6 +356,17 @@ func (m *Model) setModel(line, model, effort string) tea.Cmd {
 		}
 		return text, nil
 	})
+	if !m.shut {
+		return change
+	}
+	open := m.startSession(m.options.Start)
+	return func() tea.Msg {
+		done := change().(sideMsg)
+		if done.err != nil {
+			return done
+		}
+		return open()
+	}
 }
 
 // sideMsg is the answer of a command that had to ask the backend first.

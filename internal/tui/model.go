@@ -97,6 +97,9 @@ type Model struct {
 
 	session SessionInfo
 	started bool
+	// shut says that the first session could not be opened: there is nothing to send to until a
+	// model, a provider or another conversation is chosen.
+	shut bool
 
 	blocks []*block
 	// items are the blocks as they are shown, with those that fold together in one.
@@ -609,6 +612,7 @@ func (m *Model) tickIfNeeded() tea.Cmd {
 
 func (m *Model) started_(msg startedMsg) tea.Cmd {
 	if msg.err != nil {
+		m.shut = !m.started
 		m.addNotice(NoticeError, "Could not open the session: "+msg.err.Error())
 		if strings.Contains(strings.ToLower(msg.err.Error()), "unauthor") || strings.Contains(msg.err.Error(), "401") {
 			m.addNotice(NoticeInfo, "Run /login to pair this device with the server.")
@@ -630,7 +634,7 @@ func (m *Model) started_(msg startedMsg) tea.Cmd {
 
 // loadSession draws a session's snapshot: its history, then whatever waits for the person.
 func (m *Model) loadSession(session Session) {
-	m.started = true
+	m.started, m.shut = true, false
 	m.session = session.Info
 	if m.session.Cwd == "" {
 		m.session.Cwd = m.options.Cwd

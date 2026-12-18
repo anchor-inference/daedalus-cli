@@ -210,6 +210,7 @@ impl Server {
         let wrong = session.extensions.notices().into_iter();
         let wrong = wrong.map(|notice| notice.to_string());
         let notices = wrong
+            .chain(session.doubt.clone())
             .chain(session.catalogue.warnings().iter().cloned())
             .map(|text| json!({"kind": "notice", "payload": {"level": "warning", "text": text}}));
         if let Some(history) = opened["history"].as_array_mut() {

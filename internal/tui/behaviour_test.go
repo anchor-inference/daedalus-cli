@@ -431,3 +431,40 @@ func TestAnAttackersTitleDoesNotReachTheTerminal(t *testing.T) {
 	h.key("ctrl+o")
 	bad()
 }
+
+// wrongModel opens nothing until another model has been chosen.
+type wrongModel struct {
+	*Fake
+	chosen bool
+}
+
+func (w *wrongModel) Start(ctx context.Context, r StartRequest) (Session, error) {
+	if !w.chosen {
+		return Session{}, errors.New("there is no model typo")
+	}
+	return w.Fake.Start(ctx, r)
+}
+
+func (w *wrongModel) SetModel(ctx context.Context, model, effort string) error {
+	w.chosen = true
+	return w.Fake.SetModel(ctx, model, effort)
+}
+
+func TestASessionThatDoesNotOpenLeavesAWayOut(t *testing.T) {
+	h := newHarness(t, 100, 30)
+	w := &wrongModel{Fake: h.fake}
+	h.m.backend, h.m.started = w, false
+	h.send(startedMsg{err: errors.New("there is no model typo")})
+	h.typeText("fix the bug")
+	h.key("enter")
+	h.contains("/model chooses a model")
+	if h.m.running || h.m.editor.Value() != "fix the bug" || len(h.fake.sent) != 0 {
+		t.Fatalf("running %v, left %q, sent %v", h.m.running, h.m.editor.Value(), h.fake.sent)
+	}
+	h.m.editor.SetValue("")
+	h.typeText("/model claude-haiku")
+	h.key("enter")
+	if !w.chosen || !h.m.started || h.m.shut {
+		t.Fatalf("chosen %v, started %v", w.chosen, h.m.started)
+	}
+}

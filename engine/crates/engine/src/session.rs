@@ -126,6 +126,8 @@ pub struct Session {
     pub lender: Arc<Lender>,
     pub environment: String,
     asked: OpenParams,
+    /// What is wrong with the model the settings name, when another one is used.
+    pub doubt: Option<String>,
     headless: bool,
     ephemeral: bool,
     system: SystemPrompt,
@@ -214,10 +216,8 @@ impl Session {
             let before = before.and_then(|id| catalogue.model(id));
             match params.model.as_ref().or(config.model.as_ref()) {
                 Some(id) if params.model.is_some() || before.is_none() => {
-                    catalogue.model(id).ok_or_else(|| {
-                        let message = format!("there is no model {id}");
-                        Problem::new(Reason::UnknownModel, message)
-                    })
+                    let found = catalogue.model(id);
+                    found.ok_or_else(|| models::unknown(catalogue.as_ref(), id))
                 }
                 _ => before.or_else(|| catalogue.default_model()).ok_or_else(|| {
                     Problem::new(Reason::Unauthorized, "no model provider is configured yet")
@@ -229,6 +229,18 @@ impl Session {
             // It may be one only the provider itself knows of, a local server above all.
             models::refresh(&catalogue).await;
             described = find();
+        }
+        // A wrong name in the settings must not shut the person out of the program they would put it
+        // right with. Where nobody looks it stays an error: another model has another price.
+        let mut doubt = None;
+        if let Err(problem) = &described
+            && params.model.is_none()
+            && !params.headless
+            && let Some(other) = catalogue.default_model()
+        {
+            let said = &problem.message;
+            doubt = Some(format!("{said}: {} is used instead", other.id));
+            described = Ok(other);
         }
         let described = described?;
         let model = described.id.clone();
@@ -271,6 +283,7 @@ impl Session {
             offered,
             lender,
             environment: header.environment.clone(),
+            doubt,
             headless: params.headless,
             ephemeral: params.ephemeral,
             asked: params.clone(),
@@ -611,8 +624,7 @@ impl Session {
 
     pub fn set_model(&self, id: &str, effort: Option<String>) -> Result<Choice, Problem> {
         let model = self.catalogue.model(id);
-        let model = model
-            .ok_or_else(|| Problem::new(Reason::UnknownModel, format!("there is no model {id}")))?;
+        let model = model.ok_or_else(|| models::unknown(self.catalogue.as_ref(), id))?;
         let choice = Choice {
             model: model.id,
             effort: effort.or(model.default_effort),

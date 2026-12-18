@@ -328,6 +328,12 @@ func (b *Backend) SetModel(ctx context.Context, model, effort string) error {
 	if effort == "" && model == b.session.Model {
 		effort = b.session.Effort
 	}
+	if b.shut != nil {
+		// There is no session to change; the one that is opened next takes it.
+		b.opt.Model, b.opt.Effort = model, effort
+		b.mu.Unlock()
+		return nil
+	}
 	b.mu.Unlock()
 	params := map[string]any{"model": model}
 	if effort != "" {

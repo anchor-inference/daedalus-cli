@@ -148,6 +148,19 @@ pub async fn refresh(catalogue: &Arc<dyn Catalogue>) {
     let _ = tokio::time::timeout(REFRESH_PATIENCE, asked).await;
 }
 
+/// A model nobody here knows, with what is wrong about its provider's entry: a mistake there is the
+/// usual reason, and this may be all the person gets to see.
+pub fn unknown(catalogue: &dyn Catalogue, id: &str) -> Problem {
+    let entry = format!("providers.{}:", id.split('/').next().unwrap_or_default());
+    let mut message = format!("there is no model {id}");
+    for warning in catalogue.warnings() {
+        if warning.starts_with(&entry) {
+            message.push_str(&format!(" ({warning})"));
+        }
+    }
+    Problem::new(Reason::UnknownModel, message)
+}
+
 /// The `retry` event.
 pub fn retry_event(attempt: u32, max: u32, wait: Duration, problem: &Problem) -> Value {
     json!({
