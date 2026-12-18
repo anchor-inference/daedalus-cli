@@ -86,7 +86,7 @@ func installing(words []string) bool {
 		}
 	}
 	switch words[1] {
-	case "add", "setup", "update", "login", "logout":
+	case "add", "setup", "update", "login", "logout", "resume":
 		return true
 	case "skills", "packages", "mcp", "config", "components", "secrets", "agents":
 		return !slices.Contains([]string{"", "list", "get", "path", "help"}, verb)
@@ -102,6 +102,8 @@ func installing(words []string) bool {
 var widening = map[string]bool{
 	"bg": true, "background": true, "dangerously-skip-permissions": true, "allowedTools": true, "allowed-tools": true,
 	"add-dir": true, "settings": true, "mcp-config": true,
+	// A conversation that is taken up again has the rights it had.
+	"r": true, "resume": true, "c": true, "continue": true,
 }
 
 // fileMakers are programs whose arguments are always files: a new one at the root of the disk is not

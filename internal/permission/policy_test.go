@@ -80,6 +80,8 @@ func TestCommandsByMode(t *testing.T) {
 		{"dae update", "ask", "ask", "ask", "ask"},
 		{"dae -p --dangerously-skip-permissions 'look'", "ask", "ask", "ask", "ask"},
 		{"dae -p --allowedTools='Bash(sudo *)' 'look'", "ask", "ask", "ask", "ask"},
+		{"dae -r x -p 'look'", "ask", "ask", "ask", "ask"},
+		{"dae resume x", "ask", "ask", "ask", "ask"},
 		{"dae -p 'look at the settings'", "allow", "ask", "ask", "ask"},
 		{"timeout 60 dae add --yes a/b", "ask", "ask", "ask", "ask"},
 		{"nohup env X=1 dae add --yes a/b", "ask", "ask", "ask", "ask"},
