@@ -504,6 +504,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case startedMsg:
 		return m, m.started_(msg)
+	case importedMsg:
+		return m, m.imported(msg)
 	case previewMsg:
 		m.showPreview(msg)
 		return m, m.tickIfNeeded()

@@ -67,13 +67,13 @@ func name() string {
 }
 
 // commandNames are what the first argument may be besides a prompt.
-var commandNames = []string{"login", "logout", "status", "sessions", "resume", "doctor", "mcp", "config", "update", "version", "help"}
+var commandNames = []string{"login", "logout", "status", "sessions", "resume", "import", "doctor", "mcp", "config", "update", "version", "help"}
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) > 1 && (args[1] == "-h" || args[1] == "--help") {
 		switch args[0] {
 		case "login", "logout", "status", "sessions", "resume", "doctor", "version":
-			// These have no page of their own; mcp, config and update do.
+			// These have no page of their own; mcp, import, config and update do.
 			usage(stdout)
 			return 0
 		}
@@ -92,6 +92,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return cmdResume(args[1:], stdin, stdout, stderr)
 		case "doctor":
 			return cmdDoctor(args[1:], stdout, stderr)
+		case "import":
+			return cmdImport(args[1:], stdin, stdout, stderr)
 		case "mcp":
 			return cmdMCP(args[1:], stdout, stderr)
 		case "config":
@@ -119,6 +121,7 @@ func usage(w io.Writer) {
   %[1]s login [provider]          add a provider of models: its key is checked and stored
   %[1]s logout <provider>         forget its key
   %[1]s sessions                  list the conversations of this folder (--all: of every folder)
+  %[1]s import                    go on with a conversation of Claude Code, Codex, Grok or pi
   %[1]s mcp add|add-json|list|get|remove
   %[1]s config [list|get|set|unset|path]
   %[1]s status                    what this is set up with

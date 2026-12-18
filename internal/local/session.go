@@ -136,7 +136,11 @@ func (b *Backend) sessions(ctx context.Context, asked map[string]any) ([]tui.Ses
 	b.mu.Unlock()
 	out := make([]tui.SessionSummary, 0, len(found.Sessions))
 	for _, s := range found.Sessions {
-		out = append(out, tui.SessionSummary{ID: s.ID, Title: s.Title, Cwd: s.Cwd, Branch: s.Branch, Updated: at(s.UpdatedAt), Messages: s.Messages, LastPrompt: s.LastPrompt, CostUSD: s.CostUSD,
+		from := ""
+		if s.Origin != nil {
+			from = s.Origin.Name
+		}
+		out = append(out, tui.SessionSummary{From: from, ID: s.ID, Title: s.Title, Cwd: s.Cwd, Branch: s.Branch, Updated: at(s.UpdatedAt), Messages: s.Messages, LastPrompt: s.LastPrompt, CostUSD: s.CostUSD,
 			Running: s.ID == current && running})
 	}
 	return out, nil

@@ -1,0 +1,16 @@
+{"timestamp":"2026-03-02T10:00:00Z","type":"session_meta","payload":{"id":"019e0000-0000-7000-8000-000000000001","timestamp":"2026-03-02T10:00:00Z","cwd":"/work/project","originator":"codex_cli","cli_version":"0.99.0","source":"cli","git":{"branch":"main"}}}
+{"timestamp":"2026-03-02T10:00:00Z","type":"turn_context","payload":{"turn_id":"t1","cwd":"/work/project","model":"gpt-5.2-codex"}}
+{"timestamp":"2026-03-02T10:00:00Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>\n  <cwd>/work/project</cwd>\n</environment_context>"}]}}
+{"timestamp":"2026-03-02T10:01:00Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Make the date on the page the reader's own"},{"type":"input_image","image_url":"/work/project/gone.png"}]}}
+{"timestamp":"2026-03-02T10:01:00Z","type":"response_item","payload":{"type":"reasoning","summary":[],"encrypted_content":"gAAAAforeign"}}
+{"timestamp":"2026-03-02T10:02:00Z","type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\": [\"bash\", \"-lc\", \"ls\"], \"workdir\": \"/work/project\"}","call_id":"call_1"}}
+{"timestamp":"2026-03-02T10:02:00Z","type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\": [\"git\", \"log\", \"-1\", \"--format=%s by %an\"], \"workdir\": \"/work/project/web\"}","call_id":"call_2"}}
+{"timestamp":"2026-03-02T10:02:00Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_1","output":"{\"output\":\"page.go\\nweb\\n\",\"metadata\":{\"exit_code\":0}}"}}
+{"timestamp":"2026-03-02T10:02:00Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_2","output":"{\"output\":\"fatal: no repository\",\"metadata\":{\"exit_code\":128}}"}}
+{"timestamp":"2026-03-02T10:03:00Z","type":"response_item","payload":{"type":"function_call","name":"update_plan","arguments":"{\"explanation\": \"\", \"plan\": [{\"step\": \"Read page.go\", \"status\": \"completed\"}, {\"step\": \"Use the browser's zone\", \"status\": \"in_progress\"}]}","call_id":"call_3"}}
+{"timestamp":"2026-03-02T10:03:00Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_3","output":"Plan updated"}}
+{"timestamp":"2026-03-02T10:04:00Z","type":"response_item","payload":{"type":"custom_tool_call","name":"apply_patch","call_id":"call_4","input":"*** Begin Patch\n*** Update File: page.go\n@@\n-old\n+new\n*** End Patch"}}
+{"timestamp":"2026-03-02T10:04:00Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"call_4","output":"Success"}}
+{"timestamp":"2026-03-02T10:04:00Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_lost","output":"an answer to nothing"}}
+{"timestamp":"2026-03-02T10:05:00Z","type":"response_item","payload":{"type":"function_call","name":"write_stdin","arguments":"{\"session_id\": 3, \"chars","call_id":"call_5"}}
+{"timestamp":"2026-03-02T10:06:00Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"The date is now the reader's."}]}}

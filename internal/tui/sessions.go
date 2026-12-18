@@ -15,8 +15,8 @@ import (
 	"github.com/anchor-inference/daedalus-cli/internal/tui/textedit"
 )
 
-// openResume lists the saved sessions: this folder's at first, every folder's after ctrl+a.
-func (m *Model) openResume() tea.Cmd {
+// sessionsPage lists the saved sessions: this folder's at first, every folder's after ctrl+a.
+func (m *Model) sessionsPage() (*picker, tea.Cmd) {
 	sep := " " + m.theme.Glyphs.Separator + " "
 	keeper, keeps := m.backend.(SessionKeeper)
 	footer := "enter to go on" + sep + "ctrl+a every folder" + sep + "ctrl+b this branch"
@@ -52,6 +52,9 @@ func (m *Model) openResume() tea.Cmd {
 			if everywhere {
 				about = append(about, shortPath(s.Cwd))
 			}
+			if s.From != "" {
+				about = append(about, "from "+s.From)
+			}
 			title := firstOf(s.Title, oneLine(s.LastPrompt), "Untitled")
 			if s.Running {
 				about = append(about, "working now")
@@ -74,7 +77,7 @@ func (m *Model) openResume() tea.Cmd {
 		m.closeDialog()
 		return m.startAnother(StartRequest{Resume: id})
 	}
-	reload := m.load("sessions", func(ctx context.Context) (any, error) { return m.backend.Sessions(ctx, 200) })
+	reload := m.load(ownSessions, func(ctx context.Context) (any, error) { return m.backend.Sessions(ctx, 200) })
 	p.extra = func(m *Model, msg tea.KeyPressMsg, item *pickItem) (tea.Cmd, bool) {
 		if p.typing {
 			switch {
@@ -139,8 +142,7 @@ func (m *Model) openResume() tea.Cmd {
 		p.footer = footer
 		return nil, false
 	}
-	m.dialog = p
-	return reload
+	return p, reload
 }
 
 // preview shows a saved session in the pager without opening it.

@@ -1,0 +1,6 @@
+{"type":"session","version":3,"id":"pi-1","timestamp":"2026-03-04T10:00:00.000Z","cwd":"/work/project"}
+{"type":"model_change","id":"a","parentId":null,"timestamp":"2026-03-04T10:00:00.000Z","provider":"test","modelId":"pi-model-1"}
+{"type":"message","id":"b","parentId":"a","timestamp":"2026-03-04T10:01:00.000Z","message":{"role":"user","content":[{"type":"text","text":"Two small changes please"}]}}
+{"type":"message","id":"c","parentId":"b","timestamp":"2026-03-04T10:02:00.000Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"hm","thinkingSignature":"s"},{"type":"text","text":"Both at once."},{"type":"toolCall","id":"call_1","name":"edit","arguments":{"path":"a.txt","edits":[{"oldText":"one","newText":"1"},{"oldText":"two","newText":""}]}}],"model":"pi-model-1","provider":"test"}}
+{"type":"message","id":"d","parentId":"c","timestamp":"2026-03-04T10:02:00.000Z","message":{"role":"toolResult","content":[{"type":"text","text":"ok"}],"toolCallId":"call_1","toolName":"edit","isError":false}}
+{"type":"message","id":"e","parentId":"d","timestamp":"2026-03-04T10:03:00.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Done."}],"model":"pi-model-1","provider":"test"}}

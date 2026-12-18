@@ -21,6 +21,7 @@ import (
 	"github.com/anchor-inference/daedalus-cli/internal/config"
 	"github.com/anchor-inference/daedalus-cli/internal/engine"
 	"github.com/anchor-inference/daedalus-cli/internal/feature"
+	"github.com/anchor-inference/daedalus-cli/internal/foreign"
 	"github.com/anchor-inference/daedalus-cli/internal/hands"
 	"github.com/anchor-inference/daedalus-cli/internal/permission"
 	"github.com/anchor-inference/daedalus-cli/internal/settings"
@@ -85,6 +86,7 @@ type Backend struct {
 	policy   *permission.Policy
 	hands    *hands.Hands
 	tools    *toolset
+	foreign  *foreign.Library
 	temp     string
 	pump     *pump
 
@@ -193,6 +195,7 @@ func New(opt Options) (*Backend, error) {
 	if home == "" {
 		home, _ = os.UserHomeDir()
 	}
+	b.foreign = foreign.New(home)
 	b.policy = permission.New(permission.Config{
 		Cwd: opt.Cwd, Folders: append(append([]string{b.temp}, b.settings.Folders...), opt.Folders...), Posix: b.hands.Posix(), Mode: mode, Rules: rules, Home: opt.Home,
 		Readable: []string{outputs, filepath.Join(opt.DataDir, "sessions"), filepath.Join(opt.ConfigDir, "skills"), filepath.Join(home, ".claude", "skills"), filepath.Join(home, ".agents", "skills")},

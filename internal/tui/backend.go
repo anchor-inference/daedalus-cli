@@ -139,6 +139,8 @@ type SessionSummary struct {
 	// LastPrompt is what was asked last, shown where a session has no title yet.
 	LastPrompt string
 	CostUSD    float64
+	// From is the other agent the conversation was brought over from, empty for one that began here.
+	From string
 }
 
 // SendMode says what a prompt sent while the agent works should do.

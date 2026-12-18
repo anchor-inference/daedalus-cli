@@ -61,6 +61,7 @@ type loadMsg struct {
 
 // tabbed is several pages under one title.
 type tabbed struct {
+	// title is drawn before the names; empty is that of the list that is open.
 	title  string
 	names  []string
 	pages  []page
@@ -69,7 +70,11 @@ type tabbed struct {
 
 func (d *tabbed) view(m *Model) []string {
 	rows, hint := d.pages[d.active].body(m)
-	return m.framed(d.title, d.names, d.active, rows, hint+" "+m.theme.Glyphs.Separator+" tab for the next page")
+	title := d.title
+	if p, ok := d.pages[d.active].(*picker); ok && title == "" {
+		title = p.title
+	}
+	return m.framed(title, d.names, d.active, rows, hint+" "+m.theme.Glyphs.Separator+" tab for the next page")
 }
 
 func (d *tabbed) key(m *Model, msg tea.KeyPressMsg) tea.Cmd {

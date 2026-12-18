@@ -33,6 +33,9 @@ program's data, on the branch `worktree-<name>`. What is not committed here is n
 worktree without changes is removed, and one with files changed or commits of its own is kept and named;
 `dae -w` with the same name goes on in it.
 
+A conversation you began with Claude Code, Codex, Grok or pi can be gone on with here: `dae import`, or the
+second page of `/resume`. [What comes along](import.md).
+
 If the engine dies, the conversation goes on with your next message.
 
 ## Files and variables
