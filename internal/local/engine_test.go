@@ -532,6 +532,13 @@ func TestToolsOfAGPTModel(t *testing.T) {
 	if err != nil || c.Window != 100_000 {
 		t.Fatalf("%+v %v", c, err)
 	}
+	// The tools are paid for with every request.
+	for _, part := range c.Parts {
+		t.Logf("%s: %d", part.Name, part.Tokens)
+		if part.Name == "tools" && part.Tokens > 5000 {
+			t.Errorf("the tools take %d tokens", part.Tokens)
+		}
+	}
 }
 
 func TestCloseLeavesNothingBehind(t *testing.T) {

@@ -519,7 +519,8 @@ func (b *Backend) Status(_ context.Context) (tui.Status, error) {
 		{Label: "Trusted", Value: map[bool]string{true: "yes", false: "no: the project's settings only narrow what is allowed"}[b.opt.Trusted]},
 		{Label: "Permissions", Value: b.policy.Mode().String()},
 	}
-	if more := b.policy.Folders()[1:]; len(more) > 0 {
+	more := slices.DeleteFunc(b.policy.Folders()[1:], func(f string) bool { return f == b.temp })
+	if len(more) > 0 {
 		items = append(items, tui.StatusItem{Label: "More folders", Value: strings.Join(more, ", ")})
 	}
 	if s.ID != "" {
@@ -637,7 +638,7 @@ func (b *Backend) MemoryFiles(ctx context.Context) ([]tui.MemoryFile, error) {
 }
 
 func (b *Backend) Permissions(context.Context) (tui.Permissions, error) {
-	out := tui.Permissions{Folders: b.policy.Folders()}
+	out := tui.Permissions{Folders: slices.DeleteFunc(b.policy.Folders(), func(f string) bool { return f == b.temp })}
 	for _, r := range b.policy.Rules() {
 		out.Rules = append(out.Rules, tui.PermissionRule{Kind: tui.RuleKind(r.Kind), Rule: r.Text, Scope: r.Scope})
 	}

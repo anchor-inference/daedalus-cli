@@ -645,7 +645,8 @@ func localDoctor(ctx context.Context, stdout io.Writer) int {
 	}
 	o.Headless = true
 	b, err := local.New(o)
-	if !check("tools", err, "") {
+	if err != nil {
+		check("shell", err, "")
 		return result()
 	}
 	defer b.Close()

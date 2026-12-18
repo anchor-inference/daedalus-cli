@@ -418,6 +418,10 @@ func (h *Headless) turn(ctx context.Context, prompt tui.Prompt) int {
 			case tui.TurnInterrupted:
 				return finish(ExitInterrupted, errors.New("the turn was stopped"))
 			case tui.TurnLimited:
+				if end, ok := ctx.Deadline(); ok && time.Until(end) < end.Sub(out.start)/3 {
+					// The engine asks for a last answer shortly before the time is up, and ends there.
+					return finish(ExitTimeout, errors.New("the time was up before it was done"))
+				}
 				out.limit = true
 				return finish(ExitFailed, errors.New(orElse(e.Err, "the turn reached its limit before it was done")))
 			default:

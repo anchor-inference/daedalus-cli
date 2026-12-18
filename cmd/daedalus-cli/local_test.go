@@ -139,11 +139,11 @@ func TestLocalFailuresHaveTheirExitCodes(t *testing.T) {
 }
 
 func TestLocalTimeout(t *testing.T) {
-	alone(t, says("", tool("Bash", m{"command": "sleep 60"})), says("Never."))
+	alone(t, says("", tool("Bash", m{"command": "sleep 60"})), says("As far as I got."))
 	start := time.Now()
-	code, _, _ := dae(t, "", "-p", "wait", "--timeout", "2s")
-	if code != app.ExitTimeout && code != app.ExitFailed {
-		t.Fatal(code)
+	code, out, _ := dae(t, "", "-p", "wait", "--timeout", "2s")
+	if code != app.ExitTimeout || out != "As far as I got.\n" {
+		t.Fatal(code, out)
 	}
 	if time.Since(start) > 20*time.Second {
 		t.Fatal("it waited for the command")
