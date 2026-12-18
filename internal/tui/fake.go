@@ -57,6 +57,8 @@ type Fake struct {
 	usage     Usage
 	jobs      []Job
 	mcp       []MCPServer
+	packages  []PackageInfo
+	offer     PackageInfo
 	skillsOff map[string]bool
 	rules     Permissions
 	known     *fakeMemory

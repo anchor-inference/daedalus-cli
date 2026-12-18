@@ -231,6 +231,8 @@ type SkillInfo struct {
 	Path        string `json:"path"`
 	Enabled     bool   `json:"enabled"`
 	Typed       bool   `json:"typed"`
+	// Package is the one that brought it, empty for any other.
+	Package string `json:"package"`
 }
 
 type MCPServer struct {

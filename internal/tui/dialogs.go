@@ -230,7 +230,7 @@ func (d *permissionDialog) choices(m *Model) []permissionChoice {
 	case r.Similar != "":
 		out = append(out, permissionChoice{label: "Yes, and don't ask again for: " + r.Similar, kind: AllowSimilar})
 	}
-	if r.Change == nil && lists && m.guard != GuardAuto && m.hasGuard(GuardAuto) {
+	if r.Change == nil && r.Kind != KindConfirm && lists && m.guard != GuardAuto && m.hasGuard(GuardAuto) {
 		out = append(out, permissionChoice{label: "Yes, and switch to auto mode, which decides this kind of thing for you", kind: Allow, guard: GuardAuto, moves: true})
 	}
 	return append(out, permissionChoice{label: "No", kind: Deny})

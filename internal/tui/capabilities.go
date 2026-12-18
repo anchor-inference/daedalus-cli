@@ -32,6 +32,7 @@ type Everything interface {
 	GuardLister
 	Doctor
 	SkillKeeper
+	Extender
 	Suggester
 	GoalKeeper
 }
@@ -93,7 +94,8 @@ type Suggester interface {
 	Suggest(ctx context.Context) (string, error)
 }
 
-// SkillKeeper lists every skill, and switches one off and on for this folder.
+// SkillKeeper lists every skill, and switches one off and on: one of the project for this folder, any
+// other everywhere.
 type SkillKeeper interface {
 	Skills(ctx context.Context) ([]SkillInfo, error)
 	EnableSkill(ctx context.Context, name string, enabled bool) error
@@ -107,6 +109,10 @@ type SkillInfo struct {
 	Source      string
 	Enabled     bool
 	Typed       bool
+	// Package is the one that brought it. From says where any other came from, with its version.
+	Package, From string
+	// Edited was changed since it was installed. Updates and Removes say what can be done with it.
+	Edited, Updates, Removes bool
 }
 
 // AgentLister lists the agents a subagent can be started as.

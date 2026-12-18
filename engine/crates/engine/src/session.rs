@@ -655,6 +655,17 @@ impl Session {
         Ok(())
     }
 
+    /// Take up skills, agents and packages that were installed, changed or removed since.
+    pub fn reload_extensions(&self) {
+        if let Some(news) = self.extensions.reload() {
+            self.note(news);
+        }
+        for notice in self.extensions.notices() {
+            let notice = json!({"level": "warning", "text": notice.to_string()});
+            self.emit("notice", notice);
+        }
+    }
+
     /// Put other notes at the end of the system prompt. It is asked for when a session opens, where it
     /// costs nothing. Later it makes the provider read the conversation anew, so the client does it
     /// only after a summary, or when the person wants something gone from the prompt.
