@@ -2,13 +2,13 @@
 # and dae.exe, a hard link to the client.
 #
 #   install.ps1                       the newest release
-#   install.ps1 -Tag v0.26.0          that release
+#   install.ps1 -Tag v0.1.0          that release
 #   install.ps1 -FromSource           build the checkout this script is in
 #   install.ps1 -Files <folder>       programs already built or downloaded
 #   install.ps1 -NoModifyPath         leave PATH alone
 #   install.ps1 -Uninstall            take the programs and the change of PATH away again
 #
-# Under `irm | iex` there are no arguments; $env:DAE_TAG = 'v0.26.0' picks a release there, and
+# Under `irm | iex` there are no arguments; $env:DAE_TAG = 'v0.1.0' picks a release there, and
 # $env:DAE_NO_MODIFY_PATH = 1 and $env:DAE_UNINSTALL = 1 are the two others.
 #
 # They go into %LOCALAPPDATA%\Programs\daedalus-cli, which is put on the user's PATH. A release is
@@ -365,7 +365,7 @@ function Install-Dae([string[]]$arguments) {
             if ($location -notmatch '/tag/([^/]+)$') { Fail "Found no release at $releases." }
             $tag = $Matches[1]
         }
-        if ($tag -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { Fail "$tag is not a tag such as v0.26.0." }
+        if ($tag -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { Fail "$tag is not a tag such as v0.1.0." }
 
         Write-Host "Downloading $asset of $tag..."
         $zip = Join-Path $work $asset

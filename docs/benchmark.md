@@ -10,7 +10,7 @@ which tools it gives it, and what it sends again with every request.
 
 | | solved | a task | a solved task | the median task | requests | time |
 |---|---|---|---|---|---|---|
-| **dae** 0.26.0 | 52 of 56 | $0.068 | $0.073 | **$0.024** | 5.9 | **68 s** |
+| **dae** 0.1.0 | 52 of 56 | $0.068 | $0.073 | **$0.024** | 5.9 | **68 s** |
 | Pi 1.10.0 | 53 of 56 | **$0.066** | **$0.070** | $0.027 | 5.8 | 75 s |
 | OpenCode 2.2.7 | 51 of 56 | $0.067 | $0.073 | $0.035 | 6.8 | 72 s |
 | Claude Code 2.1.352 | 52 of 56 | $0.092 | $0.100 | $0.041 | 6.9 | 112 s |

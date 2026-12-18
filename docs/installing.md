@@ -33,7 +33,7 @@ newer. What root installed, root updates: `sudo dae update`.
 
 | Linux, macOS | Windows | |
 |---|---|---|
-| `… \| sh -s -- --tag v0.26.0` | `$env:DAE_TAG = 'v0.26.0'` | a certain release |
+| `… \| sh -s -- --tag v0.1.0` | `$env:DAE_TAG = 'v0.1.0'` | a certain release |
 | `… \| PREFIX=/opt/dae/bin sh` | | another folder |
 | `--no-modify-path`, `DAE_NO_MODIFY_PATH=1` | `$env:DAE_NO_MODIFY_PATH = 1` | leave the PATH alone |
 | `--from-source` | `-FromSource` | build it, from a clone |
@@ -55,7 +55,7 @@ f75fa5a293fdd55b36c794f4787f7af8646e4dac95e19d74e6288e55c357c285
 ```sh
 dae update               # the newest release, checked the same way
 dae update --check       # only say whether there is one
-dae update 0.26.0        # a certain one, older ones too
+dae update 0.1.0        # a certain one, older ones too
 ```
 
 Conversations that are open go on with the version they were started with. Once a day, when you leave a

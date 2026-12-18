@@ -1,9 +1,9 @@
 #!/bin/sh
 # Signs a draft release, on the maintainer's own machine:
 #
-#   scripts/sign-release.sh v0.26.0                    # the key minisign keeps by default
-#   scripts/sign-release.sh v0.26.0 ~/keys/daedalus.key
-#   scripts/sign-release.sh v0.26.0 --publish          # and publish it once it is signed
+#   scripts/sign-release.sh v0.1.0                    # the key minisign keeps by default
+#   scripts/sign-release.sh v0.1.0 ~/keys/daedalus.key
+#   scripts/sign-release.sh v0.1.0 --publish          # and publish it once it is signed
 #
 # The release workflow makes the archives and SHA256SUMS into a draft and signs nothing: the release
 # key never leaves the maintainer's machine. This downloads the draft's SHA256SUMS, signs

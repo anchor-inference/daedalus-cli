@@ -3,7 +3,7 @@
 # the client.
 #
 #   install.sh                          the newest release
-#   install.sh --tag v0.26.0            that release
+#   install.sh --tag v0.1.0            that release
 #   install.sh --from-source            build the checkout this script is in
 #   install.sh <folder or .tar.gz>      programs already built or downloaded
 #   install.sh --no-modify-path         leave the shells' profiles alone; DAE_NO_MODIFY_PATH=1 too
@@ -454,7 +454,7 @@ if [ -z "$tag" ]; then
     *) fail "found no release at $releases" ;;
   esac
 fi
-printf '%s\n' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || fail "$tag is not a tag such as v0.26.0"
+printf '%s\n' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || fail "$tag is not a tag such as v0.1.0"
 base="$releases/download/$tag"
 
 # fetch <name>: into $work. It says whether the file is missing or the network failed.

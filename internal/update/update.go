@@ -57,7 +57,7 @@ var versionText = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)
 func Parse(text string) (string, error) {
 	tag := "v" + strings.TrimPrefix(text, "v")
 	if !versionText.MatchString(text) || !semver.IsValid(tag) {
-		return "", fmt.Errorf("%q is not a version such as 0.26.0", text)
+		return "", fmt.Errorf("%q is not a version such as 0.1.0", text)
 	}
 	return tag[1:], nil
 }
