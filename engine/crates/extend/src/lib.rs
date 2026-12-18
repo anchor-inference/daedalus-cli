@@ -26,7 +26,7 @@ mod testing;
 mod web;
 
 pub use agents::{AgentDefinition, AgentMode, covers};
-pub use config::{Compaction, Config, Permissions};
+pub use config::{Compaction, Config, GoalLimits, Permissions};
 pub use hooks::{
     Event, HookEvent, HookInfo, HookTable, Hooks, Moment, Outcome, Permission, Report, Went,
 };
