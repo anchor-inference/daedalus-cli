@@ -34,18 +34,6 @@ impl Catalogue {
 // `on_usage` hears every request once with the cost the provider reported, which the loop's own
 // usage drops; `ProviderProblem` is { reason, provider, message, retry_after }
 pub fn cost(price: &Price, usage: &TokenUsage) -> f64;     // of one request: long prompts cost more
-
-// dae-extend
-pub struct Extensions;     // everything found for one session's folder
-impl Extensions {
-    pub async fn load(roots: Roots, trusted: bool) -> Extensions;
-    pub fn instructions(&self) -> Vec<InstructionFile>;   // in prompt order, with their paths
-    pub fn skills(&self) -> Vec<Skill>;  pub fn commands(&self) -> Vec<Command>;
-    pub fn agents(&self) -> Vec<AgentDefinition>;
-    pub fn tools(&self, gate: Arc<dyn Gate>) -> Vec<Arc<dyn Tool>>;  // Skill, WebFetch, WebSearch, MCP
-    pub fn hooks(&self) -> Arc<Hooks>;
-}
-pub trait Gate;            // asks the client: permission.request
 ```
 
 ## How a conversation runs
@@ -84,6 +72,127 @@ change when a server comes or goes.
 Every text a model reads is in `src/prompt/`, every number in `src/tuning.rs`. The engine sees the
 other two crates through the traits `Catalogue` (`models.rs`) and `Extensions` (`extensions.rs`), which
 the scripted models of [`engine-testing.md`](engine-testing.md) implement as well.
+
+## What `dae-extend` gives the engine
+
+`Extensions` is everything the person and the project add for one session's folder. Loading reads
+files and starts nothing, so it is quick; the MCP servers start in the background when the engine
+calls `mcp().start()`, and the first prompt never waits for them.
+
+```rust
+pub struct Roots { pub cwd: PathBuf, pub config_dir: PathBuf, pub data_dir: PathBuf,
+                   pub home: Option<PathBuf>, pub env: Env, pub credentials: BTreeMap<String, String> }
+
+impl Extensions {
+    pub fn load(roots: Roots, trusted: bool) -> Arc<Extensions>;
+    pub fn project_dir(&self) -> &Path;                    // what hooks know as CLAUDE_PROJECT_DIR
+    pub fn config(&self) -> &Config;                       // providers, model, effort, env, permissions, …
+    pub fn notices(&self) -> Vec<Notice>;                  // what was wrong and in which file and line
+
+    // the system prompt, fixed for the life of the session
+    pub fn instructions(&self) -> Vec<InstructionFile>;    // in prompt order
+    pub fn instructions_text(&self) -> String;             // the same as one text
+    pub fn skill_index(&self, max_chars: usize) -> Option<String>;
+    // after a tool touched a file: what applies from now on, sent as a message
+    pub fn touched(&self, path: &Path) -> Option<String>;
+    pub fn forget_touched(&self);                          // after compaction
+
+    pub fn skills(&self) -> Vec<Skill>;                    // commands are skills of kind Command
+    pub fn commands(&self) -> Vec<CommandInfo>;            // what a person can type, MCP prompts too
+    pub async fn expand(&self, request: Expand<'_>) -> Result<Expanded, String>;   // command.run
+    pub fn agents(&self) -> Vec<AgentDefinition>;          // built-ins `general-purpose`, `explore` too
+    pub fn agent(&self, name: &str) -> Option<AgentDefinition>;
+
+    pub fn hooks(&self) -> Arc<Hooks>;
+    pub fn mcp(&self) -> Arc<McpHub>;                      // start, stop, list, changes, login, …
+    pub fn toolbox(self: &Arc<Self>, host: Arc<dyn Host>) -> Arc<Toolbox>;   // once for a session
+    // commands.list, agents.list, hooks.list, memory.files, mcp.*; None: the method is another's
+    pub async fn call(&self, method: &str, params: &Value) -> Option<Result<Value, String>>;
+}
+
+impl Toolbox {                                             // Skill, WebFetch, WebSearch, ToolSearch, MCP
+    pub fn begin(&self, context_window: u64);              // settles what is in the model's list
+    pub fn tools(&self) -> Vec<Arc<dyn Tool>>;             // `always_load`: in the list; the rest: CallTool
+    pub fn find(&self, name: &str) -> Option<Arc<dyn Tool>>;
+    pub fn take_instructions(&self) -> Option<String>;     // what servers say about their tools, once
+    pub fn forget_instructions(&self);                     // after compaction
+}
+
+// what the engine implements for it
+pub trait Gate { async fn permit(&self, ask: Ask) -> Verdict; }       // permission.request
+pub trait Host: Gate {
+    async fn ask_small(&self, session_id: &str, prompt: String) -> Result<String, String>;
+    async fn shell(&self, session_id: &str, command: &str, allowed: &[String])
+        -> Result<String, String>;                         // the client's Bash, for !`command`
+    async fn read(&self, session_id: &str, path: &Path) -> Result<String, String>;  // for @file
+    async fn fork(&self, fork: Fork) -> Result<String, String>;       // a skill with `context: fork`
+}
+```
+
+**In place of the engine's trait.** `instructions`, `agents` and `tools` (the toolbox's) have the same
+meaning. `skills` becomes `skill_index`, which shortens descriptions before it drops them and leaves
+out what only the person may start. `call` is the same but for the error, a sentence to be wrapped as
+`invalid`. `expand` gets a `Host`, because a command may hold `` !`command` `` and `@file`, and gives
+the skill beside the text: its `allowed_tools` go out as `granted`, its `model` and `effort` count for
+the turn, and one with `fork` runs as a subagent. The core's `HookManager` stays the empty one: hooks
+run where a tool is dispatched, see below. What has no counterpart yet and needs a place in the
+engine:
+
+| | Called |
+|---|---|
+| `notices` | after opening, and after `touched`: one `notice` event each |
+| `mcp().start`, `toolbox.begin` | `start` when the session opens, `begin` before its first request |
+| `mcp().changes` | a watch; each change is an `mcp.changed` event with `mcp().list()` |
+| `touched` | with each path a file tool was called on; the text goes in as a note |
+| `take_instructions` | before each request; the text goes in as a note |
+| `forget_touched`, `forget_instructions` | after a summary |
+| `mcp().stop` | when the session closes |
+
+**The settings files**, lowest to highest. The client reads the same files in the same order for its
+permission rules and the environment of the commands it runs.
+
+| | File | When |
+|---|---|---|
+| 1 | `~/.claude/settings.json` | unless `read_claude_settings` is false |
+| 2 | `<config_dir>/config.json` | always |
+| 3 | `.claude/settings.json` | trusted folder, unless `read_claude_settings` is false |
+| 4 | `.claude/settings.local.json` | as 3 |
+| 5 | `.daedalus/settings.json` | trusted folder |
+| 6 | `.daedalus/settings.local.json` | trusted folder |
+
+Each of 3 to 6 is the nearest one from the working folder up to the repository's root. All that exist
+are read: one of ours never hides one of Claude Code's. Scalars and single variables of `env`: the
+later wins, `null` forgets. The lists of `permissions` and `hooks` add up, and an entry that is there
+twice counts once. Of 1, 3 and 4 only `hooks`, `env`, `permissions`, `disableAllHooks`,
+`claudeMdExcludes` and `disabledMcpjsonServers` are taken. `read_claude_settings` is read from
+`config.json` alone, default true. MCP servers: `mcp_servers` of 2, then `.mcp.json` from the root
+down, then the folder's own entries in `~/.claude.json` (unless `read_claude_settings` is false), then
+`mcp_servers` of 5 and 6; a later entry replaces one of the same name whole.
+
+**Hooks.** `hooks().run(&Moment, &HookEvent) -> Outcome`. The outcome says what the hooks decided
+together: `blocked` (a reason), `permission` (allow or ask, for `hook` of `tool.call` and
+`permission.request`), `updated_input`, `updated_output`, `context` for the model, `halt`, and one
+`Report` per hook for the `hook` event. For a tool reached through `CallTool` the event carries the
+tool's own name and arguments. `Hooks::with(table)` is the same hooks plus those an agent definition
+brings. `HookEvent::of_client` reads the request `hook.run`, and `Outcome::for_client` is its answer.
+
+**MCP tools and the prompt cache.** `tools[]` never changes after the first request. `begin` puts the
+tools of the servers that are connected by then into it, unless their schemas take more than a tenth
+of the window or there are more than 40: then only those marked `alwaysLoad` (a server's entry) or
+`anthropic/alwaysLoad` (a tool's `_meta`). Every other tool, and every one that comes later, is
+announced and called through `CallTool`. `ToolSearch` is in the list when a server is configured; it
+waits up to ten seconds for servers that are still starting, gives the schemas it finds as text, and
+names the servers it could not look into and why. A listed tool whose server is gone stays and
+answers with what is wrong.
+
+A server is kept connected by a task of its own. A remote one that is lost is called again after 1, 2,
+4, 8 and 16 seconds; a local one that ended is started by the next call to it. Tokens of a sign-in
+are in `<data_dir>/mcp/tokens`, one file for each address, mode 0600; what the person turned off is in
+`<data_dir>/mcp/enabled.json`, by folder. A result longer than 50,000 characters goes to
+`<data_dir>/outputs/<session>/<call>.txt`, with its beginning in the conversation.
+
+**`Skill`** results carry `metadata["dae.skill"] = {name, path, allowed_tools, disallowed_tools,
+model, effort}`: what counts from then on in the turn.
 
 ## Providers in the configuration
 

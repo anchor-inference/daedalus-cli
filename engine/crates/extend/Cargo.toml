@@ -14,3 +14,30 @@ protocore = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
+async-trait = { workspace = true }
+futures = { workspace = true }
+tracing = { workspace = true }
+reqwest = { workspace = true }
+base64 = { workspace = true }
+# The official client of the Model Context Protocol: stdio, streamable HTTP, OAuth with PKCE and
+# dynamic registration. Writing our own would be ten thousand lines that follow a moving standard.
+rmcp = { version = "3.12", default-features = false, features = ["client", "base64", "transport-child-process", "transport-streamable-http-client-reqwest", "auth"] }
+# A hook and everything it started die together: a process group on Unix, a job object on Windows.
+# rmcp starts its servers through the same crate.
+process-wrap = { version = "11", default-features = false, features = ["tokio1", "process-session", "job-object", "creation-flags", "kill-on-drop"] }
+serde-saphyr = "3"
+globset = "0.4"
+# A hook's matcher is a JavaScript expression, and people write look-ahead in them.
+fancy-regex = "0.20"
+sha2 = "0.10"
+htmd = "0.8"
+# Pages that are not UTF-8 are still common outside English.
+encoding_rs = "0.8"
+
+# `npx` is `npx.cmd` there, and only the full path of a script starts it.
+[target.'cfg(windows)'.dependencies]
+rmcp = { version = "3.12", default-features = false, features = ["which-command"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+wiremock = { workspace = true }
