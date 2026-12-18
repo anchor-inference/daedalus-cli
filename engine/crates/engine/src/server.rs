@@ -16,10 +16,12 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
+use crate::history::{self, Words};
 use crate::journal::{self, Journal};
 use crate::lender;
 use crate::models::{self, Catalogue};
 use crate::protocol::{OpenParams, PROTOCOL, Problem, Reason, SendParams, ToolSpec, params};
+use crate::questions::Answer as Answered;
 use crate::rpc::{Answer, Peer, Service};
 use crate::script::Scripted;
 use crate::session::Session;
@@ -39,6 +41,11 @@ pub struct Engine {
 }
 
 impl Engine {
+    /// The keys this program knows of, which nothing brought back from a past conversation may show.
+    pub fn keys(&self) -> Vec<String> {
+        self.credentials.all().into_values().collect()
+    }
+
     /// Everything the person and the project add for the folder of a session.
     pub fn extensions(&self, asked: &OpenParams) -> Arc<Extensions> {
         let roots = Roots {
@@ -65,12 +72,6 @@ impl Engine {
 
     pub fn scripted_tools(&self) -> impl Iterator<Item = Arc<dyn Tool>> {
         self.script.iter().flat_map(|script| script.tools())
-    }
-
-    pub fn has_scripted_tools(&self) -> bool {
-        self.script
-            .as_ref()
-            .is_some_and(|script| script.has_tools())
     }
 }
 
@@ -229,6 +230,10 @@ impl Server {
         })
     }
 
+    fn session_of(&self, asked: &Value) -> Result<Arc<Session>, Problem> {
+        self.session(asked["session_id"].as_str().unwrap_or_default())
+    }
+
     async fn open(&self, asked: OpenParams, cleared: bool) -> Answer {
         if asked.cwd.is_empty() {
             return Err(Problem::invalid("a session needs a `cwd`"));
@@ -279,6 +284,22 @@ impl Server {
         Ok(json!({"sessions": journal::list(&engine.data_dir, cwd, query, limit)}))
     }
 
+    /// Past conversations by what was said in them, for the person.
+    async fn search_history(&self, asked: Value) -> Answer {
+        let engine = Arc::clone(self.engine()?);
+        let search = history::Search {
+            words: Words::new(asked["query"].as_str().unwrap_or_default()),
+            folder: asked["cwd"].as_str().map(str::to_owned),
+            limit: asked["limit"].as_u64().unwrap_or(100) as usize,
+            keys: engine.keys(),
+            ..history::Search::default()
+        };
+        let work = move || history::search(&engine.data_dir, &search);
+        let found = tokio::task::spawn_blocking(work).await;
+        let found = found.map_err(|error| Problem::internal(error.to_string()))?;
+        Ok(json!({"sessions": found}))
+    }
+
     fn set_credential(&self, engine: &Engine, provider: &str, key: Option<String>) {
         engine.credentials.set(provider, key.clone());
         if let Some(service) = provider.strip_prefix("search:") {
@@ -305,6 +326,10 @@ impl Server {
             "turn.send" => params::<SendParams>(value.clone()).and_then(|sent| {
                 let session = self.session(&sent.session_id)?;
                 Ok(json!({"queued": session.send(sent, None)?}))
+            }),
+            "questions.answer" => self.session_of(value).and_then(|session| {
+                let answers: Vec<Answered> = params(value["answers"].clone())?;
+                session.answer_questions(&answers)
             }),
             "turn.interrupt"
             | "queue.withdraw"
@@ -399,6 +424,7 @@ impl Server {
                 Ok(json!({"providers": engine.catalogue.providers()}))
             }
             "session.open" => self.open(params(value)?, false).await,
+            "session.search" => self.search_history(value).await,
             "session.history" => {
                 let asked: Named = params(value)?;
                 let found = Journal::look(&self.engine()?.data_dir, &asked.session_id)?;
@@ -449,7 +475,7 @@ impl Server {
                 })
             }
             "web.services" => Ok(json!(self.engine()?.searcher.list())),
-            "web.search" => self.search(params(value)?).await,
+            "web.search" => self.search_web(params(value)?).await,
             "command.run" => {
                 let asked: Named = params(value)?;
                 let session = self.session(&asked.session_id)?;
@@ -496,7 +522,7 @@ impl Server {
     }
 
     /// A search the person asked for themselves, with what the agent would use.
-    async fn search(&self, asked: SearchParams) -> Answer {
+    async fn search_web(&self, asked: SearchParams) -> Answer {
         let engine = self.engine()?;
         let session = asked.session_id.map(|id| self.session(&id)).transpose()?;
         if session.is_none() && asked.service.as_deref().is_none_or(|id| id == "model") {

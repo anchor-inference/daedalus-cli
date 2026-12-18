@@ -190,6 +190,18 @@ func (b *Backend) translate(e engine.Event, stream map[string]bool) []tui.Event 
 		}) []tui.Event {
 			return one(tui.TodosChanged{Items: todos(p.Items)})
 		})
+	case "questions.changed":
+		return decode(e, func(p struct {
+			Items []engine.SideQuestion `json:"items"`
+		}) []tui.Event {
+			return one(tui.SideQuestionsChanged{Items: sideQuestions(p.Items)})
+		})
+	case "questions.answered":
+		return decode(e, func(p struct {
+			Answers []tui.AnsweredQuestion `json:"answers"`
+		}) []tui.Event {
+			return one(tui.SideQuestionsAnswered{Answers: p.Answers})
+		})
 	case "queue.changed":
 		return decode(e, func(p struct {
 			Items []engine.QueuedItem `json:"items"`
@@ -202,7 +214,7 @@ func (b *Backend) translate(e engine.Event, stream map[string]bool) []tui.Event 
 		})
 	case "subagent.changed":
 		return decode(e, func(p engine.SubagentChanged) []tui.Event {
-			return one(tui.SubagentChanged{ID: p.ID, Name: p.Name, Description: p.Description, State: p.State, Detail: p.Activity, ToolCalls: p.ToolCalls, Tokens: p.Tokens, Background: p.Background})
+			return one(tui.SubagentChanged{ID: p.ID, Name: p.Name, Description: p.Description, State: p.State, Detail: p.Activity, ToolCalls: p.ToolCalls, Tokens: p.Tokens, Background: p.Background, Again: p.Again})
 		})
 	case "compaction":
 		return decode(e, func(p engine.Compaction) []tui.Event {
@@ -295,6 +307,14 @@ func todos(items []engine.TodoItem) []tui.Todo {
 	out := make([]tui.Todo, 0, len(items))
 	for _, t := range items {
 		out = append(out, tui.Todo{Text: t.Text, ActiveText: t.ActiveText, Status: map[string]tui.TodoStatus{"pending": tui.TodoPending, "active": tui.TodoActive, "done": tui.TodoDone}[t.Status]})
+	}
+	return out
+}
+
+func sideQuestions(items []engine.SideQuestion) []tui.SideQuestion {
+	out := make([]tui.SideQuestion, 0, len(items))
+	for _, q := range items {
+		out = append(out, tui.SideQuestion{ID: q.ID, Question: q.Question, Why: q.Why, Options: q.Options, At: at(q.At)})
 	}
 	return out
 }

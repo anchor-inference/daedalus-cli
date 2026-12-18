@@ -25,7 +25,7 @@ use crate::models::{self, Opened, Retry, problem_of, retry_event};
 use crate::prompt;
 use crate::protocol::{Problem, Reason};
 use crate::session::Session;
-use crate::tools::{Hand, Outcome, Toolbox};
+use crate::tools::{self, Hand, Outcome, Toolbox};
 use crate::trace::Trace;
 use crate::transcript::{Messages, Record, last_answer, user_message};
 use crate::tuning;
@@ -298,7 +298,7 @@ impl Agent {
 
     fn admits(&self, name: &str) -> bool {
         let definition = self.definition.as_ref();
-        definition.is_none_or(|definition| definition.admits(name))
+        definition.is_none_or(|definition| tools::for_helpers(name) && definition.admits(name))
     }
 
     /// The tools there are beside the model's list.

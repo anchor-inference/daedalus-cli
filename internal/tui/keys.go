@@ -671,6 +671,9 @@ func (m *Model) paste(content string) tea.Cmd {
 		if p, ok := m.dialog.(paster); ok {
 			p.paste(content)
 		}
+		if p, ok := m.dialog.(*picker); ok && p.filterable {
+			return p.search(m, p.filter)
+		}
 		return nil
 	}
 	m.lastKey = m.now()

@@ -60,13 +60,11 @@ pub struct SystemPrompt {
 }
 
 impl SystemPrompt {
-    /// `reaches` says that there may be tools outside the list.
     pub fn main(
         environment: &str,
         extensions: &Extensions,
         append: Option<&str>,
         headless: bool,
-        reaches: bool,
     ) -> Self {
         let mut instructions = instructions(&extensions.instructions_text());
         if let Some(append) = append.filter(|text| !text.trim().is_empty()) {
@@ -75,8 +73,7 @@ impl SystemPrompt {
         }
         Self {
             core: format!(
-                "{SYSTEM}{}{ENVIRONMENT}{environment}{}",
-                if reaches { REACHES } else { "" },
+                "{SYSTEM}{REACHES}{ENVIRONMENT}{environment}{}",
                 if headless { ALONE } else { "" }
             ),
             instructions,

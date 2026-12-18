@@ -51,6 +51,7 @@ type Fake struct {
 	guard     Guard
 	prompts   []Checkpoint
 	sent      []Prompt
+	asides    []SideQuestion
 	steered   []string
 	decided   []Decision
 	usage     Usage
@@ -549,6 +550,8 @@ func (f *Fake) scenario(ctx context.Context, prompt string) (string, bool) {
 		return "the model provider returned 529: overloaded", true
 	case has("plan"):
 		ok = f.planTurn(ctx)
+	case has("for later"):
+		ok = f.laterTurn(ctx)
 	case has("survey"):
 		ok = f.surveyTurn(ctx)
 	case has("several"):

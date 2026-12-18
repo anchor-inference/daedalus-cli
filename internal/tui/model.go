@@ -150,6 +150,7 @@ type Model struct {
 	usage    Usage
 	queue    []QueuedMessage
 	todos    []Todo
+	asides   sideQuestions
 	showTodo bool
 	guard    Guard
 	jobs     []Job
@@ -659,6 +660,7 @@ func (m *Model) loadSession(session Session) {
 	m.usage = session.Usage
 	m.queue = session.Queue
 	m.todos = session.Todos
+	m.asides.items = session.Questions
 	m.jobs = session.Jobs
 	m.goal, m.lateGoalNotes = session.Goal, nil
 	m.touchHeader()
@@ -676,6 +678,7 @@ func (m *Model) resetTranscript() {
 	m.committed = 0
 	m.port, m.unseen = viewport{follow: true}, 0
 	m.todos, m.queue = nil, nil
+	m.asides = sideQuestions{}
 	m.running, m.retry = false, nil
 	m.appendBlock(&block{kind: blockWelcome})
 }

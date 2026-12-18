@@ -27,6 +27,7 @@ const (
 	kindEdit
 	kindAgent
 	kindAsk
+	kindLater
 	kindPlan
 	kindTodo
 	kindJob
@@ -37,9 +38,9 @@ const (
 
 func kindOf(name string) toolKind {
 	switch name {
-	case "Read", "NotebookRead":
+	case "Read", "NotebookRead", "HistoryRead":
 		return kindRead
-	case "Find", "Glob", "Search", "Grep", "LS", "ToolSearch":
+	case "Find", "Glob", "Search", "Grep", "LS", "ToolSearch", "HistorySearch":
 		return kindSearch
 	case "Exec", "Bash", "Shell":
 		return kindShell
@@ -55,6 +56,8 @@ func kindOf(name string) toolKind {
 		return kindAgent
 	case "AskUser", "AskUserQuestion":
 		return kindAsk
+	case "SideQuestion", "DropSideQuestion":
+		return kindLater
 	case "ExitPlanMode", "ProposePlan":
 		return kindPlan
 	case "TodoWrite", "Todo", "TodoUpdate":
@@ -177,6 +180,14 @@ func toolTitle(name string, input map[string]any, cwd string) (display, arg stri
 		return "Question", ""
 	case "ExitPlanMode", "ProposePlan":
 		return "Plan", ""
+	case "SideQuestion":
+		return "Question for later", oneLine(stringArg(input, "question"))
+	case "DropSideQuestion":
+		return "Took a question back", oneLine(stringArg(input, "reason"))
+	case "HistorySearch":
+		return "Search conversations", oneLine(stringArg(input, "query"))
+	case "HistoryRead":
+		return "Read a conversation", firstArg(input, cwd)
 	}
 	if kindOf(name) == kindMCP {
 		server, tool := mcpParts(name)

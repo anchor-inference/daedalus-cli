@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -710,25 +711,29 @@ func openBackend() (*local.Backend, error) {
 	return local.New(o)
 }
 
-func localSessions(ctx context.Context, limit int, all bool, stdout, stderr io.Writer) int {
+func localSessions(ctx context.Context, limit int, all bool, search string, stdout, stderr io.Writer) int {
 	b, err := openBackend()
 	if err != nil {
 		return fail(stderr, err)
 	}
 	defer b.Close()
-	list := b.Sessions
-	if all {
-		list = b.AllSessions
-	}
-	rows, err := list(ctx, limit)
+	rows, err := b.SearchSessions(ctx, search, all, limit)
 	if err != nil {
 		return fail(stderr, err)
 	}
 	if len(rows) == 0 {
-		fmt.Fprintln(stdout, "There is no conversation yet.")
+		switch {
+		case search == "":
+			fmt.Fprintln(stdout, "There is no conversation yet.")
+		case all:
+			fmt.Fprintln(stdout, "No conversation has all these words.")
+		default:
+			fmt.Fprintln(stdout, "No conversation of this folder has all these words; --all looks in every folder.")
+		}
 		return 0
 	}
-	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+	var table bytes.Buffer
+	w := tabwriter.NewWriter(&table, 0, 0, 2, ' ', 0)
 	fmt.Fprint(w, "ID\tWHEN\tMESSAGES\tCOST\tTITLE")
 	if all {
 		fmt.Fprint(w, "\tFOLDER")
@@ -742,6 +747,13 @@ func localSessions(ctx context.Context, limit int, all bool, stdout, stderr io.W
 		fmt.Fprintln(w)
 	}
 	w.Flush()
+	// The place that fits goes under its row: in the table it would push the columns apart.
+	for i, line := range strings.Split(strings.TrimSuffix(table.String(), "\n"), "\n") {
+		fmt.Fprintln(stdout, line)
+		if i > 0 && rows[i-1].Said != "" {
+			fmt.Fprintln(stdout, "    "+rows[i-1].Said)
+		}
+	}
 	return 0
 }
 

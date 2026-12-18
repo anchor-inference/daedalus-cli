@@ -29,9 +29,7 @@ func (b *Backend) SetComponent(ctx context.Context, id, key string, value any) e
 	if err := b.keeper.Set(ctx, id, key, value); err != nil {
 		return err
 	}
-	if on, _ := value.(bool); !b.refreshTools(ctx) && key == feature.Enabled && on && b.tooled(id) {
-		b.emit(tui.Notice{Level: tui.NoticeInfo, Text: b.title(id) + " is on. The agent can use it " + nextTime})
-	}
+	b.refreshTools(ctx)
 	return nil
 }
 
@@ -66,10 +64,8 @@ func (b *Backend) RemoveComponent(ctx context.Context, id string) error {
 	return err
 }
 
-const nextTime = "from the next conversation on (/clear begins one)."
-
-// refreshTools gives the open conversation the tools there are now, and reports whether it has them. One
-// that began without any tool outside its list has no way to new ones.
+// refreshTools gives the open conversation the tools there are now, and reports whether it has them. When
+// the engine does not answer, the session that is opened after it has them.
 func (b *Backend) refreshTools(ctx context.Context) bool {
 	err := b.FeaturesChanged(ctx)
 	if err != nil {
@@ -149,14 +145,9 @@ func (b *Backend) installed(r installs.Record) {
 	case installs.Done:
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		has := b.refreshTools(ctx)
 		text := title + " is installed."
-		switch {
-		case !b.tooled(r.ID):
-		case has:
+		if b.refreshTools(ctx) && b.tooled(r.ID) {
 			text += " The agent can use it now."
-		default:
-			text += " The agent can use it " + nextTime
 		}
 		b.emit(tui.Notice{Level: tui.NoticeInfo, Text: text})
 	case installs.Failed:

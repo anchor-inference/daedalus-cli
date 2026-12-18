@@ -106,6 +106,8 @@ type Session struct {
 	Queue   []QueuedMessage
 	Usage   Usage
 	Todos   []Todo
+	// Questions are those the agent left and went on without.
+	Questions []SideQuestion
 	// Jobs are the background jobs that still run.
 	Jobs []Job
 	// Goal is the one it has, nil without.
@@ -141,6 +143,8 @@ type SessionSummary struct {
 	// LastPrompt is what was asked last, shown where a session has no title yet.
 	LastPrompt string
 	CostUSD    float64
+	// Said is the place in the conversation that fits a search.
+	Said string
 }
 
 // SendMode says what a prompt sent while the agent works should do.
@@ -655,6 +659,8 @@ type SubagentChanged struct {
 	Tokens      int
 	// Background is true when the turn does not wait for it.
 	Background bool
+	// Again is true when it worked before and goes on with what it knows.
+	Again bool
 }
 
 // ModelChanged reports the session's model and effort.

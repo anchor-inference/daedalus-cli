@@ -91,7 +91,7 @@ func TestAComponentIsInstalledWhileAConversationIsOpen(t *testing.T) {
 	}
 }
 
-func TestAConversationThatCannotTakeANewToolSaysSo(t *testing.T) {
+func TestAConversationThatBeganWithoutComponentsTakesTheirTools(t *testing.T) {
 	o := withComponents(t, 10, 0)
 	if err := (feature.Config{Dir: o.ConfigDir}).Set(feature.Service, feature.Enabled, false); err != nil {
 		t.Fatal(err)
@@ -100,14 +100,14 @@ func TestAConversationThatCannotTakeANewToolSaysSo(t *testing.T) {
 	if err := p.InstallComponent(p.ctx(), "browser"); err != nil {
 		t.Fatal(err)
 	}
-	if n := until[tui.Notice](p, nil); !strings.HasPrefix(n.Text, "Browser is installed. The agent can use it from the next conversation") {
+	if n := until[tui.Notice](p, nil); !strings.HasPrefix(n.Text, "Browser is installed. The agent can use it now.") {
 		t.Fatalf("%+v", n)
 	}
 	if err := p.SetComponent(p.ctx(), feature.Service, feature.Enabled, true); err != nil {
 		t.Fatal(err)
 	}
-	if n := until[tui.Notice](p, nil); !strings.HasPrefix(n.Text, "Background service is on. The agent can use it from the next") {
-		t.Fatalf("%+v", n)
+	if p.tools.of("OpenPage") == nil || p.tools.of("Schedule") == nil {
+		t.Fatal("the tools are not those that are there")
 	}
 }
 
