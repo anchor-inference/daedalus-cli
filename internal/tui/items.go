@@ -105,7 +105,7 @@ func (it *item) render(ctx renderContext, current bool) []string {
 	}
 	if live || current {
 		// The elapsed seconds and the blinking bullet are part of what a working item shows.
-		key.second, key.blink = ctx.now.Unix(), ctx.blink
+		key.second, key.blink, key.asking = ctx.now.Unix(), ctx.blink, ctx.asking
 	}
 	if it.cache.valid && it.cache.key == key {
 		return it.cache.lines
@@ -347,7 +347,8 @@ func drawLooking(ctx renderContext, blocks []*block) []string {
 	}
 	style := t.Fg(t.Palette.Text)
 	elapsed := ""
-	if !first.finished {
+	// While a question is open a call may well be waiting behind it: its clock would count the person.
+	if !first.finished && !ctx.asking {
 		if d := ctx.now.Sub(first.started); d >= 2*time.Second {
 			elapsed = " " + t.Glyphs.Separator + " " + formatElapsed(d)
 		}
@@ -385,7 +386,7 @@ func drawLooking(ctx renderContext, blocks []*block) []string {
 				out = append(out, strings.Repeat(" ", resultIndent)+t.Faint().Render(ansi.Truncate(printableLine(line), inner, t.Glyphs.Ellipsis)))
 			}
 		}
-		if ctx.background != "" && kindOf(first.name) == kindShell && ctx.now.Sub(first.started) >= 5*time.Second {
+		if ctx.background != "" && !ctx.asking && kindOf(first.name) == kindShell && ctx.now.Sub(first.started) >= 5*time.Second {
 			out = append(out, strings.Repeat(" ", resultIndent)+t.Faint().Render("("+ctx.background+" to run in the background)"))
 		}
 	}
