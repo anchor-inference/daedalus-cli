@@ -1,13 +1,13 @@
 package theme
 
-// Glyphs are the markers that open each kind of line, in two sets that occupy the same cells.
+// Glyphs are the markers that open each kind of line, in two sets.
 //
-// The drawn set copies Claude Code's markers. The one deliberate difference is the tool bullet:
-// Claude Code draws U+23FA on macOS, but no widely installed monospace font on Linux carries it, so
-// it renders as a notdef box there; the filled circle is in every font and is what Claude Code
-// itself falls back to off macOS. The set below is the portable one; New swaps in U+23FA for a
-// macOS platform. The platform is an option rather than read here, so a test pins it: reading the
-// running system made every golden frame differ on the macOS runner.
+// The layout is the one people know from Claude Code; the marks are our own. The crest, a filled
+// triangle, is the mark of the program: it stands in the window title and at the end of a turn, and
+// while the agent works it turns on its corner. The bullet of macOS is U+23FA, which the system fonts
+// carry there and no common monospace font on Linux does; the filled circle is in every font. The
+// platform is an option rather than read here, so a test pins it: reading the running system made
+// every golden frame differ on the macOS runner.
 type Glyphs struct {
 	// Bullet opens a tool call and an answer.
 	Bullet string
@@ -17,10 +17,14 @@ type Glyphs struct {
 	Prompt string
 	// Pointer marks the selected row of a list.
 	Pointer string
-	// Spinner is the animation of a working turn, played forward then back.
+	// Spinner is the animation of a working turn, played round and round.
 	Spinner []string
-	// Star is the welcome mark and the thinking marker.
-	Star       string
+	// Star is the program's mark: the crest.
+	Star string
+	// Notice opens a line of the program itself, as opposed to the agent's.
+	Notice string
+	// Thought opens the model's reasoning in the detailed transcript.
+	Thought    string
 	Ellipsis   string
 	Separator  string
 	Check      string
@@ -34,18 +38,37 @@ type Glyphs struct {
 	Bang       string
 	ArrowUp    string
 	ArrowDown  string
+	ArrowRight string
 	Rule       string
-	Corner     string
+	// Dashed frames the quoted part of a dialog, Edge tops a panel.
+	Dashed string
+	Edge   string
+	// Branch, LastBranch and Trunk draw a tree.
+	Branch     string
+	LastBranch string
+	Trunk      string
+	Bar        string
+	// Cell, CellPart, CellFree and CellHeld are the squares of the context grid.
+	Cell     string
+	CellPart string
+	CellFree string
+	CellHeld string
+	// Levels are the dials of a low to a maximal effort.
+	Levels []string
+	// Logo is the three rows beside the name at the start.
+	Logo [3]string
 }
 
 // UnicodeGlyphs is the drawn set.
 var UnicodeGlyphs = Glyphs{
 	Bullet:     "●",
 	Result:     "⎿",
-	Prompt:     ">",
+	Prompt:     "❯",
 	Pointer:    "❯",
-	Spinner:    []string{"·", "✢", "✳", "✶", "✻", "✽"},
-	Star:       "✻",
+	Spinner:    []string{"◢", "◣", "◤", "◥"},
+	Star:       "▲",
+	Notice:     "▪",
+	Thought:    "∴",
 	Ellipsis:   "…",
 	Separator:  "·",
 	Check:      "✔",
@@ -59,8 +82,20 @@ var UnicodeGlyphs = Glyphs{
 	Bang:       "!",
 	ArrowUp:    "↑",
 	ArrowDown:  "↓",
+	ArrowRight: "→",
 	Rule:       "─",
-	Corner:     "╭",
+	Dashed:     "╌",
+	Edge:       "▔",
+	Branch:     "├─",
+	LastBranch: "└─",
+	Trunk:      "│ ",
+	Bar:        "│",
+	Cell:       "■",
+	CellPart:   "▪",
+	CellFree:   "□",
+	CellHeld:   "▨",
+	Levels:     []string{"○", "◔", "◑", "◕", "●"},
+	Logo:       [3]string{"▚▖ ▟▙ ▗▞", "▝▜▛▘▝▜▛▘", "  ▜▄▄▛  "},
 }
 
 // ASCIIGlyphs stands in where multi-byte characters cannot be drawn, cell for cell where it can.
@@ -69,8 +104,10 @@ var ASCIIGlyphs = Glyphs{
 	Result:     "L",
 	Prompt:     ">",
 	Pointer:    ">",
-	Spinner:    []string{".", "+", "*", "x", "*", "+"},
-	Star:       "*",
+	Spinner:    []string{"|", "/", "-", "\\"},
+	Star:       "^",
+	Notice:     "-",
+	Thought:    "~",
 	Ellipsis:   "...",
 	Separator:  "|",
 	Check:      "v",
@@ -84,27 +121,38 @@ var ASCIIGlyphs = Glyphs{
 	Bang:       "!",
 	ArrowUp:    "^",
 	ArrowDown:  "v",
+	ArrowRight: "->",
 	Rule:       "-",
-	Corner:     "+",
+	Dashed:     "-",
+	Edge:       "=",
+	Branch:     "|-",
+	LastBranch: "`-",
+	Trunk:      "| ",
+	Bar:        "|",
+	Cell:       "#",
+	CellPart:   "+",
+	CellFree:   ".",
+	CellHeld:   "/",
+	Levels:     []string{".", ":", "-", "=", "#"},
+	Logo:       [3]string{"\\\\ /\\ //", " ||o o||", "  \\__/  "},
 }
 
-// macBullet is the record mark Claude Code draws on macOS, where the system fonts carry it.
+// macBullet is the record mark, which the macOS system fonts carry.
 const macBullet = "⏺"
 
-// SpinnerFrame is the n-th frame of the spinner, played forward and then back so the animation
-// breathes rather than jumping from the last glyph to the first.
+// SpinnerFrame is the n-th frame of the spinner.
 func (g Glyphs) SpinnerFrame(n int) string {
-	frames := g.Spinner
-	if len(frames) < 2 {
-		return frames[0]
-	}
-	cycle := 2*len(frames) - 2
-	n %= cycle
+	n %= len(g.Spinner)
 	if n < 0 {
-		n += cycle
+		n += len(g.Spinner)
 	}
-	if n >= len(frames) {
-		n = cycle - n
+	return g.Spinner[n]
+}
+
+// Level is the dial for the i-th of n effort levels.
+func (g Glyphs) Level(i, n int) string {
+	if n <= 1 {
+		return g.Levels[len(g.Levels)/2]
 	}
-	return frames[n]
+	return g.Levels[min(max(i*(len(g.Levels)-1)/(n-1), 0), len(g.Levels)-1)]
 }

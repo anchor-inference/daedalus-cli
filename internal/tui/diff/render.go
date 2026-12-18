@@ -1,6 +1,7 @@
 package diff
 
 import (
+	"image/color"
 	"strconv"
 	"strings"
 	"unicode"
@@ -8,16 +9,24 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/anchor-inference/daedalus-cli/internal/tui/syntax"
 	"github.com/anchor-inference/daedalus-cli/internal/tui/theme"
 )
 
+// Source is the file a diff is of, for the colours of its code. With no path, or a language nobody
+// knows, the rows are drawn in the text colour.
+type Source struct {
+	Path          string
+	Before, After string
+}
+
 // Render draws lines at width, at most max rows (max <= 0 draws them all).
 //
-// Each row is the line number right-aligned in a gutter, the sign, and the text. Changed rows are
-// tinted across the whole width, so a change reads as a band even when its text is short; the
-// changed words of a line replaced by a similar one are tinted more strongly. Long lines are cut with
-// an ellipsis rather than wrapped: a wrapped row has no line number and reads as a line of its own.
-func Render(t *theme.Theme, lines []Line, width int, max int) []string {
+// Each row is the line number right-aligned in a gutter, the sign, and the code in its syntax colours.
+// Changed rows are tinted across the whole width, so a change reads as a band even when its text is
+// short; the changed words of a line replaced by a similar one are tinted more strongly. A long line
+// goes on in the next row under an empty gutter: what is cut off cannot be reviewed.
+func Render(t *theme.Theme, source Source, lines []Line, width int, max int) []string {
 	if len(lines) == 0 || width <= 0 {
 		return nil
 	}
@@ -26,92 +35,171 @@ func Render(t *theme.Theme, lines []Line, width int, max int) []string {
 		gutter = maxInt(gutter, len(strconv.Itoa(maxInt(line.Old, line.New))))
 	}
 	words := pairWords(lines)
+	before := syntax.Lines(t, source.Path, source.Before)
+	after := syntax.Lines(t, source.Path, source.After)
 
-	shown := lines
-	hidden := 0
-	if max > 0 && len(lines) > max {
-		shown = lines[:max]
-		for _, line := range lines[max:] {
-			if line.Op != Elision {
-				hidden++
-			}
+	var out []string
+	for i, line := range lines {
+		if line.Op == Elision && (i == 0 || i == len(lines)-1) {
+			// The numbers say where the change is; a mark for what is above and below says no more.
+			continue
 		}
-	}
-
-	out := make([]string, 0, len(shown)+1)
-	for i, line := range shown {
-		out = append(out, renderRow(t, line, words[i], gutter, width))
-	}
-	if hidden > 0 {
-		out = append(out, t.Dim().Render(ansi.Truncate(strings.Repeat(" ", gutter+1)+t.Glyphs.Ellipsis+" +"+strconv.Itoa(hidden)+" lines", width, "")))
+		spans := lineOf(after, line.New)
+		if line.Op == Remove {
+			spans = lineOf(before, line.Old)
+		}
+		rows := renderLine(t, line, spans, words[i], gutter, width)
+		if max > 0 && len(out)+len(rows) > max && i > 0 {
+			hidden := 0
+			for _, rest := range lines[i:] {
+				if rest.Op != Elision {
+					hidden++
+				}
+			}
+			if hidden > 0 {
+				note := strings.Repeat(" ", gutter+1) + t.Glyphs.Ellipsis + " +" + strconv.Itoa(hidden) + " lines"
+				if hidden == 1 {
+					note = strings.TrimSuffix(note, "s")
+				}
+				out = append(out, t.Dim().Render(ansi.Truncate(note, width, "")))
+			}
+			break
+		}
+		out = append(out, rows...)
 	}
 	return out
 }
 
-func renderRow(t *theme.Theme, line Line, changed []bool, gutter, width int) string {
+func lineOf(lines [][]syntax.Span, number int) []syntax.Span {
+	if number < 1 || number > len(lines) {
+		return nil
+	}
+	return lines[number-1]
+}
+
+func renderLine(t *theme.Theme, line Line, spans []syntax.Span, changed []bool, gutter, width int) []string {
 	if line.Op == Elision {
-		return t.Dim().Render(ansi.Truncate(strings.Repeat(" ", gutter+1)+t.Glyphs.Ellipsis, width, ""))
+		return []string{t.Faint().Render(ansi.Truncate(strings.Repeat(" ", gutter+1)+t.Glyphs.Ellipsis, width, ""))}
 	}
 	number, sign := line.New, " "
-	var rowBg, gutterBg, wordBg lipgloss.Style
-	text := t.Fg(t.Palette.Text)
+	var row, word color.Color
+	signStyle := t.Dim()
 	switch line.Op {
 	case Add:
 		sign = "+"
-		rowBg, gutterBg, wordBg = t.Bg(t.Palette.DiffAdd), t.Bg(t.Palette.DiffAddDim), t.Bg(t.Palette.DiffAddWord)
+		row, word, signStyle = t.Palette.DiffAdd, t.Palette.DiffAddWord, t.Fg(t.Palette.DiffAddDim)
 	case Remove:
 		number, sign = line.Old, "-"
-		rowBg, gutterBg, wordBg = t.Bg(t.Palette.DiffRemove), t.Bg(t.Palette.DiffRemoveDim), t.Bg(t.Palette.DiffRemoveWord)
-	default:
-		rowBg, gutterBg = t.Style(), t.Style()
-		text = t.Fg(t.Palette.Text)
+		row, word, signStyle = t.Palette.DiffRemove, t.Palette.DiffRemoveWord, t.Fg(t.Palette.DiffRemoveDim)
 	}
-	numberText := strings.Repeat(" ", gutter-len(strconv.Itoa(number))) + strconv.Itoa(number)
-	head := numberText + " " + sign + " "
-	var b strings.Builder
-	if line.Op == Context {
-		b.WriteString(t.Dim().Render(head))
-	} else {
-		b.WriteString(gutterBg.Inherit(text).Render(head))
+	tint := func(style lipgloss.Style, shade color.Color) lipgloss.Style {
+		if t.Plain || shade == nil {
+			return style
+		}
+		return style.Background(shade)
 	}
-	room := width - ansi.StringWidth(head)
+	head := tint(t.Dim(), row).Render(strings.Repeat(" ", gutter-len(strconv.Itoa(number)))+strconv.Itoa(number)+" ") +
+		tint(signStyle, row).Render(sign+" ")
+	room := width - gutter - 3
 	if room <= 0 {
-		return ansi.Truncate(b.String(), width, "")
+		return []string{ansi.Truncate(head, width, "")}
 	}
 
-	segments := split(expandTabs(line.Text), changed)
+	text := strings.TrimRight(expandTabs(line.Text), " ")
+	if line.Op != Context {
+		// A trailing space is part of a change and worth seeing in one.
+		text = expandTabs(line.Text)
+	}
+	cells := paint(text, spans, changed)
+	var rows []string
+	var b strings.Builder
+	b.WriteString(head)
 	used := 0
-	cut := false
-	for _, segment := range segments {
-		if used >= room {
-			cut = true
-			break
+	finish := func() {
+		if pad := room - used; pad > 0 && line.Op != Context {
+			b.WriteString(tint(t.Style(), row).Render(strings.Repeat(" ", pad)))
 		}
-		piece := segment.text
-		w := ansi.StringWidth(piece)
-		if used+w > room {
-			piece = ansi.Truncate(piece, maxInt(0, room-used-ansi.StringWidth(t.Glyphs.Ellipsis)), "")
-			w = ansi.StringWidth(piece)
-			cut = true
+		rows = append(rows, b.String())
+		b.Reset()
+		used = 0
+	}
+	for i := 0; i < len(cells); {
+		j, run := i, 0
+		for j < len(cells) && cells[j].look == cells[i].look && used+run+cells[j].width <= room {
+			run += cells[j].width
+			j++
 		}
-		style := rowBg.Inherit(text)
-		if segment.changed && line.Op != Context {
-			style = wordBg.Inherit(text)
+		if j == i {
+			if used == 0 {
+				// A character wider than the whole row: nothing can show it.
+				break
+			}
+			finish()
+			b.WriteString(tint(t.Style(), row).Render(strings.Repeat(" ", gutter+3)))
+			continue
 		}
-		b.WriteString(style.Render(piece))
-		used += w
-		if cut {
-			break
+		look := cells[i].look
+		style := t.Fg(t.Palette.Text)
+		if look.color != nil {
+			style = t.Fg(look.color).Italic(look.italic)
+		}
+		shade := row
+		if look.changed && line.Op != Context {
+			shade = word
+		}
+		var piece strings.Builder
+		for _, c := range cells[i:j] {
+			piece.WriteString(c.text)
+		}
+		b.WriteString(tint(style, shade).Render(piece.String()))
+		used += run
+		i = j
+	}
+	finish()
+	return rows
+}
+
+type look struct {
+	color   color.Color
+	italic  bool
+	changed bool
+}
+
+type cell struct {
+	text  string
+	width int
+	look  look
+}
+
+// paint lays the syntax colours and the word marks over a line, one character at a time: the two cut
+// the line at different places. The colours are dropped when their text is not the line's, as after an
+// edit of the file that the diff was not made from.
+func paint(text string, spans []syntax.Span, changed []bool) []cell {
+	var cells []cell
+	for _, segment := range split(text, changed) {
+		graphemes := segment.text
+		for len(graphemes) > 0 {
+			cluster, width := ansi.FirstGraphemeCluster(graphemes, ansi.GraphemeWidth)
+			if cluster == "" {
+				break
+			}
+			cells = append(cells, cell{text: cluster, width: width, look: look{changed: segment.changed}})
+			graphemes = graphemes[len(cluster):]
 		}
 	}
-	if cut {
-		b.WriteString(rowBg.Inherit(t.Dim()).Render(t.Glyphs.Ellipsis))
-		used += ansi.StringWidth(t.Glyphs.Ellipsis)
+	i := 0
+	for _, span := range spans {
+		piece := expandTabs(span.Text)
+		for len(piece) > 0 && i < len(cells) {
+			if !strings.HasPrefix(piece, cells[i].text) {
+				return cells
+			}
+			piece = piece[len(cells[i].text):]
+			cells[i].look.color, cells[i].look.italic = span.Color, span.Italic
+			i++
+		}
 	}
-	if pad := room - used; pad > 0 && line.Op != Context {
-		b.WriteString(rowBg.Render(strings.Repeat(" ", pad)))
-	}
-	return b.String()
+	return cells
 }
 
 type segment struct {
