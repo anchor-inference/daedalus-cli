@@ -49,8 +49,29 @@ var errNoProvider = fmt.Errorf("%w: no model provider is set up. Run `dae login`
 type terminal struct {
 	in       io.Reader
 	out, err io.Writer
-	plain    bool
 	lines    *bufio.Reader
+	// ctx ends a question on Ctrl+C: the signal is caught, so it does not end the program by itself.
+	ctx context.Context
+}
+
+// await waits for what read gives, or for the run to be over.
+func (t *terminal) await(read func() (string, error)) (string, error) {
+	type answer struct {
+		text string
+		err  error
+	}
+	got := make(chan answer, 1)
+	go func() {
+		text, err := read()
+		got <- answer{text, err}
+	}()
+	select {
+	case a := <-got:
+		return a.text, a.err
+	case <-t.ctx.Done():
+		fmt.Fprintln(t.out)
+		return "", errLeft
+	}
 }
 
 func (t *terminal) interactive() bool { return isTerminal(t.in) && isTerminalWriter(t.out) }
@@ -61,12 +82,14 @@ func (t *terminal) line(prompt string) (string, error) {
 	if t.lines == nil {
 		t.lines = bufio.NewReader(t.in)
 	}
-	s, err := t.lines.ReadString('\n')
-	if err != nil && s == "" {
-		fmt.Fprintln(t.out)
-		return "", errLeft
-	}
-	return strings.TrimSpace(s), nil
+	return t.await(func() (string, error) {
+		s, err := t.lines.ReadString('\n')
+		if err != nil && s == "" {
+			fmt.Fprintln(t.out)
+			return "", errLeft
+		}
+		return strings.TrimSpace(s), nil
+	})
 }
 
 // secret asks for a text that is not shown.
@@ -76,14 +99,18 @@ func (t *terminal) secret(prompt string) (string, error) {
 		return t.line(prompt)
 	}
 	fmt.Fprint(t.out, prompt)
-	// The terminal shows nothing while the key is typed, so a Ctrl+C must still bring the echo back:
-	// the signal only cancels a context here, and ReadPassword restores the terminal when it returns.
-	raw, err := term.ReadPassword(f.Fd())
-	fmt.Fprintln(t.out)
-	if err != nil {
-		return "", errLeft
+	if before, err := term.GetState(f.Fd()); err == nil {
+		// Left by Ctrl+C, the reading goes on in its goroutine and would leave the echo off.
+		defer func() { _ = term.Restore(f.Fd(), before) }()
 	}
-	return strings.TrimSpace(string(raw)), nil
+	return t.await(func() (string, error) {
+		raw, err := term.ReadPassword(f.Fd())
+		if err != nil {
+			return "", errLeft
+		}
+		fmt.Fprintln(t.out)
+		return strings.TrimSpace(string(raw)), nil
+	})
 }
 
 // choose asks for a number from 1 to n; empty is def, when that is not zero.
@@ -455,7 +482,7 @@ func (s *session) find(ctx context.Context, name string, in io.Reader, out io.Wr
 		for i, r := range rows {
 			fmt.Fprintf(out, "%3d  %-8s %s\n", i+1, since(r.Updated), titleOf(r))
 		}
-		t := terminal{in: in, out: out}
+		t := terminal{in: in, out: out, ctx: ctx}
 		n, err := t.choose("\nResume which? ", len(rows), 0)
 		if err != nil {
 			return "", errors.New("nothing was chosen")
@@ -558,7 +585,7 @@ func localLogin(ctx context.Context, id string, stdin io.Reader, stdout, stderr 
 	if err != nil {
 		return fail(stderr, err)
 	}
-	t := &terminal{in: stdin, out: stdout}
+	t := &terminal{in: stdin, out: stdout, ctx: ctx}
 	if err := addProvider(ctx, t, b, providers, id); err != nil {
 		if errors.Is(err, errLeft) {
 			fmt.Fprintln(stderr, "nothing was stored")

@@ -218,7 +218,7 @@ func cmdMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		s, err = openServer(ctx, &c, stdin, stdout, stderr)
 	} else {
-		s, err = openLocal(ctx, &c, terminal{in: stdin, out: stdout, err: stderr, plain: c.plain})
+		s, err = openLocal(ctx, &c, terminal{in: stdin, out: stdout, err: stderr, ctx: ctx})
 	}
 	if err != nil {
 		if errors.Is(err, errLeft) {
