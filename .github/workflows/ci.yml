@@ -1,6 +1,5 @@
-# Tested on the three systems and built for six targets on every change. The six archives
-# scripts/package.sh makes (daedalus-cli-<os>-<arch>.tar.gz for Linux and macOS, .zip for Windows)
-# are kept as the run's artifact, daedalus-cli.
+# The gates, on every change: both languages on the three systems, and the client's end-to-end tests
+# with the engine built there. The release workflow runs the same before it builds anything.
 name: ci
 
 on:
@@ -8,17 +7,23 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-latest, macos-latest, windows-latest]
+        runner: [ubuntu-24.04, macos-26, windows-2025]
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -27,42 +32,43 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Format
+      # The runners bring rustup, which takes the toolchain engine/rust-toolchain.toml names; the first
+      # cargo would install it as well, but then the cache's key would not know it.
+      - name: Rust toolchain
+        working-directory: engine
+        run: rustup toolchain install && rustc --version
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+
+      - name: Rust format
+        if: runner.os == 'Linux'
+        working-directory: engine
+        run: cargo fmt --all --check
+      - name: Clippy
+        working-directory: engine
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Rust tests
+        working-directory: engine
+        run: cargo test --workspace --locked
+      - name: The engine for the client's tests
+        working-directory: engine
+        run: cargo build --locked -p dae-engine
+
+      - name: Go format
         if: runner.os == 'Linux'
         run: test -z "$(gofmt -l .)"
       - run: go vet ./...
-      # The race detector needs cgo, which the Windows runner's toolchain is not set up for; there
-      # the tests run without it.
-      - name: Test with the race detector
+      # The tests that run the real engine skip where it is not built, except where CI is set, as it is
+      # here: there its absence is a failure (internal/engine/enginetest). The race detector needs cgo,
+      # which the Windows runner's toolchain is not set up for.
+      - name: Go tests with the race detector
         if: runner.os != 'Windows'
         run: go test -race ./...
-      - name: Test
+      - name: Go tests
         if: runner.os == 'Windows'
         run: go test ./...
 
-  build:
-    needs: [test]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Build and pack every target
-        run: |
-          version="0.1.0-dev+${GITHUB_SHA::12}"
-          echo "VERSION=$version" >>"$GITHUB_ENV"
-          scripts/package.sh "$version" dist
-      - name: The Linux build runs and names its version
-        run: |
-          mkdir -p "$RUNNER_TEMP/unpacked"
-          tar -xzf dist/daedalus-cli-linux-amd64.tar.gz -C "$RUNNER_TEMP/unpacked"
-          test "$(tar -tzf dist/daedalus-cli-linux-amd64.tar.gz | LC_ALL=C sort | tr '\n' ' ')" = "LICENSE daedalus-cli "
-          test "$(unzip -Z1 dist/daedalus-cli-windows-amd64.zip | LC_ALL=C sort | tr '\n' ' ')" = "LICENSE daedalus-cli.exe "
-          "$RUNNER_TEMP/unpacked/daedalus-cli" version | tee "$RUNNER_TEMP/said"
-          test "$(cat "$RUNNER_TEMP/said")" = "daedalus-cli $VERSION"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: daedalus-cli
-          path: dist/
-          if-no-files-found: error
+      - name: Shell scripts
+        if: runner.os == 'Linux'
+        run: shellcheck scripts/*.sh
