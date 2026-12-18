@@ -41,6 +41,7 @@ impl Folder {
             home: Some(self.path("")),
             env: Env::default(),
             credentials: Default::default(),
+            command_line: Default::default(),
         }
     }
 }

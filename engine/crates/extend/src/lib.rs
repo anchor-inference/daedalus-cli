@@ -32,7 +32,7 @@ pub use hooks::{
 pub use host::{Ask, Fork, Gate, Host, Verdict};
 pub use instructions::InstructionFile;
 pub use mcp::{McpHub, ServerConfig, ServerInfo, ServerState, Toolbox, Transport};
-pub use roots::{Env, Notice, Roots, Scope};
+pub use roots::{CommandLine, Env, Notice, Roots, Scope};
 pub use skills::{Expand, Expanded, Kind, SKILL_METADATA_KEY, Skill};
 pub use web::{SearchConfig, WebConfig};
 
