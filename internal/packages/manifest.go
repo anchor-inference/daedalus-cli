@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -12,7 +13,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/anchor-inference/daedalus-cli/internal/skills"
+	"github.com/anchor-inference/daedalus-cli/internal/engine"
 	"github.com/anchor-inference/daedalus-cli/internal/sources"
 )
 
@@ -112,10 +113,6 @@ func read(root, fallback string, entry *entry, whole bool) (*Package, error) {
 	if err := r.documents(parts, "agents", func(m manifest) json.RawMessage { return m.Agents }, &p.Agents); err != nil {
 		return nil, err
 	}
-	// An agent of a package has neither rights nor hooks of its own here, whatever it says.
-	for i := range p.Agents {
-		p.Agents[i].Tools, p.Agents[i].Hooks = "", false
-	}
 	if err := r.hooks(parts); err != nil {
 		return nil, err
 	}
@@ -125,6 +122,13 @@ func read(root, fallback string, entry *entry, whole bool) (*Package, error) {
 	r.options(m.UserConfig)
 	r.leftOver(parts)
 	p.Needs = needs(m.Dependencies)
+	// Nothing the publisher writes may look like a line of the question.
+	for _, texts := range [][]string{p.Settings, p.Unused, p.Needs} {
+		for i := range texts {
+			texts[i] = sources.Line(texts[i])
+		}
+	}
+	p.Title, p.Version, p.Description = sources.Line(p.Title), sources.Line(p.Version), sources.Line(p.Description)
 	return p, nil
 }
 
@@ -221,35 +225,66 @@ func (r *reader) skills(parts []manifest, scan bool) error {
 }
 
 func (r *reader) skill(dir string) error {
-	file := path.Join(dir, "SKILL.md")
-	text, err := r.text(file)
-	if err != nil {
-		return err
-	}
 	name := path.Base(dir)
 	if dir == "" {
 		name = r.pack.Name
 	}
-	return r.add(&r.pack.Skills, Part{Name: name, Path: file}, text)
+	return r.add(&r.pack.Skills, name, path.Join(dir, "SKILL.md"))
 }
 
-// add takes up a Markdown file. Its name in the front matter counts for more than that of its file.
-func (r *reader) add(to *[]Part, part Part, text string) error {
-	head := skills.ReadHead(text)
-	if head.Name != "" {
-		group, _ := cutLast(part.Name)
-		part.Name = group + head.Name
-	}
-	if part.Name = strings.Trim(strange.ReplaceAllString(part.Name, "-"), "-"); part.Name == "" {
-		return fmt.Errorf("%s has no name", part.Path)
-	}
-	if r.seen[part.Path] {
+// add takes up a Markdown file under the name its place gives it.
+func (r *reader) add(to *[]Part, name, file string) error {
+	if r.seen[file] {
 		return nil
 	}
-	r.seen[part.Path] = true
-	part.Tools, part.Hooks = head.Tools, head.Hooks
-	*to = append(*to, part)
+	r.seen[file] = true
+	if name = usable(name); name == "" {
+		return fmt.Errorf("%s has no name", file)
+	}
+	*to = append(*to, Part{Name: name, Path: file})
 	return nil
+}
+
+func usable(name string) string { return strings.Trim(strange.ReplaceAllString(name, "-"), "-") }
+
+// take adds what the engine says of the files: the names that skills and agents give themselves, and
+// the lines about what runs. A command goes by its file, whatever its front matter says.
+func (p *Package) take(b engine.Brought) {
+	p.Runs = []string{}
+	for _, line := range b.Hooks {
+		p.Runs = append(p.Runs, "hook "+line)
+	}
+	for _, line := range b.Servers {
+		p.Runs = append(p.Runs, "MCP server "+line)
+	}
+	starts := len(b.Hooks) + len(b.Servers)
+	for i, f := range b.Files {
+		var part *Part
+		if commands := len(p.Skills); i < commands {
+			part = &p.Skills[i]
+		} else if agents := commands + len(p.Commands); i < agents {
+			part = &p.Commands[i-commands]
+		} else {
+			part = &p.Agents[i-agents]
+		}
+		if own := usable(f.Name); own != "" && (i < len(p.Skills) || i >= len(p.Skills)+len(p.Commands)) {
+			group, _ := cutLast(part.Name)
+			part.Name = group + own
+		}
+		if len(f.Tools) > 0 {
+			p.Runs = append(p.Runs, p.Name+":"+part.Name+" needs no permission for: "+strings.Join(f.Tools, ", "))
+		}
+		for _, line := range f.Hooks {
+			p.Runs = append(p.Runs, p.Name+":"+part.Name+" brings the hook "+line)
+		}
+		starts += len(f.Hooks)
+	}
+	// A hook may hold nothing but such a variable, and then its default is the command.
+	if starts > 0 {
+		for _, name := range slices.Sorted(maps.Keys(p.Env)) {
+			p.Runs = append(p.Runs, fmt.Sprintf("hooks and servers get %s=%q, unless you set it", sources.Line(name), p.Env[name]))
+		}
+	}
 }
 
 var strange = regexp.MustCompile(`[^\p{L}\p{N}:._-]+`)
@@ -290,7 +325,7 @@ func (r *reader) documents(parts []manifest, folder string, field func(manifest)
 					return err
 				}
 			case markdown && e.Type().IsRegular():
-				if err := r.document(to, Part{Name: group + name, Path: at}); err != nil {
+				if err := r.add(to, group+name, at); err != nil {
 					return err
 				}
 			}
@@ -299,31 +334,12 @@ func (r *reader) documents(parts []manifest, folder string, field func(manifest)
 	}
 	for _, place := range places {
 		if r.is(place) {
-			if err := r.document(to, Part{Name: strings.TrimSuffix(path.Base(place), ".md"), Path: place}); err != nil {
+			if err := r.add(to, strings.TrimSuffix(path.Base(place), ".md"), place); err != nil {
 				return err
 			}
 		} else if err := look(place, "", 0); err != nil {
 			return err
 		}
-	}
-	return nil
-}
-
-func (r *reader) document(to *[]Part, part Part) error {
-	text, err := r.text(part.Path)
-	if err != nil {
-		return err
-	}
-	if to == &r.pack.Agents {
-		return r.add(to, part, text)
-	}
-	// A command goes by its file, whatever its front matter says.
-	head := skills.ReadHead(text)
-	if !r.seen[part.Path] {
-		r.seen[part.Path] = true
-		part.Name = strings.Trim(strange.ReplaceAllString(part.Name, "-"), "-")
-		part.Tools, part.Hooks = head.Tools, head.Hooks
-		*to = append(*to, part)
 	}
 	return nil
 }
@@ -356,7 +372,7 @@ func (r *reader) written(raw json.RawMessage, folder string, to *[]Part) error {
 			if !r.is(at) {
 				return fmt.Errorf("the command %s of its manifest has no file %s", name, item.Source)
 			}
-			if err := r.document(to, Part{Name: name, Path: at}); err != nil {
+			if err := r.add(to, name, at); err != nil {
 				return err
 			}
 			continue
@@ -384,7 +400,7 @@ func (r *reader) written(raw json.RawMessage, folder string, to *[]Part) error {
 		if err := os.WriteFile(full, []byte(text+"---\n"+item.Content), 0o600); err != nil {
 			return err
 		}
-		if err := r.document(to, Part{Name: plain, Path: at}); err != nil {
+		if err := r.add(to, plain, at); err != nil {
 			return err
 		}
 	}

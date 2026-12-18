@@ -14,6 +14,7 @@ mod expand;
 mod frontmatter;
 mod hooks;
 mod host;
+mod inspect;
 mod instructions;
 mod mcp;
 mod packages;
@@ -32,6 +33,7 @@ pub use hooks::{
     Event, HookEvent, HookInfo, HookTable, Hooks, Moment, Outcome, Permission, Report, Went,
 };
 pub use host::{Ask, Fork, Gate, Host, Search, Verdict};
+pub use inspect::inspect;
 pub use instructions::{Beside, InstructionFile};
 pub use mcp::{McpHub, ServerConfig, ServerInfo, ServerState, Toolbox, Transport};
 pub use roots::{CommandLine, Env, Keys, Notice, Roots, Scope};

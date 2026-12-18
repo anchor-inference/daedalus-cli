@@ -267,11 +267,12 @@ func (b *Backend) permit(ctx context.Context, call permission.Call, q question) 
 		}
 	}
 	if d, ok := b.hookDecision(ctx, call); ok {
-		switch {
-		case d.Decision == "deny":
+		if d.Decision != "allow" {
 			b.refused(call, "a hook refused it")
 			return word{text: orElse(d.Message, "A PermissionRequest hook refused this.")}
-		case call.Confirm == "": // else only the person can say yes
+		}
+		// What a person has to confirm no hook can: it may have come with a package.
+		if call.Confirm == "" {
 			return word{allowed: true, input: d.Input}
 		}
 	}

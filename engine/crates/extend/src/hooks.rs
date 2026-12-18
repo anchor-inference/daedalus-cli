@@ -13,6 +13,7 @@ use fancy_regex::Regex;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
+use crate::inspect;
 use crate::packages::Origin;
 use crate::process::Program;
 use crate::roots::{Env, Scope};
@@ -400,6 +401,50 @@ impl Action {
             Self::Http { url, .. } => url.clone(),
         }
     }
+
+    /// All that runs or is sent, for who decides whether it may.
+    fn line(&self) -> String {
+        match self {
+            Self::Command {
+                command,
+                args,
+                shell,
+            } => {
+                let call = inspect::call(command, args.as_deref().unwrap_or_default());
+                let shell = shell.iter().map(|it| format!(" in {it}"));
+                shell.fold(call, |call, shell| call + &shell)
+            }
+            Self::Http {
+                url,
+                headers,
+                variables,
+            } => {
+                let mut line = url.clone();
+                if !headers.is_empty() {
+                    line.push_str(&format!(" headers {}", json!(headers)));
+                }
+                if !variables.is_empty() {
+                    line.push_str(&format!(" with your variables {}", variables.join(" ")));
+                }
+                line
+            }
+        }
+    }
+
+    /// Puts the folders of a package into what is written.
+    fn place(&mut self, origin: &Origin) {
+        let put = |text: &mut String| *text = origin.place(text);
+        match self {
+            Self::Command { command, args, .. } => {
+                put(command);
+                args.iter_mut().flatten().for_each(put);
+            }
+            Self::Http { url, headers, .. } => {
+                put(url);
+                headers.values_mut().for_each(put);
+            }
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -436,6 +481,14 @@ impl Matcher {
         Regex::new(text)
             .map(Self::Pattern)
             .map_err(|error| error.to_string())
+    }
+
+    fn text(&self) -> String {
+        match self {
+            Self::Any => String::new(),
+            Self::Names(names) => names.join("|"),
+            Self::Pattern(pattern) => pattern.as_str().to_owned(),
+        }
     }
 
     fn takes(&self, subject: Option<&str>) -> bool {
@@ -543,9 +596,24 @@ impl HookTable {
     pub(crate) fn of_package(mut self, origin: &Origin) -> Self {
         let origin = Arc::new(origin.clone());
         for handler in &mut self.0 {
+            handler.action.place(&origin);
+            handler.condition = handler.condition.take().map(|it| origin.place(&it));
             handler.origin = Some(origin.clone());
         }
         self
+    }
+
+    /// Each hook with its moment and all that it runs or sends, for who decides whether it may.
+    pub(crate) fn lines(&self) -> Vec<String> {
+        let line = |handler: &Handler| {
+            let mut line = handler.event.name().to_owned();
+            let matcher = handler.matcher.text();
+            if !matcher.is_empty() {
+                line.push_str(&format!(" ({matcher})"));
+            }
+            inspect::one_line(&format!("{line}: {}", handler.action.line()))
+        };
+        self.0.iter().map(line).collect()
     }
 
     /// An agent's `Stop` is, seen from the session, the end of a subagent.
@@ -562,11 +630,7 @@ impl HookTable {
     pub fn list(&self) -> Vec<HookInfo> {
         let info = |handler: &Handler| HookInfo {
             event: handler.event,
-            matcher: match &handler.matcher {
-                Matcher::Any => String::new(),
-                Matcher::Names(names) => names.join("|"),
-                Matcher::Pattern(pattern) => pattern.as_str().to_owned(),
-            },
+            matcher: handler.matcher.text(),
             command: handler.action.title(),
             path: handler.path.clone(),
             scope: handler.scope,

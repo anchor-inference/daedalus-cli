@@ -67,7 +67,7 @@ func PackageInfo(p *packages.Package) tui.PackageInfo {
 	if p.Plugin != "" && p.Plugin != p.Name {
 		from += ", " + p.Plugin
 	}
-	return tui.PackageInfo{Name: p.Name, Description: p.Description, Version: p.Ref(), From: from, Contents: p.Contents(), Runs: p.Runs(),
+	return tui.PackageInfo{Name: p.Name, Description: p.Description, Version: p.Ref(), From: from, Contents: p.Contents(), Runs: p.Runs,
 		Settings: p.Settings, Unused: p.Unused, Enabled: p.Enabled}
 }
 

@@ -63,7 +63,9 @@ func newExtender(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer)
 	if err != nil {
 		return nil, err
 	}
-	x := &extender{Options: o, skills: skills.Store{ConfigDir: o.ConfigDir, DataDir: o.DataDir}, packages: packages.Store{DataDir: o.DataDir}, ctx: ctx, out: stdout}
+	x := &extender{Options: o, ctx: ctx, out: stdout}
+	x.skills = skills.Store{ConfigDir: o.ConfigDir, DataDir: o.DataDir, Engine: x.engine()}
+	x.packages = packages.Store{DataDir: o.DataDir, Engine: x.engine()}
 	x.terminal = terminal{in: stdin, out: stdout, err: stderr, ctx: ctx}
 	return x, x.skills.Sync(ctx)
 }
@@ -174,18 +176,12 @@ func (x *extender) say(format string, a ...any) error {
 	return err
 }
 
+func (x *extender) engine() engine.Options { return engine.Alone(x.ConfigDir, x.DataDir, version) }
+
 // ask puts a question about this folder to the engine, which reads the skills.
 func (x *extender) ask(method string, params map[string]any, result any) error {
-	p, err := engine.Start(x.ctx, engine.Options{Path: x.EnginePath, Args: x.EngineArgs, Initialize: engine.Initialize{
-		Client: engine.ClientInfo{Name: "dae", Version: version}, ConfigDir: x.ConfigDir, DataDir: x.DataDir, LogFile: filepath.Join(x.DataDir, "engine.log"),
-		Credentials: map[string]string{},
-	}})
-	if err != nil {
-		return err
-	}
-	defer p.Close()
 	params["cwd"], params["trusted"] = x.Cwd, x.Trusted
-	return p.Call(x.ctx, method, params, result)
+	return engine.Once(x.ctx, x.engine(), method, params, result)
 }
 
 func (x *extender) found() ([]tui.SkillInfo, error) {

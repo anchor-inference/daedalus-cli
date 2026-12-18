@@ -3,6 +3,7 @@ package skills
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/anchor-inference/daedalus-cli/internal/sources"
@@ -37,25 +38,32 @@ func (o *Offer) Summary() string {
 	if programs := o.Programs(); len(programs) > 0 {
 		lines = append(lines, "Programs in it, which the agent may run: "+Few(programs))
 	}
-	if o.Head.Tools != "" {
-		lines = append(lines, "While it is in use the agent needs no permission for: "+o.Head.Tools)
-	}
-	if o.Head.Hooks {
-		lines = append(lines, "Brings hooks: commands that run by themselves while it is in use")
-	}
+	lines = append(lines, o.Head.runs()...)
+	lines = append(lines, o.Head.Problems...)
 	return strings.Join(lines, "\n")
 }
 
-// Asks says whether an update brings something that runs and that the person has not seen: a program, a
-// right or a hook that is new or different.
-func (o *Offer) Asks() bool {
-	added, changed, _ := sources.Difference(o.Before, o.Files)
-	for _, f := range append(added, changed...) {
-		if f.Program {
-			return true
-		}
+// runs are the lines about what needs no permission and what runs by itself.
+func (h Head) runs() []string {
+	var out []string
+	if len(h.Tools) > 0 {
+		out = append(out, "While it is in use the agent needs no permission for: "+strings.Join(h.Tools, ", "))
 	}
-	return o.Head.Tools != o.old.Tools || o.Head.Hooks
+	for _, hook := range h.Hooks {
+		out = append(out, "Runs by itself while it is in use: hook "+hook)
+	}
+	return out
+}
+
+// Asks says whether an update brings something that runs and that the person has not seen: a right, a
+// hook or a program that is new or different, or a file that one of them may lead to.
+func (o *Offer) Asks() bool {
+	runs, before := o.Head.runs(), o.old.runs()
+	if slices.ContainsFunc(runs, func(line string) bool { return !slices.Contains(before, line) }) {
+		return true
+	}
+	added, changed := sources.MayRun(o.Before, o.Files, runs)
+	return len(added)+len(changed) > 0
 }
 
 // Place is where it will lie.
