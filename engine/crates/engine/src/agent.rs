@@ -230,14 +230,16 @@ impl Agent {
                 }
                 leg::Ended::Cut(Cut::Summary(focus)) => {
                     // Told as an event; the turn can go on without.
-                    let _ = compact::summarise(self, &model, &focus, "manual").await;
+                    let _ = compact::summarise(self, &model, &focus, "manual", None).await;
                 }
                 leg::Ended::Cut(Cut::Fault(failure)) => {
                     let problem = problem_of(&failure, &model.provider);
                     let room = self.session.makes_room();
                     if problem.reason == Reason::ContextTooLong && !overflowed && room {
                         overflowed = true;
-                        if let Err(problem) = compact::summarise(self, &model, "", "auto").await {
+                        if let Err(problem) =
+                            compact::summarise(self, &model, "", "auto", None).await
+                        {
                             return self.failed(problem);
                         }
                         continue;

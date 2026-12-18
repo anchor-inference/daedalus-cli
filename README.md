@@ -85,8 +85,8 @@ out. `dae config --help` and `dae mcp --help` change ours.
 
 Each is a file on this machine. Prompts you send while the agent works reach it at its next step. `!`
 runs a command of yours, `@file` attaches a file. Before a tool changes a file, the file is kept as it
-was, so `/rewind` can take back the conversation, the files, or both. A file somebody else has changed
-since is left alone and named. What a shell command changed is not covered: that is what git is for.
+was, so `/rewind` can take back the conversation, the files, or both, or put a summary in place of what
+was said before a prompt, or from it on. A file somebody else has changed since is left alone and named. What a shell command changed is not covered: that is what git is for.
 
 If the engine dies, the conversation goes on with your next message.
 

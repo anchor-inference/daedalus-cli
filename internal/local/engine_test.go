@@ -286,6 +286,32 @@ func TestTurnWithApprovalEditResumeAndRewind(t *testing.T) {
 	}
 }
 
+func TestSummariesOfAPart(t *testing.T) {
+	o := home(t)
+	p, _ := start(t, o, m{"replies": m{"main": []m{says("One."), says("Two."), says("Three.")}, "compact": []m{{"text": "The beginning in short."}}}}, tui.StartRequest{})
+	for _, text := range []string{"first", "second", "third"} {
+		p.send(text)
+		p.ended()
+	}
+	points, err := p.Checkpoints(p.ctx())
+	if err != nil || len(points) != 3 || points[0].Files == nil || points[0].Code {
+		t.Fatalf("%+v %v", points, err)
+	}
+	if err := p.Rewind(p.ctx(), points[1].ID, tui.RewindSummarizeBefore); err != nil {
+		t.Fatal(err)
+	}
+	if c := until(p, func(c tui.CompactionChanged) bool { return !c.Running }); c.Err != "" || c.Summary != "The beginning in short." {
+		t.Fatalf("%+v", c)
+	}
+	if err := p.Rewind(p.ctx(), points[2].ID, tui.RewindSummarize); err != nil {
+		t.Fatal(err)
+	}
+	h := until[tui.HistoryReset](p, nil).History
+	if c, ok := h[len(h)-1].(tui.CompactionChanged); !ok || c.Summary == "" {
+		t.Fatalf("%+v", h)
+	}
+}
+
 func TestDenyWithAWordGoesOnAndWithoutOneStops(t *testing.T) {
 	o := home(t)
 	o.Mode = mode(permission.Ask)

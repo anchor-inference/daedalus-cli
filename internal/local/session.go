@@ -408,9 +408,7 @@ func (b *Backend) Checkpoints(ctx context.Context) ([]tui.Checkpoint, error) {
 		if snap != nil {
 			files, ok := snap.Files(p.ID)
 			c.Code = ok
-			if ok {
-				c.Files = []tui.FileCount{}
-			}
+			c.Files = []tui.FileCount{}
 			for _, f := range files {
 				c.Files = append(c.Files, tui.FileCount{Path: b.show(f.Path), Added: f.Added, Removed: f.Removed})
 			}
@@ -457,6 +455,9 @@ func (b *Backend) Rewind(ctx context.Context, id string, scope tui.RewindScope) 
 		if scope == tui.RewindCode {
 			return nil
 		}
+	}
+	if scope == tui.RewindSummarizeBefore {
+		return b.call(ctx, "session.compact", map[string]any{"prompt_id": id}, nil)
 	}
 	var out engine.OpenedSession
 	if err := b.call(ctx, "session.rewind", map[string]any{"prompt_id": id, "summarize": scope == tui.RewindSummarize}, &out); err != nil {

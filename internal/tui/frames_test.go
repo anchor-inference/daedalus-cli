@@ -188,8 +188,8 @@ func TestFrameRewindPicker(t *testing.T) {
 	h.golden("rewind")
 	// The newest prompt has no code snapshot; the one before it has.
 	h.key("up", "enter")
-	h.contains("The files and the conversation")
-	h.contains("Never mind")
+	h.golden("rewind-scope")
+	h.contains("Summarise up to here")
 }
 
 func TestFrameResumePicker(t *testing.T) {

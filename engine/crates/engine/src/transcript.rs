@@ -94,6 +94,9 @@ pub enum Record {
         at: i64,
         prompt_id: String,
         head: Messages,
+        /// The summary as the screen shows it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        event: Option<Value>,
     },
     Title {
         title: String,
@@ -183,8 +186,15 @@ impl Transcript {
             }
             Record::Evicted { results } => self.evict(results),
             Record::Rewound {
-                prompt_id, head, ..
-            } => self.rewind(prompt_id, head),
+                prompt_id,
+                head,
+                event,
+                ..
+            } => {
+                self.rewind(prompt_id, head);
+                let event = event.clone().map(|event| Event::new("compaction", event));
+                self.screen.extend(event);
+            }
             Record::Title { title } => self.title.clone_from(title),
             Record::Model { model, effort } => {
                 self.model.clone_from(model);
@@ -327,6 +337,19 @@ impl Transcript {
     pub fn after(&self, prompt_id: &str) -> Option<Messages> {
         let checkpoint = self.prompts.iter().find(|prompt| prompt.id == prompt_id)?;
         Some(self.log[checkpoint.log..].to_vec())
+    }
+
+    /// Where a prompt stands in what the model is sent, for a summary of what came before it.
+    pub fn place_of(&self, prompt_id: &str) -> Result<usize, &'static str> {
+        let prompt = self.prompts.iter().find(|prompt| prompt.id == prompt_id);
+        let prompt = prompt.ok_or("there is no such prompt")?;
+        let message = &self.log[prompt.log];
+        let mut history = self.history.iter();
+        match history.position(|other| Arc::ptr_eq(other, message)) {
+            Some(0) => Err("there is nothing before this prompt"),
+            Some(at) => Ok(at),
+            None => Err("this prompt is part of a summary already"),
+        }
     }
 }
 

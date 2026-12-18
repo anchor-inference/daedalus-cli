@@ -171,6 +171,53 @@ fn a_summary_is_asked_for_with_the_bytes_of_the_last_request() {
     );
 }
 
+#[test]
+fn what_came_before_a_prompt_can_be_summarised_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = json!({"replies": {
+        "main": [
+            {"text": "Read.", "tools": [{"name": "Read", "input": {"path": "a"}}]},
+            {"text": "Good."}, {"text": "The second answer."}, {"text": "Third."}, {"text": "Fourth."}],
+        "compact": [{"text": "SUMMARY: a was read"}],
+    }});
+    let mut client = Client::start(dir.path(), script);
+    let id = client.open(json!({}))["session"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for text in ["First", "Second", "Third"] {
+        client.turn(&id, text);
+    }
+    let prompts = client.ask("session.prompts", json!({"session_id": id}))["prompts"].clone();
+    let up_to = |at: usize| json!({"session_id": id, "prompt_id": prompts[at]["id"]});
+    assert!(client.try_ask("session.compact", up_to(0)).is_err());
+    client.ask("session.compact", up_to(1));
+    client.until(|m| m["params"]["payload"]["state"] == "finished");
+    client.turn(&id, "Go on");
+
+    let (main, compact) = (client.requests("main"), client.requests("compact"));
+    assert_begins_with(&main[1], &compact[0], "the summary's request");
+    let read = compact[0]["messages"].to_string();
+    assert!(!read.contains("The second answer"), "{read}");
+    let after = main[4]["messages"].to_string();
+    for kept in ["SUMMARY: a was read", "The second answer", "Third."] {
+        assert!(after.contains(kept), "{kept} is missing in {after}");
+    }
+    assert!(!after.contains("contents of a"), "{after}");
+    // It is in the summary now.
+    let again = client.try_ask("session.compact", up_to(0)).unwrap_err();
+    assert_eq!(again["data"]["reason"], "invalid");
+    // The session file says the same.
+    client.end();
+    let mut client = Client::start(
+        dir.path(),
+        json!({"replies": {"main": [{"text": "Last."}]}}),
+    );
+    client.open(json!({"resume": id}));
+    client.turn(&id, "And now?");
+    assert_begins_with(&main[4], &client.requests("main")[5], "taken up again");
+}
+
 /// The target is ten to twelve thousand tokens for the first request with about thirteen tools. The
 /// client brings some eight tools and the extensions two or three; this is what is left for the rest.
 #[test]

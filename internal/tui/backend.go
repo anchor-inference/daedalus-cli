@@ -315,7 +315,8 @@ type Checkpoint struct {
 	At     time.Time
 	// Code is true when the executor holds a snapshot of the folder for it.
 	Code bool
-	// Files are what changed between this prompt and the next one; a nil list means it is not known.
+	// Files are what changed between this prompt and the next one; nil when the backend keeps no
+	// account of them.
 	Files []FileCount
 }
 
@@ -335,6 +336,9 @@ const (
 	RewindCode
 	// RewindSummarize keeps the code and replaces the conversation after the point with a summary.
 	RewindSummarize
+	// RewindSummarizeBefore keeps the code and the conversation from the point on, and replaces what
+	// came before it with a summary. Its progress arrives as CompactionChanged.
+	RewindSummarizeBefore
 )
 
 // ShellResult is what a `!` command printed and how it ended.

@@ -322,7 +322,10 @@ impl Server {
             "session.context" => return Ok(session.context()),
             "session.messages" => return Ok(session.messages(asked.after)),
             "session.prompts" => return Ok(session.prompts()),
-            "session.compact" => session.compact(asked.focus.unwrap_or_default())?,
+            "session.compact" => {
+                let until = Some(asked.prompt_id.as_str()).filter(|id| !id.is_empty());
+                session.compact(asked.focus.unwrap_or_default(), until)?;
+            }
             "session.rename" => session.rename(asked.title),
             "session.delete" => {
                 return Err(Problem::new(

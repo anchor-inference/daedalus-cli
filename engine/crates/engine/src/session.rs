@@ -663,12 +663,25 @@ impl Session {
         json!({"prompts": prompts})
     }
 
-    pub fn compact(&self, focus: String) -> Result<(), Problem> {
+    /// Replace the conversation by a summary: all but its end, or what came before the prompt `until`.
+    pub fn compact(&self, focus: String, until: Option<&str>) -> Result<(), Problem> {
         let mut state = self.state.lock().unwrap();
         if state.running.is_some() {
+            if until.is_some() {
+                return Err(Problem::new(Reason::Busy, "a turn is running"));
+            }
             state.summary_wanted = Some(focus);
             return Ok(());
         }
+        let until = match until {
+            Some(prompt) => Some(
+                state
+                    .transcript
+                    .place_of(prompt)
+                    .map_err(Problem::invalid)?,
+            ),
+            None => None,
+        };
         if state.transcript.history.len() < 2 {
             return Err(Problem::invalid("there is nothing to summarise yet"));
         }
@@ -682,7 +695,7 @@ impl Session {
         tokio::spawn(async move {
             let agent = session.agent(new_id(), cancel);
             // How it went is told as an event.
-            let _ = compact::summarise(&agent, &model, &focus, "manual").await;
+            let _ = compact::summarise(&agent, &model, &focus, "manual", until).await;
             session.next_turn(true);
         });
         Ok(())
@@ -702,6 +715,7 @@ impl Session {
             (cut, state.choice.clone())
         };
         let mut head = Messages::new();
+        let mut event = None;
         if summarize {
             let agent = self.arc().agent(new_id(), self.closed.child_token());
             let opened = agent.open(&choice.model)?;
@@ -710,6 +724,7 @@ impl Session {
                 "The person took the conversation back to this point. What happened after it, and was cut, in short (files may have been put back as well, so look before you rely on it):\n\n{summary}"
             );
             head.push(Arc::new(user_message(prompt::note(&text))));
+            event = Some(json!({"state": "finished", "reason": "manual", "summary": summary}));
         }
         let mut state = self.state.lock().unwrap();
         idle(&state)?;
@@ -717,6 +732,7 @@ impl Session {
             at: now_ms(),
             prompt_id: prompt_id.to_owned(),
             head,
+            event,
         };
         self.keep(&mut state, record);
         self.history_changed(&mut state, "rewind");
@@ -981,7 +997,7 @@ impl Session {
         }
         if let Some(focus) = state.summary_wanted.take() {
             drop(state);
-            let _ = self.compact(focus);
+            let _ = self.compact(focus, None);
             return;
         }
         if !go_on {

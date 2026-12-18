@@ -404,10 +404,12 @@ fn a_rewind_can_leave_a_summary_of_what_it_cut() {
     client.turn(&id, "One");
     client.turn(&id, "Two");
     let prompts = client.ask("session.prompts", json!({"session_id": id}))["prompts"].clone();
-    client.ask(
+    let back = client.ask(
         "session.rewind",
         json!({"session_id": id, "prompt_id": prompts[1]["id"], "summarize": true}),
     );
+    let shown = back["history"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(shown["kind"], "compaction", "{shown}");
     client.turn(&id, "Three");
     let sent = client.requests("main").pop().unwrap()["messages"].to_string();
     assert!(sent.contains("took the conversation back"), "{sent}");

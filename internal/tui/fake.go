@@ -306,14 +306,18 @@ func (f *Fake) Checkpoints(ctx context.Context) ([]Checkpoint, error) {
 		return []Checkpoint{
 			{ID: "cp1", Prompt: "Read the session store and tell me what it does", At: now.Add(-20 * time.Minute), Code: true, Files: []FileCount{}},
 			{ID: "cp2", Prompt: "Split the cursor logic out of the store", At: now.Add(-12 * time.Minute), Code: true, Files: []FileCount{{Path: f.info.Cwd + "/internal/store/store.go", Added: 4, Removed: 61}, {Path: f.info.Cwd + "/internal/store/cursor.go", Added: 72}}},
-			{ID: "cp3", Prompt: "Now run the tests", At: now.Add(-4 * time.Minute), Code: false},
+			{ID: "cp3", Prompt: "Now run the tests", At: now.Add(-4 * time.Minute), Files: []FileCount{}},
 		}, nil
 	}
 	return append([]Checkpoint(nil), f.prompts...), nil
 }
 
 func (f *Fake) Rewind(ctx context.Context, checkpointID string, scope RewindScope) error {
-	if scope != RewindCode {
+	switch scope {
+	case RewindCode:
+	case RewindSummarizeBefore:
+		go f.summarise(context.Background(), false)
+	default:
 		f.emit(HistoryReset{History: sampleHistory(f.now())[:5]})
 	}
 	return nil

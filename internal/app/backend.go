@@ -1025,7 +1025,7 @@ func (b *Backend) Rewind(ctx context.Context, checkpointID string, scope tui.Rew
 	if scope == tui.RewindCode {
 		return ErrNoCodeSnapshots
 	}
-	if scope == tui.RewindSummarize {
+	if scope == tui.RewindSummarize || scope == tui.RewindSummarizeBefore {
 		return errors.New("summarising from a point is not offered by the server yet")
 	}
 	seq, err := strconv.ParseInt(checkpointID, 10, 64)
