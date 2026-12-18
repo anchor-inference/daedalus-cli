@@ -112,6 +112,8 @@ type Backend struct {
 	// opened is closed once the first session is open, done once this is closed: the screen asks for
 	// commands and servers while the session is still being opened.
 	opened, done chan struct{}
+	// shut says why no session could be opened yet, so that nobody goes on waiting for one.
+	shut error
 }
 
 // Denial is a call that was refused, for the result of a headless run.
@@ -382,6 +384,12 @@ func (b *Backend) watch(p *engine.Process) {
 // ready is the engine with the session open in it: after the engine died, a new one that has taken
 // the session up again.
 func (b *Backend) ready(ctx context.Context) (*engine.Process, string, error) {
+	b.mu.Lock()
+	shut := b.shut
+	b.mu.Unlock()
+	if shut != nil {
+		return nil, "", fmt.Errorf("no conversation is open: %w", shut)
+	}
 	select {
 	case <-b.opened:
 	case <-b.done:
@@ -466,6 +474,10 @@ func shellQuote(s string) string {
 // answer was read.
 func (b *Backend) adopt(p *engine.Process, opened engine.OpenedSession, err error) {
 	b.mu.Lock()
+	b.shut = nil
+	if err != nil && b.session.ID == "" {
+		b.shut = err
+	}
 	if err == nil {
 		if b.session.ID != opened.Session.ID {
 			b.snap = nil

@@ -692,6 +692,16 @@ fn bad_requests_are_answered_not_survived_in_silence() {
         )),
         "unknown_model"
     );
+    // Named by the settings, it keeps nobody out but a run that no one watches.
+    let wrong = |headless: bool| json!({"cwd": "/w", "tools": [], "headless": headless, "settings": {"model": "a/b"}});
+    let opened = client.ask("session.open", wrong(false));
+    let said = opened["history"].as_array().unwrap().last().unwrap();
+    let text = said["payload"]["text"].as_str().unwrap();
+    assert!(text.starts_with("there is no model a/b: "), "{text}");
+    assert_eq!(
+        reason(client.try_ask("session.open", wrong(true))),
+        "unknown_model"
+    );
     client.ask("shutdown", json!({}));
     client.end();
 }

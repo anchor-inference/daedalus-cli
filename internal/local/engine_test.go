@@ -596,3 +596,29 @@ func TestToolsOfTheEngineAreJudgedHere(t *testing.T) {
 		}
 	}
 }
+
+func TestAModelThatDoesNotExistCanBePutRightFromHere(t *testing.T) {
+	o := home(t)
+	o.Model = "no/such"
+	p := launch(t, o, m{"replies": m{"main": []m{says("Hello.")}}})
+	if _, err := p.Start(p.ctx(), tui.StartRequest{}); err == nil || !strings.Contains(err.Error(), "there is no model no/such") {
+		t.Fatalf("opened: %v", err)
+	}
+	if err := p.Send(p.ctx(), tui.Prompt{Text: "hi"}); err == nil || !strings.Contains(err.Error(), "no conversation is open") {
+		t.Fatalf("sent to nothing: %v", err)
+	}
+	models, err := p.Models(p.ctx())
+	if err != nil || len(models) == 0 {
+		t.Fatal(models, err)
+	}
+	if err := p.SetModel(p.ctx(), models[0].ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := p.Start(p.ctx(), tui.StartRequest{}); err != nil || s.Info.Model != models[0].ID {
+		t.Fatalf("%+v, %v", s.Info, err)
+	}
+	p.send("hi")
+	if e := p.ended(); e.Outcome != tui.TurnCompleted {
+		t.Fatalf("%+v", e)
+	}
+}

@@ -208,7 +208,11 @@ func (d *providerDialog) update(m *Model, msg dialogMsg) tea.Cmd {
 	}
 	d.entering, d.secret = nil, ""
 	// Another provider brings other models.
-	return tea.Batch(d.reload(m), m.loadModels())
+	next := tea.Batch(d.reload(m), m.loadModels())
+	if added && m.shut {
+		return tea.Batch(next, m.startSession(m.options.Start))
+	}
+	return next
 }
 
 func (d *providerDialog) cancel(m *Model) tea.Cmd {
