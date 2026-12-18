@@ -372,6 +372,7 @@ mod tests {
         assert!(covers("Bash", "Verify") && covers("Bash(git *)", "Verify"));
         assert!(covers("Verify", "Verify") && !covers("Verify", "Bash"));
         assert!(!covers("Read", "Verify"));
+        assert!(covers("Bash", "Service") && !covers("Service", "Bash"));
     }
 
     #[test]

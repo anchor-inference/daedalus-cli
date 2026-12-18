@@ -255,6 +255,9 @@ func TestEverythingInAValueIsCleaned(t *testing.T) {
 	if one.Text != "a tok-0123456789" {
 		t.Error("the value itself was changed")
 	}
+	if raw, _ := json.Marshal(Everywhere[any](k, map[string]any{"tok-0123456789": 1})); string(raw) != `{"«secret:token»":1}` {
+		t.Errorf("a key: %s", raw)
+	}
 	set(t, k, "pin", "", "12345678")
 	decoder := json.NewDecoder(strings.NewReader(`[12345678, 87654321]`))
 	decoder.UseNumber()

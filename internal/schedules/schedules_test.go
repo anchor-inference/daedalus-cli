@@ -350,3 +350,29 @@ func TestWithoutTheService(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// What an agent changes in another folder runs there, so the person has to say yes, and sees what to.
+// A loop is for the main agent alone.
+func TestWhatAnAgentMayPlan(t *testing.T) {
+	s := open(t, t.TempDir(), false)
+	for name, folder := range map[string]string{"here": s.dir, "there": t.TempDir()} {
+		if _, err := Add(t.Context(), s.client, Schedule{Name: name, Prompt: "look", When: "every hour", Folder: folder}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	box, err := New(s.client, s.dir).Tools(feature.Session{Cwd: s.dir, ID: func() string { return "s" }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := box.Prepare("1", "Loop", map[string]any{"action": "start", "prompt": "look"}); err != nil || !p.MainOnly {
+		t.Errorf("a subagent may begin turns of the conversation: %+v %v", p, err)
+	}
+	for _, action := range []string{"change", "cancel"} {
+		for name, asks := range map[string]bool{"here": false, "there": true} {
+			p, err := box.Prepare("1", "Schedule", map[string]any{"action": action, "name": name, "prompt": "write"})
+			if err != nil || (p.Call.Confirm != "") != asks || !strings.Contains(p.Text, "write") {
+				t.Errorf("%s %s: %+v %v", action, name, p, err)
+			}
+		}
+	}
+}

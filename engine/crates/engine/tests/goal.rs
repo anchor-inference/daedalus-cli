@@ -431,13 +431,17 @@ fn a_goal_can_be_changed_paused_and_taken_back() {
     check(&client);
 }
 
-/// The message that waits in the queue, by its id.
+/// The goal that waits in the queue, by its id. A message sent as the turn before ends may wait there
+/// for a moment as well.
 fn queued(client: &mut Client) -> Value {
-    let waiting = client.until(|message| {
-        message["params"]["kind"] == "queue.changed"
-            && message["params"]["payload"]["items"][0].is_object()
-    });
-    waiting["params"]["payload"]["items"][0]["id"].clone()
+    let goal = |message: &Value| {
+        let item = &message["params"]["payload"]["items"][0];
+        let text = item["text"].as_str().unwrap_or_default();
+        text.starts_with("/goal").then(|| item["id"].clone())
+    };
+    let waiting = client
+        .until(|message| message["params"]["kind"] == "queue.changed" && goal(message).is_some());
+    goal(&waiting).unwrap()
 }
 
 #[test]

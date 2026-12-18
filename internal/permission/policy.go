@@ -390,6 +390,10 @@ func (j *judgement) named(kind Kind) *Rule {
 		if r.Kind != kind {
 			continue
 		}
+		// `Service` is that tool, whatever it runs; `Bash(…)` counts for its command as well.
+		if r.spec == "" && r.re == nil && r.tool == j.call.Tool {
+			return r
+		}
 		switch class(r.tool) {
 		case "Edit":
 			if j.anyPath(*r, j.call.Writes) || j.anyPath(*r, j.reach.writes) || r.spec != "" && j.anyPath(*r, j.reach.uses) {

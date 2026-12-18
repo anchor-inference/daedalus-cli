@@ -49,10 +49,14 @@ pub(crate) fn same_tool(one: &str, other: &str) -> bool {
     one == other || (subagent.contains(&one) && subagent.contains(&other))
 }
 
-/// The name hooks and lists of tools know a tool by. A check is a command like any other: what was
-/// written to look at commands, or to keep an agent from running them, has to see it too.
+/// The name hooks and lists of tools know a tool by. A check and a program that is kept running are
+/// commands like any other: what was written to look at commands, or to keep an agent from running
+/// them, has to see them too.
 pub(crate) fn known_as(tool: &str) -> &str {
-    if tool == "Verify" { "Bash" } else { tool }
+    match tool {
+        "Verify" | "Service" => "Bash",
+        _ => tool,
+    }
 }
 
 fn host(url: &str) -> Option<String> {

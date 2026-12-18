@@ -17,7 +17,7 @@ import (
 var wrappers = map[string]bool{
 	"time": true, "nohup": true, "command": true, "builtin": true, "noglob": true, "stdbuf": true, "nice": true, "timeout": true,
 	"env": true, "sudo": true, "doas": true, "xargs": true, "exec": true, "setsid": true, "ionice": true, "chrt": true, "busybox": true,
-	"strace": true, "ltrace": true, "unbuffer": true, "caffeinate": true, "chronic": true, "watch": true,
+	"strace": true, "ltrace": true, "unbuffer": true, "caffeinate": true, "chronic": true, "watch": true, "npx": true, "bunx": true,
 }
 
 // scripted are programs that take a whole command line in one argument.
@@ -27,27 +27,38 @@ var amount = regexp.MustCompile(`^[0-9.]+[smhd]?$|^[A-Za-z_][A-Za-z0-9_]*=`)
 
 // spellings are the texts of every command that words run, themselves included.
 func spellings(words []string, depth int) []string {
+	var out []string
+	for _, words := range run(words, depth) {
+		name := guard.ProgramName(words[0])
+		line := func(words []string) string { return strings.Join(append([]string{name}, words...), " ") }
+		out = append(out, strings.Join(words, " "), line(words[1:]))
+		if rest := words[1:]; name == "git" {
+			// The options before the subcommand change where it runs and not what it is.
+			for len(rest) > 0 && strings.HasPrefix(rest[0], "-") {
+				if slices.Contains([]string{"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"}, rest[0]) && len(rest) > 1 {
+					rest = rest[1:]
+				}
+				rest = rest[1:]
+			}
+			out = append(out, line(rest))
+		}
+	}
+	return out
+}
+
+// run are the commands that words run: themselves, and what they start.
+func run(words []string, depth int) [][]string {
 	if len(words) == 0 || depth > 4 {
 		return nil
 	}
 	name := guard.ProgramName(words[0])
-	line := func(words []string) string { return strings.Join(append([]string{name}, words...), " ") }
-	out := []string{strings.Join(words, " "), line(words[1:])}
+	out := [][]string{words}
 	rest := words[1:]
 	switch {
-	case name == "git":
-		// The options before the subcommand change where it runs and not what it is.
-		for len(rest) > 0 && strings.HasPrefix(rest[0], "-") {
-			if slices.Contains([]string{"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"}, rest[0]) && len(rest) > 1 {
-				rest = rest[1:]
-			}
-			rest = rest[1:]
-		}
-		out = append(out, line(rest))
 	case name == "find":
 		for i, w := range rest {
 			if slices.Contains([]string{"-exec", "-execdir", "-ok", "-okdir"}, w) {
-				out = append(out, spellings(rest[i+1:], depth+1)...)
+				out = append(out, run(rest[i+1:], depth+1)...)
 			}
 		}
 	case name == "command" && len(rest) > 0 && strings.HasPrefix(strings.ToLower(rest[0]), "-v"):
@@ -57,7 +68,7 @@ func spellings(words []string, depth int) []string {
 			if strings.HasPrefix(w, "-") || amount.MatchString(w) {
 				continue
 			}
-			out = append(out, spellings(rest[i:], depth+1)...)
+			out = append(out, run(rest[i:], depth+1)...)
 			if i == 0 || !strings.HasPrefix(rest[i-1], "-") {
 				break // else it may be the value of the option before it
 			}
@@ -67,7 +78,7 @@ func spellings(words []string, depth int) []string {
 		for _, w := range append(slices.Clone(rest), strings.Join(rest, " ")) {
 			if strings.Contains(w, " ") {
 				for _, c := range pieces(w, false) {
-					out = append(out, spellings(c, depth+1)...)
+					out = append(out, run(c, depth+1)...)
 				}
 			}
 		}
