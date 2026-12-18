@@ -267,7 +267,11 @@ async fn a_server_that_starts_late_does_not_change_the_list() {
     session.toolbox.begin(200_000);
     let before = session.listed();
     assert!(before.is_empty());
-    assert_eq!(session.toolbox.tools().len(), 2, "WebFetch and ToolSearch");
+    assert_eq!(
+        session.toolbox.tools().len(),
+        3,
+        "WebFetch, WebSearch and ToolSearch"
+    );
 
     std::fs::write(&open, "").unwrap();
     // It is found although it was still starting when the model began to look.

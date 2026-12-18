@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use async_trait::async_trait;
 use protocore::contracts::tools::ToolContext;
 use protocore::contracts::types::records::{ToolDefinition, ToolParameterSchema, ToolResult};
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
@@ -53,8 +54,23 @@ pub trait Host: Gate {
     /// Reads a file through the client's `Read`, so that a rule that hides it counts here too.
     async fn read(&self, session_id: &str, path: &Path) -> Result<String, String>;
 
+    /// Has the provider of the conversation's model search the web, where the person set up no
+    /// search service: what it found, as text with the addresses.
+    async fn search(&self, session_id: &str, search: Search) -> Result<String, String>;
+
     /// Runs a subagent to its end and gives its last message.
     async fn fork(&self, fork: Fork) -> Result<String, String>;
+}
+
+/// The arguments of `WebSearch`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct Search {
+    pub query: String,
+    /// Only results from these; not both lists at once.
+    #[serde(default)]
+    pub allowed_domains: Vec<String>,
+    #[serde(default)]
+    pub blocked_domains: Vec<String>,
 }
 
 /// A skill that asks for a conversation of its own.
