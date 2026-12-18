@@ -61,10 +61,38 @@ program's data, on the branch `worktree-<name>`. What is not committed here is n
 worktree without changes is removed, and one with files changed or commits of its own is kept and named;
 `dae -w` with the same name goes on in it.
 
+A conversation you began with Claude Code, Codex, Grok or pi can be gone on with here: `dae import`, or the
+second page of `/resume`. [What comes along](import.md).
+
 If the engine dies, the conversation goes on with your next message.
 
 Programs that stay after the conversation, prompts at a set time (`/schedule`) and prompts that repeat (`/loop`)
 are described in [In the background](background.md).
+
+## Checks and waits
+
+When the agent says that something is so, it can prove it with `Verify`: a claim in one sentence, and a
+command that succeeds only when it is true. What came of it stays in the conversation as a receipt:
+
+```text
+● Check(The tests of the store pass)
+  ⎿  ✔ Verified · 12 tests · 1 skipped · 3s
+     $ go test ./internal/store/... -count=1 -v
+```
+
+Only exit code 0 counts, and not when a test runner ran no test. A failure anywhere in a pipe is a failure,
+and a command that does not end in time (ten minutes, or up to an hour if the agent says so) is stopped and
+has proved nothing. The tests are counted from the summaries of pytest, unittest, Cargo, Jest, Vitest, Node
+and `go test -v`; from another runner the exit code counts alone. `ctrl+o` shows the output and its SHA-256,
+`/status` lists the checks of the conversation, and [`dae -p`](headless.md) has them in its result.
+
+`WaitFor` waits for one thing instead of asking again and again: the end of a background command or a line it
+prints, a line in a log file, the end of a process, a file, or a TCP port that accepts connections, here or on
+another machine. The agent waits up to ten minutes where it is, and `ctrl+b` sends the wait to the background.
+A longer one, up to a day, starts there. It stands among the background commands, and its end wakes the agent.
+
+Permissions, hooks and the tool lists of agents take `Verify` for what it is, a `Bash` command. Waiting for a
+file or a log asks as reading it does, and a port of another machine is asked about unless the mode allows it.
 
 ## Files and variables
 

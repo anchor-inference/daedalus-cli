@@ -6,6 +6,7 @@ mod compact;
 mod goal;
 mod history;
 mod host;
+mod import;
 mod journal;
 mod leg;
 mod lender;

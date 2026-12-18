@@ -271,6 +271,11 @@ func didOne(c *toolCall, cwd string, width int) string {
 		verb, arg = "Searched for", firstOf(stringArg(c.input, "pattern"), stringArg(c.input, "query"))
 	case kindSkill:
 		verb = "Read the skill"
+	case kindWait:
+		verb = "Waited for"
+		if strings.Contains(c.output, " in the background as ") {
+			verb = "Waits in the background for"
+		}
 	}
 	arg = oneLine(strings.ReplaceAll(arg, "`", "'"))
 	if verb == "" || arg == "" {

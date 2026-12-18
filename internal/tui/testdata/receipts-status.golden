@@ -1,0 +1,40 @@
+╭─ Daedalus ───────────────────────────────────────────────────────────────╮
+│                                                                          │
+│   ▚▖ ▟▙ ▗▞   claude-sonnet · medium · http://127.0.0.1:8765              │
+│   ▝▜▛▘▝▜▛▘   /work/project                                               │
+│     ▜▄▄▛     / commands  @ files  ! shell  ? shortcuts                   │
+│                                                                          │
+╰──────────────────────────────────────────────────────────────────────────╯
+
+● Check(The tests of the store pass)
+  ⎿  ✔ Verified · 12 tests · 1 skipped · 3s
+     $ go test ./internal/store/... -count=1 -v
+
+● Check(The page answers)
+  ⎿  ✘ Not verified · exit code 7
+     $ curl -fsS localhost:3000 | head
+
+✔ Waited for port 3000
+
+● And the report.
+
+✔ Waits in the background for report.txt
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Settings   Status  Config  Usage
+
+  Server       http://127.0.0.1:8765
+  Device       laptop
+  Session      s-7f3a · New session
+  Folder       /work/project
+  Model        claude-sonnet (medium)
+  Client       daedalus-cli (demo backend)
+  Permissions  auto: decides what needs asking
+  Colours      Auto (follows the terminal)
+
+  Checked in this conversation
+  ✔ The tests of the store pass  12 tests · 1 skipped · 3s · just now
+  ✘ The page answers  exit code 7 · just now
+
+  esc to close · tab for the next page

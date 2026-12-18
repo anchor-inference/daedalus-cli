@@ -1,0 +1,30 @@
+╭─ Daedalus ───────────────────────────────────────────────────────────────╮
+│                                                                          │
+│   ▚▖ ▟▙ ▗▞   claude-sonnet · medium · http://127.0.0.1:8765              │
+│   ▝▜▛▘▝▜▛▘   /work/project                                               │
+│     ▜▄▄▛     / commands  @ files  ! shell  ? shortcuts                   │
+│                                                                          │
+╰──────────────────────────────────────────────────────────────────────────╯
+
+● Check(The tests of the store pass)
+  ⎿  ✔ Verified · 12 tests · 1 skipped · 3s
+     $ go test ./internal/store/... -count=1 -v
+
+● Check(The page answers)
+  ⎿  ✘ Not verified · exit code 7
+     $ curl -fsS localhost:3000 | head
+
+✔ Waited for port 3000
+
+● And the report.
+
+✔ Waits in the background for report.txt
+
+
+
+
+                                                                       ◑ medium · /effort
+──────────────────────────────────────────────────────────────────────────────────────────
+❯ Try "explain what this project does"
+──────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on · ? for shortcuts      claude-sonnet · medium · $0.14 · ▰▰▰▰▰▱ 91% left

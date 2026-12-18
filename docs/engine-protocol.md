@@ -50,9 +50,10 @@ Errors use JSON-RPC's `error` with a `code`, a `message` a person can read, and 
 | `models.list` | `{session_id?}` → `{default, small, models: [Model]}`: the models of configured providers; with a session, of those its folder configures too. Those that list their own are asked again when their list is old, for at most a second and a half |
 | `session.open` | `{cwd, trusted, resume?: <id>, continue?: bool, fork?: bool, model?, effort?, tools: [ToolSpec], append_system_prompt?, headless?, ephemeral?, max_turns?, max_cost_usd?, deadline_ms?, answer_schema?, settings?, mcp_servers?, clean?: bool}` → `{session: SessionInfo, history: [Event], queue, todos, questions, usage, context, goal: Goal \| null, goal_limits: GoalLimits}`. `goal_limits` is what a goal gets that names none, `questions` are those of `questions.changed`. A session belongs to one process at a time: one that is open elsewhere is `busy`, and the message names the holder |
 | `session.close` | `{session_id}` → `{}`: what still runs is interrupted |
-| `session.list` | `{cwd?, query?, limit?}` → `{sessions: [{id, title, cwd, branch, created_at, updated_at, messages, last_prompt, cost_usd}]}`, newest first |
+| `session.list` | `{cwd?, query?, limit?}` → `{sessions: [{id, title, cwd, branch, created_at, updated_at, messages, last_prompt, cost_usd, origin?, untouched?}]}`, newest first. `origin` is the conversation of another program it was made from, and `untouched` is true while nobody went on with it here |
 | `session.search` | `{query, cwd?, limit?}` → `{sessions: […]}`: the same rows for the conversations in which every word of `query` was said or done, in any order and case; `"words in quotes"` stand together. `cwd` takes the folders below it too. Each row has `pieces: [{message, who: "person" \| "agent" \| "tool", words, text}]`, up to three messages cut to the place that fits, where `words` is how many of them stand there. Those with all words in one message come first, then the latest |
 | `session.history` | `{session_id}` → `{history: [Event]}`: a saved conversation read from its file, for a preview. The session is not opened: no hook and no MCP server starts |
+| `session.import` | `{cwd, branch?, title?, created_at?, updated_at?, model?, origin: {agent, name, id, mark}, note, messages: <path>, replace?: <id>}` → `{session_id}`: writes a session from a conversation of another program, without opening it; see [below](#conversations-of-other-programs) |
 | `session.rename`, `session.delete` | `{session_id, title}` / `{session_id}` → `{}`; `busy` while another process has the session open |
 | `session.messages` | `{session_id, after?: int}` → `{messages: [Message], next: int}`: the core's message records, for export and for mirroring the conversation in the app |
 | `session.rewind` | `{session_id, prompt_id, summarize?: bool}` → `{session, history}`: cuts the conversation before that prompt; with `summarize` the cut part is replaced by a summary of it, shown by a `compaction` event at the end of `history` |
@@ -153,6 +154,9 @@ is announced in a message with the names of its arguments and the first line of 
 called through `CallTool`, so it costs one line until it is used and may come or go in the middle of
 a conversation. Its `tool.call` has its own name and arguments.
 
+`Verify`, which runs a command to prove a claim, is told to hooks as `Bash`, and an agent without `Bash`
+has no `Verify` either. The client calls it by its own name.
+
 Arguments that are wrong only in form are put right by the engine before the client sees them, where
 the schema leaves one reading: a number in a string, a JSON text where an object or a list belongs, a
 single item where a list belongs.
@@ -174,6 +178,35 @@ counts a refresh of the cache during a long wait, whose tokens and cost are in t
 `Context` is `{used, window, compact_at, parts: [{name, label, tokens}]}` with the parts `system`,
 `tools`, `mcp`, `instructions`, `skills`, `agents`, `messages`, `reserved` and `free`. `mcp` is there when
 servers are set up.
+
+### Conversations of other programs
+
+The client reads the files of the other program ([import.md](import.md)) and gives the engine what was
+said in a neutral form, from which `session.import` writes a session. `messages` is the path of a file
+the client wrote and removes again, one message a line, since a conversation may be longer than a line
+of the protocol:
+
+```json
+{"role": "user", "at": 1700000000000, "text": "…", "images": [{"mime": "image/png", "data_b64": "…", "name": "a.png"}]}
+{"role": "assistant", "at": 1700000001000, "text": "…", "calls": [{"name": "Bash", "input": {"command": "ls"}, "output": "…", "is_error": false, "images": []}]}
+{"role": "summary", "at": 1700000002000, "text": "…"}
+```
+
+A call has its result in it, so the engine has nothing to match: it gives each call an id of its own,
+and one without `output` gets the result of an interrupted call. Replies that follow each other become
+one, and a conversation that would begin with a reply gets a note before it. A result longer than any
+tool's may be is cut as a result is, with the whole of it beside the session. A `summary` is the other
+program's own: what was said before it stays on the screen, and the model reads the summary. Nothing
+else is shortened; a conversation over the window is summarised before its first turn, as any other is.
+
+`model` is the name the other program used. The session goes on with the model of the same name, when a
+provider here has it. `note` is shown after the last message, and the next prompt tells the model that
+what came before took place elsewhere.
+
+`origin.mark` is any text that changes with the original; the client compares it with the one in
+`session.list`. `replace` writes the session of that id anew, with the title and the model the person
+gave it. It is refused when the session came from another conversation, when somebody went on with it,
+and with `busy` while it is open.
 
 ## Engine to client
 

@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use protocore::contracts::llm::LLMRequest;
-use protocore::contracts::types::{Message, MessageRole};
+use protocore::contracts::types::{Message, MessageRole, ToolDefinition};
 use protocore::exec::clock::TokioTimer;
 use protocore::ports::llm::Summariser;
 use protocore::runtime::context::session_compaction::{CompactArgs, compact_session};
@@ -18,7 +18,7 @@ use crate::agent::{Agent, Memory};
 use crate::host;
 use crate::models::{self, Model, Opened, problem_of};
 use crate::prompt;
-use crate::protocol::{Problem, Reason, now_ms};
+use crate::protocol::{Problem, Reason, Todo, now_ms};
 use crate::side;
 use crate::tools::{Toolbox, save, todo};
 use crate::transcript::{Record, arguments, calls, results, user_message};
@@ -29,6 +29,23 @@ use crate::weight;
 pub const WORDS: &str = "dae.words";
 const FILES: &str = "dae.files";
 const GONE: &str = "[This old result was removed to save room.";
+
+/// Whether room must be made before `history` is sent.
+pub fn wanted(
+    agent: &Agent,
+    model: &Model,
+    tools: &[ToolDefinition],
+    history: &[Arc<Message>],
+) -> bool {
+    let memory = agent.memory.lock().unwrap();
+    if memory.roomy || !agent.session.makes_room() {
+        return false;
+    }
+    let used = weight::used(&memory, &agent.system, tools, history);
+    let window = model.context_window;
+    let half = used > (window as f64 * tuning::EVICT_ABOVE_SHARE) as i64;
+    used > agent.session.compact_at(window) || half && evictable(history, window).is_some()
+}
 
 pub async fn make_room(agent: &Arc<Agent>, model: &Model) -> Result<(), Problem> {
     let history = agent.stage.history();
@@ -49,10 +66,7 @@ pub async fn make_room(agent: &Arc<Agent>, model: &Model) -> Result<(), Problem>
     summarise(agent, model, "", "auto", None).await
 }
 
-pub fn definitions(
-    toolbox: &Toolbox,
-    model: &Model,
-) -> Vec<protocore::contracts::types::ToolDefinition> {
+pub fn definitions(toolbox: &Toolbox, model: &Model) -> Vec<ToolDefinition> {
     let offered = toolbox.offered(model);
     offered.map(|hand| hand.definition().clone()).collect()
 }
@@ -175,7 +189,12 @@ pub async fn summarise(
         let budget = tuning::tail_tokens(model.context_window).min(share);
         tail(&history, budget).min(unanswered)
     });
-    let head = Arc::new(head(agent, &history[..from], &summary));
+    let todos = if agent.stage.parent().is_none() {
+        agent.session.todos()
+    } else {
+        Vec::new()
+    };
+    let head = Arc::new(head(&history[..from], &todos, &summary));
     let fixed = weight::text(&agent.system) + weight::tools(&offered);
     let after = fixed + weight::message(&head) + weight::messages(&history[from..]);
     agent.stage.record(Record::Compacted {
@@ -206,6 +225,11 @@ async fn write(
     used: i64,
 ) -> Result<String, Problem> {
     let opened = agent.open(&model.id)?;
+    // Another program or a larger model may have left more than one request can hold. Some servers
+    // would cut it without a word instead of refusing it.
+    if used > model.context_window {
+        return in_pieces(agent, &opened, focus, history).await;
+    }
     let mut ask = prompt::COMPACT.trim().to_owned();
     if !focus.trim().is_empty() {
         ask.push_str(&format!(
@@ -290,7 +314,7 @@ fn tail(history: &[Arc<Message>], budget: i64) -> usize {
 }
 
 /// The message that stands for everything before the tail.
-fn head(agent: &Agent, cut: &[Arc<Message>], summary: &str) -> Message {
+pub fn head(cut: &[Arc<Message>], todos: &[Todo], summary: &str) -> Message {
     let mut words = Vec::new();
     let mut files = Vec::new();
     for message in cut {
@@ -337,13 +361,8 @@ fn head(agent: &Agent, cut: &[Arc<Message>], summary: &str) -> Message {
             recent.join("\n")
         ));
     }
-    let todos = if agent.stage.parent().is_none() {
-        agent.session.todos()
-    } else {
-        Vec::new()
-    };
     if !todos.is_empty() {
-        text.push_str(&format!("\n\nYour plan:\n{}", todo::told(&todos)));
+        text.push_str(&format!("\n\nYour plan:\n{}", todo::told(todos)));
     }
     let mut message = user_message(prompt::note(&text));
     message.metadata.insert(WORDS.into(), json!(kept));

@@ -29,9 +29,9 @@ const (
 	searchLimit = 30
 )
 
-// openResume lists the saved sessions: this folder's at first, every folder's after ctrl+a. What is
+// sessionsPage lists the saved sessions: this folder's at first, every folder's after ctrl+a. What is
 // typed is looked for in the titles at once, and then in all that was said.
-func (m *Model) openResume() tea.Cmd {
+func (m *Model) sessionsPage() (*picker, tea.Cmd) {
 	sep := " " + m.theme.Glyphs.Separator + " "
 	keeper, keeps := m.backend.(SessionKeeper)
 	searcher, searches := m.backend.(SessionSearcher)
@@ -71,6 +71,9 @@ func (m *Model) openResume() tea.Cmd {
 			if everywhere {
 				about = append(about, shortPath(s.Cwd))
 			}
+			if s.From != "" {
+				about = append(about, "from "+s.From)
+			}
 			title := firstOf(s.Title, oneLine(s.LastPrompt), "Untitled")
 			if s.Running {
 				about = append(about, "working now")
@@ -108,7 +111,7 @@ func (m *Model) openResume() tea.Cmd {
 		p.searching = true
 		fill(m)
 		inAll := everywhere
-		return m.load("sessions", func(ctx context.Context) (any, error) {
+		return m.load(ownSessions, func(ctx context.Context) (any, error) {
 			select {
 			case <-time.After(searchPause):
 			case <-ctx.Done():
@@ -144,7 +147,7 @@ func (m *Model) openResume() tea.Cmd {
 		m.closeDialog()
 		return m.startAnother(StartRequest{Resume: id})
 	}
-	reload := m.load("sessions", func(ctx context.Context) (any, error) { return m.backend.Sessions(ctx, 200) })
+	reload := m.load(ownSessions, func(ctx context.Context) (any, error) { return m.backend.Sessions(ctx, 200) })
 	p.extra = func(m *Model, msg tea.KeyPressMsg, item *pickItem) (tea.Cmd, bool) {
 		if p.typing {
 			switch {
@@ -176,7 +179,7 @@ func (m *Model) openResume() tea.Cmd {
 			if everywhere && searches && !wide {
 				// The list came for this folder alone.
 				wide = true
-				cmds = append(cmds, m.load("sessions", func(ctx context.Context) (any, error) { return searcher.SearchSessions(ctx, "", true, 200) }))
+				cmds = append(cmds, m.load(ownSessions, func(ctx context.Context) (any, error) { return searcher.SearchSessions(ctx, "", true, 200) }))
 			}
 			return tea.Batch(cmds...), true
 		case "ctrl+b":
@@ -215,8 +218,7 @@ func (m *Model) openResume() tea.Cmd {
 		p.footer = footer
 		return nil, false
 	}
-	m.dialog = p
-	return reload
+	return p, reload
 }
 
 // preview shows a saved session in the pager without opening it.

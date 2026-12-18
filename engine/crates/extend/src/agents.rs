@@ -128,7 +128,8 @@ impl AgentDefinition {
 pub fn covers(name: &str, tool: &str) -> bool {
     let name = name.split('(').next().unwrap_or(name).trim();
     name == "*"
-        || crate::rules::same_tool(name, tool)
+        || name == tool
+        || crate::rules::same_tool(name, crate::rules::known_as(tool))
         || name
             .strip_suffix('*')
             .is_some_and(|start| tool.starts_with(start))
@@ -364,6 +365,13 @@ mod tests {
             &mut notices,
         );
         (agents, notices)
+    }
+
+    #[test]
+    fn who_may_not_run_commands_may_not_check_with_one() {
+        assert!(covers("Bash", "Verify") && covers("Bash(git *)", "Verify"));
+        assert!(covers("Verify", "Verify") && !covers("Verify", "Bash"));
+        assert!(!covers("Read", "Verify"));
     }
 
     #[test]

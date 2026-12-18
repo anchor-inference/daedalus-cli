@@ -149,6 +149,10 @@ func (b *Backend) sessions(ctx context.Context, method string, asked map[string]
 	b.mu.Unlock()
 	out := make([]tui.SessionSummary, 0, len(found.Sessions))
 	for _, s := range found.Sessions {
+		from := ""
+		if s.Origin != nil {
+			from = s.Origin.Name
+		}
 		var best engine.FoundPiece
 		for _, p := range s.Pieces {
 			// What was said tells a person more than what a tool put out.
@@ -156,7 +160,7 @@ func (b *Backend) sessions(ctx context.Context, method string, asked map[string]
 				best = p
 			}
 		}
-		out = append(out, tui.SessionSummary{Said: b.opt.Secrets.Clean(best.Text), ID: s.ID, Title: s.Title, Cwd: s.Cwd, Branch: s.Branch, Updated: at(s.UpdatedAt), Messages: s.Messages, LastPrompt: s.LastPrompt, CostUSD: s.CostUSD,
+		out = append(out, tui.SessionSummary{From: from, Said: b.opt.Secrets.Clean(best.Text), ID: s.ID, Title: s.Title, Cwd: s.Cwd, Branch: s.Branch, Updated: at(s.UpdatedAt), Messages: s.Messages, LastPrompt: s.LastPrompt, CostUSD: s.CostUSD,
 			Running: s.ID == current && running})
 	}
 	return out, nil

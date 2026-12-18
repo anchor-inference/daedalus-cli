@@ -143,6 +143,8 @@ type SessionSummary struct {
 	// LastPrompt is what was asked last, shown where a session has no title yet.
 	LastPrompt string
 	CostUSD    float64
+	// From is the other agent the conversation was brought over from, empty for one that began here.
+	From string
 	// Said is the place in the conversation that fits a search.
 	Said string
 }
@@ -560,6 +562,8 @@ type ToolFinished struct {
 	Output  string
 	IsError bool
 	At      time.Time
+	// Receipt is what a check came to, nil for any other call.
+	Receipt *Receipt
 }
 
 // FileChanged reports a file the executor wrote for a tool call, for the inline diff.

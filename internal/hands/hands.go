@@ -123,6 +123,8 @@ type Result struct {
 	ExitCode *int
 	// Job is set for one that goes on in the background.
 	Job string
+	// Receipt is what a check came to.
+	Receipt *Receipt
 }
 
 func fail(format string, a ...any) Result {
@@ -180,6 +182,10 @@ func (h *Hands) prepare(callID, name string, a args) (*Prepared, error) {
 	switch name {
 	case "Bash", "PowerShell", "shell", "Shell":
 		return h.prepareBash(callID, a)
+	case "Verify":
+		return h.prepareVerify(callID, a)
+	case "WaitFor":
+		return h.prepareWait(a)
 	case "BashOutput", "TaskOutput":
 		return &Prepared{Call: permission.Call{ReadOnly: true}, Text: a.str("bash_id"), Run: func(ctx context.Context) Result { return h.output(ctx, a) }}, nil
 	case "KillShell", "KillBash", "TaskStop":

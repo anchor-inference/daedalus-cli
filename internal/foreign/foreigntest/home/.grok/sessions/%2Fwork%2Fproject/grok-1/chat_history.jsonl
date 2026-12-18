@@ -1,0 +1,9 @@
+{"type":"system","content":"rules"}
+{"type":"user","content":[{"type":"text","text":"Rename the helper"}]}
+{"type":"reasoning","id":"rs","summary":[{"type":"summary_text","text":"thinking"}],"encrypted_content":"zzz"}
+{"type":"assistant","content":"On it.","model_id":"grok-4.1-fast","tool_calls":[{"id":"call_1","name":"read_file","arguments":"{\"target_file\": \"/work/project/help.go\", \"offset\": 1, \"limit\": 40}"},{"id":"call_2","name":"list_dir","arguments":"{\"target_directory\": \"/work/project/my files\"}"}]}
+{"type":"tool_result","tool_call_id":"call_1","content":"package help","images":[{"type":"image","url":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="}]}
+{"type":"tool_result","tool_call_id":"call_2","content":"a.go"}
+{"type":"assistant","content":"","model_id":"grok-4.1-fast","tool_calls":[{"id":"call_3","name":"search_replace","arguments":"{\"file_path\": \"/work/project/help.go\", \"old_string\": \"// old\", \"new_string\": \"\"}"}]}
+{"type":"tool_result","tool_call_id":"call_3","content":"Replaced"}
+{"type":"assistant","content":"","model_id":"grok-4.1-fast","tool_calls":[{"id":"call_4","name":"run_terminal_command","arguments":"{\"command\": \"go vet ./...\", \"description\": \"Vet\"}"}]}

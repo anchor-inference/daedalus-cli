@@ -164,7 +164,7 @@ func (b *Backend) tell(text string) {
 // FeaturesChanged gives the open conversation the tools the components have now, and what they have to
 // say. The screen calls it after a component was installed, removed or switched.
 func (b *Backend) FeaturesChanged(ctx context.Context) error {
-	aside := deferred(b.tools.refresh())
+	aside := deferred(b.specs())
 	b.mu.Lock()
 	p, id, live := b.proc, b.session.ID, b.live
 	b.mu.Unlock()
@@ -192,7 +192,7 @@ func deferred(specs []engine.ToolSpec) []engine.ToolSpec {
 func (b *Backend) equip(p *engine.Process, id string, offered []engine.ToolSpec) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	now := deferred(b.tools.refresh())
+	now := deferred(b.specs())
 	same := func(a, b engine.ToolSpec) bool { return a.Name == b.Name }
 	if !slices.EqualFunc(now, deferred(offered), same) {
 		if err := p.Call(ctx, "session.set_tools", map[string]any{"session_id": id, "tools": now}, nil); err != nil {

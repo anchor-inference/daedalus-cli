@@ -24,6 +24,7 @@ type ProviderKeeper interface {
 type OwnAgent interface {
 	ProviderKeeper
 	Compactor
+	Importer
 	ComponentKeeper
 	WebSearcher
 }

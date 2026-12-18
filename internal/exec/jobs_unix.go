@@ -8,9 +8,9 @@ import (
 	"time"
 )
 
-// processAlive says whether a process with this id exists. A process of another user counts: it is
+// ProcessAlive says whether a process with this id exists. A process of another user counts: it is
 // there, only not ours to signal.
-func processAlive(pid int) bool {
+func ProcessAlive(pid int) bool {
 	if pid <= 0 {
 		return false
 	}
@@ -28,7 +28,7 @@ func killGroup(pid int) error {
 		return err
 	}
 	deadline := time.Now().Add(2 * time.Second)
-	for processAlive(pid) && time.Now().Before(deadline) {
+	for ProcessAlive(pid) && time.Now().Before(deadline) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	if err := syscall.Kill(-pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
