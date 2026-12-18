@@ -16,9 +16,12 @@ import (
 //
 // What the scripted agent does depends on words in the prompt, so one fake can show every screen:
 // "edit" or "diff" makes a file edit, "test" or "permission" asks for permission to run a command,
-// "ask" asks a question, "todo" works through a todo list, "long" prints a long output, "agent"
-// runs a subagent, "drop" or "connection" loses the connection mid-turn and comes back, "fail" fails
-// the turn.
+// "several" asks for three at once, "ask" asks a question, "layout" one with previews, "plan" proposes
+// a plan, "todo" works through a todo list, "long" prints a long output, "agent" runs a subagent and
+// "survey" three side by side, "server" starts a command in the background, "look" reads and searches
+// for a while, "ticket" uses an MCP server, "retry" waits for an overloaded model, "hook" is stopped
+// by one, "compact" fills the window, "drop" or "connection" loses the connection mid-turn and comes
+// back, "limit" ends at a limit, "fail" fails the turn.
 // Anything else gets a streamed answer after a couple of reads.
 type Fake struct {
 	// Delay is the base pause between streamed events. Zero streams with no pauses at all, which is
@@ -46,6 +49,12 @@ type Fake struct {
 	sent      []Prompt
 	steered   []string
 	usage     Usage
+	jobs      []Job
+	mcp       []MCPServer
+	rules     Permissions
+	plans     map[string]chan PlanDecision
+	// background is closed to move the command that runs to the background.
+	background chan struct{}
 }
 
 // NewFake builds a fake for a session in cwd.
@@ -54,11 +63,21 @@ func NewFake(cwd string) *Fake {
 		events:    make(chan Event, 4096),
 		decisions: map[string]chan Decision{},
 		answers:   map[string]chan []Answer{},
+		plans:     map[string]chan PlanDecision{},
+		mcp:       fakeServers(),
+		rules:     fakeRules(cwd),
 		info: SessionInfo{
 			ID: "s-7f3a", Title: "New session", Kind: "terminal", Cwd: cwd,
 			Device: "laptop", Model: "claude-sonnet", Effort: "medium", Server: "http://127.0.0.1:8765",
 		},
-		usage: Usage{ContextWindow: 200_000, ContextTokens: 18_400},
+		usage: Usage{
+			InputTokens: 4_200, OutputTokens: 2_900, CacheRead: 61_000, CacheWrite: 18_000, Requests: 6, ContextWindow: 200_000, ContextTokens: 18_400,
+			CostUSD: 0.14, Duration: 94 * time.Second, APIDuration: 61 * time.Second,
+			ByModel: []ModelUsage{
+				{Model: "Sonnet", InputTokens: 3_900, OutputTokens: 2_700, CacheRead: 61_000, CacheWrite: 18_000, Requests: 5, CostUSD: 0.13},
+				{Model: "Haiku", InputTokens: 300, OutputTokens: 200, Requests: 1, CostUSD: 0.01},
+			},
+		},
 		guard: GuardAuto,
 	}
 }
@@ -104,7 +123,7 @@ func (f *Fake) Start(ctx context.Context, request StartRequest) (Session, error)
 	}
 	f.info = info
 	f.mu.Unlock()
-	session := Session{Info: info, Usage: f.usage}
+	session := Session{Info: info, Usage: f.usage, Jobs: f.jobs}
 	if request.Resume != "" || request.Continue {
 		session.History = f.History
 		if session.History == nil {
@@ -121,10 +140,11 @@ func (f *Fake) Start(ctx context.Context, request StartRequest) (Session, error)
 func (f *Fake) Sessions(ctx context.Context, limit int) ([]SessionSummary, error) {
 	now := f.now()
 	rows := []SessionSummary{
-		{ID: "s-91c2", Title: "Refactor the session store", Kind: "terminal", Cwd: f.info.Cwd, Updated: now.Add(-25 * time.Minute), Messages: 42},
+		{ID: "s-91c2", Title: "Refactor the session store", Kind: "terminal", Cwd: f.info.Cwd, Updated: now.Add(-25 * time.Minute), Messages: 42, Branch: "main", CostUSD: 1.84},
 		{ID: "s-88b0", Title: "Why does the build fail on Windows?", Kind: "chat", Updated: now.Add(-3 * time.Hour), Messages: 12},
 		{ID: "s-77aa", Title: "Draft the release notes", Kind: "chat", Updated: now.Add(-26 * time.Hour), Messages: 8, Running: true},
-		{ID: "s-6602", Title: "Port the diff renderer", Kind: "terminal", Cwd: f.info.Cwd, Updated: now.Add(-72 * time.Hour), Messages: 97},
+		{ID: "s-6602", Title: "Port the diff renderer", Kind: "terminal", Cwd: f.info.Cwd, Updated: now.Add(-72 * time.Hour), Messages: 97, Branch: "diff-words", CostUSD: 3.1},
+		{ID: "s-5f10", Cwd: f.info.Cwd, Updated: now.Add(-100 * time.Hour), Messages: 2, Branch: "main", LastPrompt: "What does the retry policy do when the server says 429?"},
 	}
 	if limit > 0 && len(rows) > limit {
 		rows = rows[:limit]
@@ -140,7 +160,7 @@ func (f *Fake) Send(ctx context.Context, prompt Prompt) error {
 		prompt.ClientID = fmt.Sprintf("c%d", f.seq)
 	}
 	if f.running {
-		f.queue = append(f.queue, QueuedMessage{ID: prompt.ClientID, Text: prompt.Text})
+		f.queue = append(f.queue, QueuedMessage{ID: prompt.ClientID, Text: prompt.Text, Mode: prompt.Mode})
 		queue := append([]QueuedMessage(nil), f.queue...)
 		f.mu.Unlock()
 		f.emit(QueueChanged{Items: queue})
@@ -149,7 +169,7 @@ func (f *Fake) Send(ctx context.Context, prompt Prompt) error {
 	f.running = true
 	turnCtx, cancel := context.WithCancel(context.Background())
 	f.cancel = cancel
-	f.prompts = append(f.prompts, Checkpoint{ID: fmt.Sprintf("cp%d", len(f.prompts)+1), Prompt: prompt.Text, At: f.now(), Code: true})
+	f.prompts = append(f.prompts, Checkpoint{ID: fmt.Sprintf("cp%d", len(f.prompts)+1), Prompt: prompt.Text, At: f.now(), Code: true, Files: []FileCount{}})
 	f.mu.Unlock()
 	f.emit(UserMessage{ID: prompt.ClientID, Text: prompt.Text, Images: len(prompt.Images), At: f.now()})
 	go f.turn(turnCtx, prompt.Text)
@@ -208,10 +228,9 @@ func (f *Fake) Answer(ctx context.Context, requestID string, answers []Answer) e
 
 func (f *Fake) Commands(ctx context.Context) ([]Command, error) {
 	return []Command{
-		{Name: "review", Description: "Review the changes on this branch", Source: CommandSkill},
-		{Name: "release-notes", Description: "Draft release notes from the commits since the last tag", Source: CommandSkill},
-		{Name: "memory", Description: "Show what the agent remembers about this project", Source: CommandServer},
-		{Name: "jobs", Description: "List background jobs of this session", Source: CommandServer},
+		{Name: "review", Description: "Review the changes on this branch", Source: CommandSkill, Scope: "project"},
+		{Name: "release-notes", Description: "Draft release notes from the commits since the last tag", Source: CommandSkill, Args: "[version]", Scope: "user"},
+		{Name: "sync", Description: "Bring this folder up to date with the server", Source: CommandServer},
 	}, nil
 }
 
@@ -222,9 +241,10 @@ func (f *Fake) RunCommand(ctx context.Context, line string) error {
 
 func (f *Fake) Models(ctx context.Context) ([]ModelOption, error) {
 	return []ModelOption{
-		{ID: "claude-opus", Label: "Opus", Efforts: []string{"low", "medium", "high", "max"}, ContextWindow: 200_000},
-		{ID: "claude-sonnet", Label: "Sonnet", Efforts: []string{"low", "medium", "high"}, Default: true, ContextWindow: 200_000},
-		{ID: "gpt-5", Label: "GPT-5", Efforts: []string{"minimal", "low", "medium", "high"}, ContextWindow: 400_000},
+		{ID: "claude-opus", Label: "Opus", Efforts: []string{"low", "medium", "high", "max"}, ContextWindow: 200_000, Provider: "Anthropic", Description: "For the hardest work", Price: &Price{Input: 5, Output: 25}},
+		{ID: "claude-sonnet", Label: "Sonnet", Efforts: []string{"low", "medium", "high"}, Default: true, ContextWindow: 200_000, Provider: "Anthropic", Description: "For everyday work", Price: &Price{Input: 3, Output: 15}},
+		{ID: "claude-haiku", Label: "Haiku", ContextWindow: 200_000, Provider: "Anthropic", Description: "Quick and cheap", Price: &Price{Input: 1, Output: 5}},
+		{ID: "gpt-5", Label: "GPT-5", Efforts: []string{"minimal", "low", "medium", "high"}, ContextWindow: 400_000, Provider: "OpenAI", Price: &Price{Input: 1.25, Output: 10}},
 	}, nil
 }
 
@@ -241,17 +261,21 @@ func (f *Fake) SetModel(ctx context.Context, model, effort string) error {
 }
 
 func (f *Fake) Compact(ctx context.Context, focus string) error {
-	go func() {
-		f.emit(CompactionChanged{Running: true})
-		f.sleep(context.Background(), 20)
-		f.mu.Lock()
-		f.usage.ContextTokens = 3_100
-		usage := f.usage
-		f.mu.Unlock()
-		f.emit(CompactionChanged{Running: false, Summary: "Summarised 42 messages."})
-		f.emit(UsageChanged{Usage: usage})
-	}()
+	go f.summarise(context.Background(), false)
 	return nil
+}
+
+func (f *Fake) summarise(ctx context.Context, auto bool) bool {
+	f.emit(CompactionChanged{Running: true, Auto: auto})
+	ok := f.sleep(ctx, 20)
+	f.mu.Lock()
+	before := f.usage.ContextTokens
+	f.usage.ContextTokens = 3_100
+	usage := f.usage
+	f.mu.Unlock()
+	f.emit(CompactionChanged{Auto: auto, Before: before, After: 3_100, Summary: "The session store keeps one cursor per session. The cursor logic now lives in cursor.go; the tests for reconnects pass. Left to do: the release notes."})
+	f.emit(UsageChanged{Usage: usage})
+	return ok
 }
 
 func (f *Fake) Clear(ctx context.Context) (Session, error) {
@@ -271,8 +295,8 @@ func (f *Fake) Checkpoints(ctx context.Context) ([]Checkpoint, error) {
 	if len(f.prompts) == 0 {
 		now := f.now()
 		return []Checkpoint{
-			{ID: "cp1", Prompt: "Read the session store and tell me what it does", At: now.Add(-20 * time.Minute), Code: true},
-			{ID: "cp2", Prompt: "Split the cursor logic out of the store", At: now.Add(-12 * time.Minute), Code: true},
+			{ID: "cp1", Prompt: "Read the session store and tell me what it does", At: now.Add(-20 * time.Minute), Code: true, Files: []FileCount{}},
+			{ID: "cp2", Prompt: "Split the cursor logic out of the store", At: now.Add(-12 * time.Minute), Code: true, Files: []FileCount{{Path: f.info.Cwd + "/internal/store/store.go", Added: 4, Removed: 61}, {Path: f.info.Cwd + "/internal/store/cursor.go", Added: 72}}},
 			{ID: "cp3", Prompt: "Now run the tests", At: now.Add(-4 * time.Minute), Code: false},
 		}, nil
 	}
@@ -280,9 +304,9 @@ func (f *Fake) Checkpoints(ctx context.Context) ([]Checkpoint, error) {
 }
 
 func (f *Fake) Rewind(ctx context.Context, checkpointID string, scope RewindScope) error {
-	what := map[RewindScope]string{RewindBoth: "code and conversation", RewindConversation: "conversation", RewindCode: "code", RewindSummarize: "conversation, summarised"}[scope]
-	f.emit(HistoryReset{History: sampleHistory(f.now())[:2]})
-	f.emit(Notice{Level: NoticeInfo, Text: "Restored " + what + " to the checkpoint."})
+	if scope != RewindCode {
+		f.emit(HistoryReset{History: sampleHistory(f.now())[:5]})
+	}
 	return nil
 }
 
@@ -299,6 +323,9 @@ func (f *Fake) Shell(ctx context.Context, command string) (ShellResult, error) {
 			return ShellResult{}, err
 		}
 		return ShellResult{Output: string(out), ExitCode: code}, nil
+	}
+	if strings.HasPrefix(command, "false") {
+		return ShellResult{Output: "it went wrong\n", ExitCode: 1}, nil
 	}
 	return ShellResult{Output: "README.md\ncli\ndaedalus\ndocs\nminiapp\n", ExitCode: 0}, nil
 }
@@ -419,7 +446,11 @@ func (f *Fake) end(outcome TurnOutcome, err string) {
 	usage := f.usage
 	f.mu.Unlock()
 	f.emit(UsageChanged{Usage: usage})
-	f.emit(TurnEnded{Outcome: outcome, Err: err, At: f.now()})
+	reason := ""
+	if outcome == TurnFailed {
+		reason = "overloaded"
+	}
+	f.emit(TurnEnded{Outcome: outcome, Err: err, Reason: reason, At: f.now()})
 }
 
 func (f *Fake) turn(ctx context.Context, prompt string) {
@@ -433,6 +464,10 @@ func (f *Fake) turn(ctx context.Context, prompt string) {
 		}
 		if outcome != "" {
 			f.end(TurnFailed, outcome)
+			return
+		}
+		if strings.Contains(strings.ToLower(prompt), "limit") {
+			f.end(TurnLimited, "Stopped after 50 requests, the limit for one turn")
 			return
 		}
 		// Messages steered in while the turn ran are answered before it ends, as the server's agent
@@ -465,6 +500,27 @@ func (f *Fake) scenario(ctx context.Context, prompt string) (string, bool) {
 	switch {
 	case has("fail"):
 		return "the model provider returned 529: overloaded", true
+	case has("plan"):
+		ok = f.planTurn(ctx)
+	case has("survey"):
+		ok = f.surveyTurn(ctx)
+	case has("several"):
+		ok = f.severalTurn(ctx)
+	case has("layout"):
+		ok = f.layoutTurn(ctx)
+	case has("server"):
+		ok = f.serverTurn(ctx)
+	case has("look"):
+		ok = f.lookTurn(ctx)
+	case has("ticket"):
+		ok = f.ticketTurn(ctx)
+	case has("retry"):
+		ok = f.retryTurn(ctx)
+	case has("hook"):
+		f.emit(HookRan{Event: "PreToolUse", Command: "scripts/guard.sh", Outcome: "blocked", Message: "main is protected; commit to a branch"})
+		ok = f.stream(ctx, f.nextID("m"), "The hook keeps me off `main`, so I made a branch first.", false)
+	case has("compact"):
+		ok = f.summarise(ctx, true) && f.answerTurn(ctx)
 	case has("edit", "diff", "fix"):
 		ok = f.editTurn(ctx)
 	case has("test", "permission"):
@@ -474,7 +530,7 @@ func (f *Fake) scenario(ctx context.Context, prompt string) (string, bool) {
 	case has("todo"):
 		ok = f.todoTurn(ctx)
 	case has("long"):
-		_, ok = f.tool(ctx, "Exec", map[string]any{"command": "go test ./..."}, longOutput(), false, "")
+		_, ok = f.tool(ctx, "Bash", map[string]any{"command": "go test ./..."}, longOutput(), false, "")
 		if ok {
 			ok = f.stream(ctx, f.nextID("m"), "All **37** packages pass. The slowest is `internal/store` at 2.1s.", false)
 		}
@@ -493,7 +549,7 @@ func (f *Fake) answerTurn(ctx context.Context) bool {
 	if _, ok := f.tool(ctx, "Read", map[string]any{"path": cwd + "/internal/store/store.go"}, strings.Repeat("line\n", 182), false, ""); !ok {
 		return false
 	}
-	if _, ok := f.tool(ctx, "Search", map[string]any{"pattern": "cursor", "path": cwd + "/internal"}, "internal/store/store.go:41\ninternal/store/store.go:88\ninternal/store/cursor.go:12\n", false, ""); !ok {
+	if _, ok := f.tool(ctx, "Grep", map[string]any{"pattern": "cursor", "path": cwd + "/internal"}, "internal/store/store.go:41\ninternal/store/store.go:88\ninternal/store/cursor.go:12\n", false, ""); !ok {
 		return false
 	}
 	f.drainQueue()
@@ -517,7 +573,10 @@ func (f *Fake) editTurn(ctx context.Context) bool {
 			return false
 		}
 		if decision.Kind == Deny {
-			f.emit(ToolFinished{ID: id, Output: "refused on this machine: " + decision.Feedback, IsError: true, At: f.now()})
+			f.emit(ToolFinished{ID: id, Output: strings.TrimSpace("The person said no. " + decision.Feedback), IsError: true, At: f.now()})
+			if decision.Feedback == "" {
+				return false
+			}
 			return f.stream(ctx, f.nextID("m"), "Understood, I left the file as it was.", false)
 		}
 	}
@@ -554,10 +613,10 @@ func (f *Fake) ask(ctx context.Context, request PermissionRequest) (Decision, bo
 
 func (f *Fake) permissionTurn(ctx context.Context) bool {
 	id := f.nextID("t")
-	f.emit(ToolStarted{ID: id, Name: "Exec", Input: map[string]any{"command": "npm test -- --watch=false"}, At: f.now()})
+	f.emit(ToolStarted{ID: id, Name: "Bash", Input: map[string]any{"command": "npm test -- --watch=false", "description": "Run the test suite once"}, At: f.now()})
 	decision, ok := f.ask(ctx, PermissionRequest{
-		ID: f.nextID("p"), Source: SourceServer, Kind: "policy", Tool: "Exec",
-		Text: "npm test -- --watch=false", Similar: "npm test *",
+		ID: f.nextID("p"), Source: SourceServer, Kind: "policy", Tool: "Bash",
+		Text: "npm test -- --watch=false", Description: "Run the test suite once", Similar: "npm test *",
 	})
 	if !ok {
 		return false
@@ -565,9 +624,9 @@ func (f *Fake) permissionTurn(ctx context.Context) bool {
 	if decision.Kind == Deny {
 		f.emit(ToolFinished{ID: id, Output: "The operator refused this command.", IsError: true, At: f.now()})
 		if decision.Feedback != "" {
-			return f.stream(ctx, f.nextID("m"), "Understood — "+decision.Feedback, false)
+			return f.stream(ctx, f.nextID("m"), "Understood: "+decision.Feedback, false)
 		}
-		return true
+		return false
 	}
 	if !f.sleep(ctx, 8) {
 		return false
@@ -612,7 +671,10 @@ func (f *Fake) questionTurn(ctx context.Context) bool {
 }
 
 func (f *Fake) todoTurn(ctx context.Context) bool {
-	items := []Todo{{Text: "Read the session store"}, {Text: "Split out the cursor logic"}, {Text: "Add tests for reconnects"}, {Text: "Run the suite"}}
+	items := []Todo{
+		{Text: "Read the session store", ActiveText: "Reading the session store"}, {Text: "Split out the cursor logic", ActiveText: "Splitting out the cursor logic"},
+		{Text: "Add tests for reconnects", ActiveText: "Adding tests for reconnects"}, {Text: "Run the suite", ActiveText: "Running the suite"},
+	}
 	for i := range items {
 		items[i].Status = TodoActive
 		f.emit(TodosChanged{Items: append([]Todo(nil), items...)})
@@ -627,14 +689,18 @@ func (f *Fake) todoTurn(ctx context.Context) bool {
 
 func (f *Fake) agentTurn(ctx context.Context) bool {
 	parent := f.nextID("t")
-	f.emit(ToolStarted{ID: parent, Name: "SubAgent", Input: map[string]any{"description": "Survey the transport package"}, At: f.now()})
-	f.emit(SubagentChanged{ID: parent, Name: "Survey the transport package", State: "running"})
+	agent := SubagentChanged{ID: parent, Name: "explorer", Description: "Survey the transport package", State: "running"}
+	f.emit(ToolStarted{ID: parent, Name: "Task", Input: map[string]any{"description": agent.Description, "agent": agent.Name}, At: f.now()})
+	f.emit(agent)
 	for _, p := range []string{"stream.go", "retry.go", "client.go"} {
 		if _, ok := f.tool(ctx, "Read", map[string]any{"path": f.info.Cwd + "/internal/transport/" + p}, "package transport\n", false, parent); !ok {
 			return false
 		}
+		agent.ToolCalls, agent.Tokens = agent.ToolCalls+1, agent.Tokens+4_300
+		f.emit(agent)
 	}
-	f.emit(SubagentChanged{ID: parent, Name: "Survey the transport package", State: "done"})
+	agent.State = "done"
+	f.emit(agent)
 	f.emit(ToolFinished{ID: parent, Output: "The transport reads SSE with a cursor and retries with backoff.", At: f.now()})
 	return f.stream(ctx, f.nextID("m"), "The subagent's survey: the transport reads SSE with a cursor and retries with backoff capped at 15 s.", false)
 }

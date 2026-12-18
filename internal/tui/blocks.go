@@ -10,6 +10,7 @@ import (
 
 	"github.com/anchor-inference/daedalus-cli/internal/tui/diff"
 	"github.com/anchor-inference/daedalus-cli/internal/tui/markdown"
+	"github.com/anchor-inference/daedalus-cli/internal/tui/syntax"
 	"github.com/anchor-inference/daedalus-cli/internal/tui/theme"
 )
 
@@ -25,11 +26,15 @@ const (
 	blockNotice
 	blockShell
 	blockInterrupted
-	blockTodos
 	blockCompact
+	blockDone
+	// blockCommand is a slash command the person ran, with what it answered.
+	blockCommand
+	blockAnswers
+	blockPlan
 )
 
-// block is one entry of the transcript: a prompt, an answer, a tool call, a notice.
+// block is one entry of the conversation: a prompt, an answer, a tool call, a notice.
 //
 // Each block renders itself to lines for a width and keeps the result until something about it
 // changes, because the transcript of a long session is thousands of lines and is drawn ten times a
@@ -45,6 +50,8 @@ type block struct {
 	origin string
 	images int
 	level  NoticeLevel
+	// model wrote this answer; shown in the detailed transcript.
+	model string
 
 	// stream is the answer or the reasoning as it arrives; done closes it.
 	stream *markdown.Stream
@@ -52,15 +59,17 @@ type block struct {
 	// ended is when a reasoning block finished, for "Thought for 12s".
 	ended time.Time
 
-	tool  *toolCall
-	todos []Todo
+	tool *toolCall
+	// paint draws the result of a command, for a kind that has more to show than text.
+	paint func(ctx renderContext) []string
 
 	// printed is how many of the block's lines inline mode has already put into the scrollback.
 	printed int
 
-	// version counts changes; the cache is valid for one version.
+	// version counts changes; a cache is valid for one version. There are two caches, for the
+	// conversation and for the detailed transcript, so opening one does not throw the other away.
 	version int
-	cache   renderCache
+	cache   [2]renderCache
 }
 
 type renderCache struct {
@@ -73,11 +82,15 @@ type renderCache struct {
 type renderKey struct {
 	width        int
 	version      int
+	look         int
 	expanded     bool
+	detailed     bool
 	verbose      bool
 	showThinking bool
-	theme        string
+	current      bool
 	blink        bool
+	second       int64
+	asking       bool
 }
 
 // toolCall is a tool block's state.
@@ -89,10 +102,15 @@ type toolCall struct {
 	progress string
 	isError  bool
 	finished bool
-	change   *FileChange
-	started  time.Time
-	ended    time.Time
-	// children are the calls of a subagent, drawn under its own call line.
+	// stopped is a call the person's interrupt ended, which is no failure of the call.
+	stopped bool
+	change  []FileChange
+	started time.Time
+	ended   time.Time
+	// answers are what the person chose, for a question.
+	answers []string
+	// agent is how a subagent stands; children are its calls.
+	agent    SubagentChanged
 	children []*block
 }
 
@@ -100,16 +118,36 @@ func (b *block) touch() { b.version++ }
 
 // renderContext carries what every block rendering needs.
 type renderContext struct {
-	width        int
-	theme        *theme.Theme
-	md           *markdown.Renderer
-	cwd          string
-	expanded     bool
-	verbose      bool
-	showThinking bool
-	blink        bool
-	now          time.Time
-	agentName    string
+	width int
+	theme *theme.Theme
+	// look counts changes of the theme, so a cache made under another one is not used.
+	look     int
+	md       *markdown.Renderer
+	cwd      string
+	expanded bool
+	// detailed is the Ctrl+O transcript: everything in full, with times.
+	detailed      bool
+	verbose       bool
+	showThinking  bool
+	blink         bool
+	canBackground bool
+	// asking is true while a question to the person is open: what looks like it runs waits for them.
+	asking    bool
+	now       time.Time
+	agentName string
+	header    header
+	flat      bool
+}
+
+func (ctx renderContext) working() string {
+	if ctx.asking {
+		return "Waiting for you"
+	}
+	return "Running" + ctx.theme.Glyphs.Ellipsis
+}
+
+func (ctx renderContext) key() renderKey {
+	return renderKey{width: ctx.width, look: ctx.look, expanded: ctx.expanded, detailed: ctx.detailed, verbose: ctx.verbose, showThinking: ctx.showThinking}
 }
 
 func (b *block) live() bool {
@@ -118,6 +156,8 @@ func (b *block) live() bool {
 		return !b.done
 	case blockTool:
 		return !b.tool.finished || b.tool.anyChildRunning()
+	case blockShell:
+		return !b.tool.finished
 	}
 	return false
 }
@@ -133,21 +173,20 @@ func (t *toolCall) anyChildRunning() bool {
 
 // render returns the block's lines at the context's width, from the cache when nothing changed.
 func (b *block) render(ctx renderContext) []string {
-	key := renderKey{
-		width: ctx.width, version: b.version, expanded: ctx.expanded, verbose: ctx.verbose,
-		showThinking: ctx.showThinking, theme: ctx.theme.Name,
+	key := ctx.key()
+	key.version = b.version
+	if b.kind != blockAssistant && b.live() {
+		key.blink, key.second, key.asking = ctx.blink, ctx.now.Unix(), ctx.asking
 	}
-	if b.kind == blockTool && b.live() {
-		key.blink = ctx.blink
+	cache := &b.cache[0]
+	if ctx.detailed {
+		cache = &b.cache[1]
 	}
-	// A streaming answer re-renders only its open tail (the Stream caches the rest), so it is
-	// rendered on every call; everything else is cached whole.
-	streaming := (b.kind == blockAssistant || b.kind == blockThinking) && !b.done
-	if !streaming && b.cache.valid && b.cache.key == key {
-		return b.cache.lines
+	if cache.valid && cache.key == key {
+		return cache.lines
 	}
 	lines := b.draw(ctx)
-	b.cache = renderCache{key: key, lines: lines, valid: true}
+	*cache = renderCache{key: key, lines: lines, valid: true}
 	return lines
 }
 
@@ -163,54 +202,73 @@ func (b *block) draw(ctx renderContext) []string {
 	g := t.Glyphs
 	switch b.kind {
 	case blockWelcome:
-		return drawWelcome(ctx, b.text)
+		return drawWelcome(ctx)
 	case blockUser:
 		return drawUser(ctx, b)
 	case blockAssistant:
-		body := b.stream.Render(max(ctx.width-gutter, 10))
-		return hang(t.Fg(t.Palette.Text).Render(g.Bullet)+" ", body, ctx.width)
+		return drawAnswer(ctx, b)
 	case blockThinking:
-		return drawThinking(ctx, b)
+		return thinkingText(ctx, b)
 	case blockTool:
-		return drawTool(ctx, b, 0)
+		return drawTool(ctx, b)
 	case blockNotice:
-		style := t.Dim()
-		switch b.level {
-		case NoticeWarning:
-			style = t.Fg(t.Palette.Warning)
-		case NoticeError:
-			style = t.Fg(t.Palette.Error)
-		}
-		return resultLines(ctx, wrapPlain(b.text, ctx.width-resultIndent), style)
+		return drawNotice(ctx, b)
 	case blockShell:
-		head := t.Fg(t.Palette.ShellBorder).Render(g.Bang) + " " + t.Fg(t.Palette.Text).Render(oneLine(b.text))
-		out := []string{head}
-		output := strings.TrimRight(b.tool.output, "\n")
-		if output == "" {
-			output = "(no output)"
-		}
-		style := t.Dim()
-		if b.tool.isError {
-			style = t.Fg(t.Palette.Error)
-		}
-		return append(out, collapse(ctx, strings.Split(output, "\n"), style)...)
+		return drawShell(ctx, b)
 	case blockInterrupted:
-		text := t.Fg(t.Palette.Error).Render("Interrupted") + t.Dim().Render(" · What should "+ctx.agentName+" do instead?")
-		if b.text != "" {
-			text = t.Fg(t.Palette.Error).Render(b.text)
-		}
-		return []string{hangPrefix(ctx) + text}
-	case blockTodos:
-		head := t.Fg(t.Palette.Success).Render(g.Bullet) + " " + t.Bold().Render("Update Todos")
-		return append([]string{head}, drawTodoLines(ctx, b.todos, resultIndent, true)...)
+		text := t.Fg(t.Palette.Warning).Render("Interrupted") + t.Dim().Render(" "+g.Separator+" What should "+ctx.agentName+" do instead?")
+		return []string{hangPrefix(ctx) + ansi.Truncate(text, max(ctx.width-resultIndent, 10), g.Ellipsis)}
+	case blockDone:
+		return []string{t.Fg(t.Palette.Accent).Render(g.Star) + " " + t.Dim().Render(ansi.Truncate(b.text, max(ctx.width-gutter, 10), g.Ellipsis))}
 	case blockCompact:
-		line := t.Dim().Render(g.Star + " Conversation compacted · ctrl+o for history")
-		if b.text != "" && ctx.expanded {
-			return append([]string{line}, resultLines(ctx, wrapPlain(b.text, ctx.width-resultIndent), t.Dim())...)
+		line := t.Dim().Render(g.Notice + " " + b.text)
+		summary := strings.TrimSpace(b.tool.output)
+		if summary == "" {
+			return []string{line}
 		}
-		return []string{line}
+		if ctx.detailed || ctx.expanded {
+			return append([]string{line}, resultLines(ctx, wrapPlain(summary, ctx.width-resultIndent), t.Dim())...)
+		}
+		return []string{joinHint(line, t.Faint().Render(" (ctrl+o to read the summary)"), ctx.width)}
+	case blockCommand:
+		out := band(ctx, g.Prompt+" ", b.text, t.Dim())
+		if b.paint != nil {
+			inner := ctx
+			inner.width = max(ctx.width-resultIndent, 10)
+			for i, line := range b.paint(inner) {
+				prefix := strings.Repeat(" ", resultIndent)
+				if i == 0 {
+					prefix = hangPrefix(ctx)
+				}
+				out = append(out, prefix+line)
+			}
+			return out
+		}
+		if b.origin == "" {
+			return out
+		}
+		return append(out, resultLines(ctx, wrapPlain(b.origin, ctx.width-resultIndent), t.Dim())...)
+	case blockAnswers:
+		out := []string{t.Fg(t.Palette.Success).Render(g.Bullet) + " " + t.Bold().Render("You answered")}
+		return append(out, answerLines(ctx, b.tool.answers)...)
+	case blockPlan:
+		out := []string{t.Fg(t.Palette.Plan).Render(g.Bullet) + " " + t.Bold().Render(b.text)}
+		if b.origin != "" {
+			out = append(out, hangPrefix(ctx)+t.Dim().Render(ansi.Truncate(b.origin, max(ctx.width-resultIndent, 10), g.Ellipsis)))
+		}
+		return append(out, drawPlan(ctx, b.stream.Text())...)
 	}
 	return nil
+}
+
+func drawPlan(ctx renderContext, plan string) []string {
+	t := ctx.theme
+	width := max(ctx.width-resultIndent, 10)
+	var out []string
+	for _, line := range strings.Split(ctx.md.Render(plan, width), "\n") {
+		out = append(out, strings.Repeat(" ", resultIndent-2)+t.Fg(t.Palette.Plan).Render(t.Glyphs.Bar)+" "+line)
+	}
+	return out
 }
 
 func hangPrefix(ctx renderContext) string {
@@ -231,277 +289,464 @@ func resultLines(ctx renderContext, lines []string, style lipgloss.Style) []stri
 }
 
 // hang puts a marker before the first line and indents the rest under it.
-func hang(marker string, body []string, width int) []string {
+func hang(marker string, body []string) []string {
 	out := make([]string, 0, len(body))
 	pad := strings.Repeat(" ", gutter)
 	for i, line := range body {
 		if i == 0 {
 			out = append(out, marker+line)
+		} else if line == "" {
+			out = append(out, "")
 		} else {
 			out = append(out, pad+line)
 		}
-	}
-	if len(out) == 0 {
-		out = append(out, marker)
 	}
 	return out
 }
 
 // wrapPlain wraps unstyled text to width, keeping its own line breaks.
 func wrapPlain(text string, width int) []string {
-	if width < 10 {
-		width = 10
-	}
+	width = max(width, 8)
 	var out []string
 	for _, line := range strings.Split(text, "\n") {
-		wrapped := ansi.Wrap(line, width, " ")
+		wrapped := ansi.Wrap(strings.ReplaceAll(line, "\t", "    "), width, " ")
 		out = append(out, strings.Split(wrapped, "\n")...)
 	}
 	return out
 }
 
-// collapsedRows is how many lines of a tool's output show before the rest folds behind ctrl+o, the
-// number Claude Code uses.
+// printableLine makes a line of a program's output safe to put on the screen: colours, cursor moves and
+// a carriage return that would draw over the line belong to the terminal the program thought it had.
+func printableLine(s string) string {
+	if i := strings.LastIndexByte(strings.TrimRight(s, "\r"), '\r'); i >= 0 {
+		// A progress bar redraws its line; what is left on a terminal is the last drawing.
+		s = s[i+1:]
+	}
+	s = ansi.Strip(strings.ReplaceAll(s, "\t", "    "))
+	return strings.Map(func(r rune) rune {
+		if r < ' ' || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+func printableLines(text string) []string {
+	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
+	for i, line := range lines {
+		lines[i] = printableLine(line)
+	}
+	return lines
+}
+
+// collapsedRows is how many lines of a tool's output show before the rest folds behind ctrl+o.
 const collapsedRows = 3
 
 // collapse hangs output under a call, folding everything after the first few lines into one
 // `… +N lines (ctrl+o to expand)` row unless the transcript is expanded.
 func collapse(ctx renderContext, lines []string, style lipgloss.Style) []string {
 	width := max(ctx.width-resultIndent, 10)
+	whole := ctx.expanded || ctx.detailed || ctx.verbose
 	var clipped []string
 	for _, line := range lines {
-		line = strings.ReplaceAll(line, "\t", "    ")
+		line = printableLine(line)
 		if ansi.StringWidth(line) > width {
-			if ctx.expanded {
-				clipped = append(clipped, strings.Split(ansi.Wrap(line, width, ""), "\n")...)
+			if whole {
+				clipped = append(clipped, strings.Split(ansi.Hardwrap(line, width, true), "\n")...)
 				continue
 			}
-			line = ansi.Truncate(line, width-1, "") + ctx.theme.Glyphs.Ellipsis
+			line = ansi.Truncate(line, width, ctx.theme.Glyphs.Ellipsis)
 		}
 		clipped = append(clipped, line)
 	}
-	if ctx.expanded || ctx.verbose || len(clipped) <= collapsedRows+1 {
+	if whole || len(clipped) <= collapsedRows+1 {
 		return resultLines(ctx, clipped, style)
 	}
 	hidden := len(clipped) - collapsedRows
 	out := resultLines(ctx, clipped[:collapsedRows], style)
 	more := fmt.Sprintf("%s +%d %s (ctrl+o to expand)", ctx.theme.Glyphs.Ellipsis, hidden, plural(hidden, "line", "lines"))
-	return append(out, strings.Repeat(" ", resultIndent)+ctx.theme.Dim().Render(more))
+	return append(out, strings.Repeat(" ", resultIndent)+ctx.theme.Faint().Render(more))
 }
 
-func drawWelcome(ctx renderContext, cwd string) []string {
+// header is what the start of a session shows beside the logo.
+type header struct {
+	name, version, model, account, folder string
+}
+
+func drawWelcome(ctx renderContext) []string {
 	t := ctx.theme
-	width := min(ctx.width, 64)
-	if width < 24 {
-		width = ctx.width
-	}
-	inner := width - 4
+	h := ctx.header
 	accent := t.Fg(t.Palette.Accent)
-	lines := []string{
-		accent.Render(t.Glyphs.Star) + " Welcome to " + t.Bold().Render(ctx.agentName) + "!",
-		"",
-		t.Dim().Italic(true).Render("/help for help, /status for your current setup"),
-		"",
-		t.Dim().Render("cwd: " + ansi.Truncate(cwd, inner-5, t.Glyphs.Ellipsis)),
+	title := t.Bold().Render(h.name)
+	if h.version != "" {
+		title += t.Dim().Render(" " + h.version)
 	}
-	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).Padding(0, 1).Width(width)
-	if !t.Plain {
-		box = box.BorderForeground(t.Palette.Accent)
+	var using []string
+	for _, part := range []string{h.model, h.account} {
+		if part != "" {
+			using = append(using, part)
+		}
 	}
-	out := strings.Split(box.Render(strings.Join(lines, "\n")), "\n")
-	tips := []string{
-		"",
-		t.Dim().Render(" Tips for getting started:"),
-		"",
-		t.Dim().Render(" 1. Ask a question about this folder, or ask for a change"),
-		t.Dim().Render(" 2. Type @ to mention a file, ! to run a shell command, / for commands"),
-		t.Dim().Render(" 3. Shift+Tab cycles the local guard: ask, auto, plan"),
+	lines := []string{title, t.Dim().Render(strings.Join(using, " "+t.Glyphs.Separator+" ")), t.Dim().Render(h.folder)}
+	if ctx.flat {
+		return lines
 	}
-	return append(out, tips...)
+	mark := ansi.StringWidth(t.Glyphs.Logo[0]) + 3
+	out := []string{""}
+	for i, line := range lines {
+		room := ctx.width - mark - 1
+		if room < 16 {
+			out = append(out, " "+ansi.Truncate(line, max(ctx.width-1, 1), t.Glyphs.Ellipsis))
+			continue
+		}
+		out = append(out, " "+accent.Render(t.Glyphs.Logo[i])+"  "+ansi.Truncate(line, room, t.Glyphs.Ellipsis))
+	}
+	return out
+}
+
+// band draws text on the faint background that marks what the person typed, over the whole width.
+func band(ctx renderContext, marker, text string, mark lipgloss.Style) []string {
+	t := ctx.theme
+	shade := func(s lipgloss.Style) lipgloss.Style {
+		if t.Plain || t.Palette.UserBackground == nil {
+			return s
+		}
+		return s.Background(t.Palette.UserBackground)
+	}
+	var out []string
+	for i, line := range wrapPlain(text, ctx.width-gutter-1) {
+		lead := strings.Repeat(" ", gutter)
+		if i == 0 {
+			lead = marker
+		}
+		pad := max(ctx.width-gutter-ansi.StringWidth(line), 0)
+		out = append(out, shade(mark).Render(lead)+shade(t.Fg(t.Palette.Text)).Render(line+strings.Repeat(" ", pad)))
+	}
+	return out
 }
 
 func drawUser(ctx renderContext, b *block) []string {
 	t := ctx.theme
 	text := b.text
-	if b.images > 0 {
+	if b.images > 0 && !strings.Contains(text, "[Image #") {
 		text = strings.TrimSpace(text + fmt.Sprintf(" [%d %s]", b.images, plural(b.images, "image", "images")))
 	}
-	body := wrapPlain(text, ctx.width-gutter-1)
-	style := t.Dim()
-	band := t.Bg(t.Palette.UserBackground)
-	out := make([]string, 0, len(body)+1)
-	for i, line := range body {
-		prefix := "  "
-		if i == 0 {
-			prefix = t.Glyphs.Prompt + " "
-		}
-		row := prefix + line
-		pad := max(ctx.width-ansi.StringWidth(row), 0)
-		out = append(out, band.Render(style.Render(row)+strings.Repeat(" ", pad)))
+	marker, style := t.Glyphs.Prompt+" ", t.Dim()
+	if rest, ok := strings.CutPrefix(text, "!"); ok && !strings.Contains(text, "\n") {
+		text, marker, style = strings.TrimSpace(rest), t.Glyphs.Bang+" ", t.Fg(t.Palette.ShellBorder)
 	}
+	if ctx.flat {
+		marker = "You: "
+	}
+	out := band(ctx, marker, text, style)
 	if b.origin != "" {
 		out = append(out, strings.Repeat(" ", gutter)+t.Faint().Render("from "+b.origin))
 	}
+	if ctx.detailed && !b.at.IsZero() {
+		out = append(out, strings.Repeat(" ", gutter)+t.Faint().Render(b.at.Format("15:04:05")))
+	}
 	return out
 }
 
-func drawThinking(ctx renderContext, b *block) []string {
+func drawAnswer(ctx renderContext, b *block) []string {
+	t := ctx.theme
+	body := b.stream.Render(max(ctx.width-gutter, 10))
+	if len(body) == 0 {
+		return nil
+	}
+	marker := t.Fg(t.Palette.Text).Render(t.Glyphs.Bullet) + " "
+	if ctx.flat {
+		marker = ctx.agentName + ": "
+	}
+	out := hang(marker, body)
+	if ctx.detailed && b.done {
+		stamp := b.at.Format("15:04:05")
+		if b.model != "" {
+			stamp += " " + t.Glyphs.Separator + " " + b.model
+		}
+		out = append(out, strings.Repeat(" ", max(ctx.width-ansi.StringWidth(stamp), 0))+t.Faint().Render(stamp))
+	}
+	return out
+}
+
+// thinkingText is the model's reasoning itself.
+func thinkingText(ctx renderContext, b *block) []string {
 	t := ctx.theme
 	style := t.Dim().Italic(true)
-	head := t.Glyphs.Star + " Thinking" + t.Glyphs.Ellipsis
-	if b.done {
-		d := b.ended.Sub(b.at)
-		if b.ended.IsZero() || d < time.Second {
-			d = time.Second
-		}
-		head = fmt.Sprintf("%s Thought for %s", t.Glyphs.Star, formatElapsed(d))
-		if !ctx.expanded && !ctx.showThinking {
-			head += " (ctrl+o to show thinking)"
-		}
+	text := strings.TrimSpace(b.stream.Text())
+	if text == "" {
+		return nil
 	}
-	out := []string{style.Render(head)}
-	if ctx.expanded || ctx.showThinking {
-		for _, line := range wrapPlain(strings.TrimSpace(b.stream.Text()), ctx.width-gutter) {
-			out = append(out, strings.Repeat(" ", gutter)+style.Render(line))
+	var out []string
+	for i, line := range wrapPlain(text, ctx.width-gutter) {
+		lead := strings.Repeat(" ", gutter)
+		if i == 0 {
+			lead = t.Glyphs.Thought + " "
 		}
+		out = append(out, style.Render(lead+line))
 	}
 	return out
 }
 
-// drawTool is a call line, its result and, for a subagent, its own calls hung under it.
-func drawTool(ctx renderContext, b *block, depth int) []string {
+func drawNotice(ctx renderContext, b *block) []string {
 	t := ctx.theme
-	g := t.Glyphs
-	call := b.tool
-	display, arg := toolTitle(call.name, call.input, ctx.cwd)
+	style, marker := t.Dim(), t.Glyphs.Notice
+	switch b.level {
+	case NoticeWarning:
+		style, marker = t.Fg(t.Palette.Warning), t.Glyphs.Warning
+	case NoticeError:
+		style, marker = t.Fg(t.Palette.Error), t.Glyphs.Cross
+	}
+	lines := wrapPlain(b.text, ctx.width-gutter)
+	for i := range lines {
+		lines[i] = style.Render(lines[i])
+	}
+	return hang(style.Render(marker)+" ", lines)
+}
 
-	bulletStyle := t.Fg(t.Palette.Success)
+func drawShell(ctx renderContext, b *block) []string {
+	t := ctx.theme
+	out := band(ctx, t.Glyphs.Bang+" ", b.text, t.Fg(t.Palette.ShellBorder))
+	if !b.tool.finished {
+		note := "Running" + t.Glyphs.Ellipsis
+		if d := ctx.now.Sub(b.tool.started); d >= 2*time.Second {
+			note += " " + formatElapsed(d)
+		}
+		if ctx.canBackground {
+			note += " " + t.Glyphs.Separator + " ctrl+b to run in the background"
+		}
+		return append(out, hangPrefix(ctx)+t.Dim().Render(note))
+	}
+	if strings.TrimSpace(b.tool.output) == "" {
+		return append(out, hangPrefix(ctx)+t.Dim().Render("(no output)"))
+	}
+	style := t.Dim()
+	if b.tool.isError {
+		style = t.Fg(t.Palette.Error)
+	}
+	return append(out, collapse(ctx, strings.Split(strings.TrimRight(b.tool.output, "\n"), "\n"), style)...)
+}
+
+// liveBullet blinks between bright and faint: a call in flight, without spending a line on it.
+func liveBullet(ctx renderContext) string {
+	t := ctx.theme
+	if ctx.blink {
+		return t.Fg(t.Palette.Accent).Render(t.Glyphs.Bullet)
+	}
+	return t.Faint().Render(t.Glyphs.Bullet)
+}
+
+func bullet(ctx renderContext, call *toolCall) string {
+	t := ctx.theme
 	switch {
 	case !call.finished:
-		// A running call's bullet blinks between bright and dim, which is how Claude Code shows a
-		// call in flight without spending a line on it.
-		bulletStyle = t.Fg(t.Palette.Text)
-		if !ctx.blink {
-			bulletStyle = t.Faint()
-		}
+		return liveBullet(ctx)
+	case call.stopped:
+		return t.Fg(t.Palette.Warning).Render(t.Glyphs.Bullet)
 	case call.isError:
-		bulletStyle = t.Fg(t.Palette.Error)
+		return t.Fg(t.Palette.Error).Render(t.Glyphs.Bullet)
 	}
-	title := t.Bold().Render(display)
-	if arg != "" {
-		width := ctx.width - gutter - ansi.StringWidth(display) - 2
-		if !ctx.expanded && ansi.StringWidth(arg) > width && width > 4 {
-			arg = ansi.Truncate(arg, width-1, "") + g.Ellipsis
-		}
-		title += t.Fg(t.Palette.Text).Render("(" + arg + ")")
-	}
-	out := []string{bulletStyle.Render(g.Bullet) + " " + title}
+	return t.Fg(t.Palette.Success).Render(t.Glyphs.Bullet)
+}
 
-	if len(call.children) > 0 {
-		out = append(out, drawChildren(ctx, call)...)
+func callTitle(ctx renderContext, display, arg string) string {
+	t := ctx.theme
+	title := t.Bold().Render(display)
+	if arg == "" {
+		return title
+	}
+	if room := ctx.width - gutter - ansi.StringWidth(display) - 2; room > 4 {
+		arg = ansi.Truncate(arg, room, t.Glyphs.Ellipsis)
+	}
+	return title + t.Fg(t.Palette.Text).Render("("+arg+")")
+}
+
+// drawTool is a call with a row of its own: its title, then its result.
+func drawTool(ctx renderContext, b *block) []string {
+	t := ctx.theme
+	call := b.tool
+	whole := ctx.expanded || ctx.detailed || ctx.verbose
+	switch kindOf(call.name) {
+	case kindTodo:
+		// The list itself is under the spinner; the call that changed it says nothing more.
+		if !ctx.detailed {
+			return nil
+		}
+	case kindAsk:
+		if !call.finished && !ctx.detailed {
+			return nil
+		}
+		if len(call.answers) > 0 {
+			out := []string{bullet(ctx, call) + " " + t.Bold().Render("You answered")}
+			return append(out, answerLines(ctx, call.answers)...)
+		}
+	case kindPlan:
+		plan := stringArg(call.input, "plan")
+		if !call.finished && !ctx.detailed {
+			return nil
+		}
+		if plan != "" {
+			out := []string{bullet(ctx, call) + " " + t.Bold().Render("Plan")}
+			return append(out, drawPlan(ctx, plan)...)
+		}
+	case kindAgent:
+		if !ctx.detailed && !ctx.expanded {
+			return drawAgents(ctx, []*block{b})
+		}
+	}
+
+	display, arg := toolTitle(call.name, call.input, ctx.cwd)
+	if whole && kindOf(call.name) == kindShell {
+		arg = strings.TrimSpace(stringArg(call.input, "command"))
+	}
+	out := []string{bullet(ctx, call) + " " + callTitle(ctx, display, arg)}
+	if whole && (strings.Contains(arg, "\n") || ansi.StringWidth(arg) > ctx.width-gutter-len(display)-2) {
+		// In full means in full: a command too long for the title goes under it.
+		out = []string{bullet(ctx, call) + " " + t.Bold().Render(display)}
+		for _, line := range wrapPlain(arg, ctx.width-gutter) {
+			out = append(out, strings.Repeat(" ", gutter)+t.Fg(t.Palette.Text).Render(line))
+		}
+	}
+	for _, c := range call.children {
+		for _, line := range c.draw(narrower(ctx, gutter)) {
+			out = append(out, strings.Repeat(" ", gutter)+line)
+		}
 	}
 	if !call.finished {
 		if call.progress != "" {
 			return append(out, collapse(ctx, tailLines(call.progress, collapsedRows+1), t.Dim())...)
 		}
 		if len(call.children) == 0 {
-			out = append(out, hangPrefix(ctx)+t.Dim().Render("Running"+g.Ellipsis))
+			out = append(out, hangPrefix(ctx)+t.Dim().Render(ctx.working()))
 		}
 		return out
 	}
-	if call.change != nil && !call.isError {
-		return append(out, drawChange(ctx, call)...)
+	if call.stopped {
+		return append(out, hangPrefix(ctx)+t.Fg(t.Palette.Warning).Render("Interrupted"))
 	}
-	if call.name == "SubAgent" || call.name == "Task" {
-		d := call.ended.Sub(call.started)
-		summary := fmt.Sprintf("Done (%d tool %s · %s)", len(call.children), plural(len(call.children), "use", "uses"), formatElapsed(d))
-		if call.isError {
-			return append(out, collapse(ctx, strings.Split(strings.TrimRight(call.output, "\n"), "\n"), t.Fg(t.Palette.Error))...)
-		}
-		out = append(out, hangPrefix(ctx)+t.Dim().Render(summary))
-		if ctx.expanded && strings.TrimSpace(call.output) != "" {
-			out = append(out, resultLines(ctx, wrapPlain(call.output, ctx.width-resultIndent), t.Dim())[0:]...)
+	if len(call.change) > 0 && !call.isError {
+		for _, change := range call.change {
+			out = append(out, drawChange(ctx, change, len(call.change) > 1)...)
 		}
 		return out
 	}
+	text := strings.TrimRight(call.output, "\n")
 	if call.isError {
-		text := strings.TrimRight(call.output, "\n")
 		if text == "" {
 			text = "failed"
 		}
 		lines := strings.Split(text, "\n")
-		lines[0] = "Error: " + lines[0]
+		if kindOf(call.name) == kindEdit {
+			lines[0] = "Could not change the file: " + lines[0]
+		}
+		if !whole {
+			// The first line says what went wrong; the rest is a ctrl+o away.
+			lines = lines[:1]
+		}
 		return append(out, collapse(ctx, lines, t.Fg(t.Palette.Error))...)
 	}
-	if summary := toolSummary(call.name, call.input, call.output, nil); summary != "" && !ctx.expanded {
-		return append(out, hangPrefix(ctx)+t.Dim().Render(summary))
+	if !whole {
+		if summary := toolSummary(call.name, call.input, call.output); summary != "" {
+			return append(out, hangPrefix(ctx)+t.Dim().Render(summary))
+		}
 	}
-	text := strings.TrimRight(call.output, "\n")
 	if text == "" {
 		return append(out, hangPrefix(ctx)+t.Dim().Render("(no output)"))
 	}
 	return append(out, collapse(ctx, strings.Split(text, "\n"), t.Dim())...)
 }
 
-// drawChildren lists a subagent's calls, the last few while it works and all of them expanded.
-func drawChildren(ctx renderContext, call *toolCall) []string {
-	t := ctx.theme
-	children := call.children
-	hidden := 0
-	if !ctx.expanded && len(children) > collapsedRows {
-		hidden = len(children) - collapsedRows
-		children = children[hidden:]
-	}
+func narrower(ctx renderContext, by int) renderContext {
+	ctx.width = max(ctx.width-by, 10)
+	return ctx
+}
+
+func answerLines(ctx renderContext, answers []string) []string {
 	var lines []string
-	for _, c := range children {
-		display, arg := toolTitle(c.tool.name, c.tool.input, ctx.cwd)
-		line := display
-		if arg != "" {
-			line += "(" + arg + ")"
-		}
-		if !c.tool.finished {
-			line += " " + t.Glyphs.Ellipsis
-		}
-		lines = append(lines, line)
+	for _, a := range answers {
+		lines = append(lines, wrapPlain(ctx.theme.Glyphs.Separator+" "+a, ctx.width-resultIndent)...)
 	}
-	out := resultLines(ctx, truncateAll(lines, ctx.width-resultIndent, t.Glyphs.Ellipsis), t.Dim())
-	if hidden > 0 {
-		out = append(out, strings.Repeat(" ", resultIndent)+t.Faint().Render(fmt.Sprintf("+%d more tool %s", hidden, plural(hidden, "use", "uses"))))
+	return resultLines(ctx, lines, ctx.theme.Dim())
+}
+
+// drawChange is the summary and the inline diff of a file edit. named puts the file before the counts,
+// for a call that changed several.
+func drawChange(ctx renderContext, change FileChange, named bool) []string {
+	t := ctx.theme
+	whole := ctx.expanded || ctx.detailed
+	width := max(ctx.width-resultIndent-1, 16)
+	prefix := ""
+	if named {
+		prefix = relPath(change.Path, ctx.cwd) + ": "
+	}
+	var rows []string
+	var summary string
+	if change.Before == "" {
+		n := countLines(change.After)
+		summary = fmt.Sprintf("Wrote %d %s", n, plural(n, "line", "lines"))
+		limit := 10
+		if whole {
+			limit = 0
+		}
+		rows = codeRows(t, change.Path, change.After, width, limit)
+	} else {
+		lines := diff.Lines(change.Before, change.After)
+		summary = changeSummary(diff.Count(lines))
+		limit := 60
+		if whole {
+			limit = 0
+		}
+		rows = diff.Render(t, diff.Source{Path: change.Path, Before: change.Before, After: change.After}, lines, width, limit)
+	}
+	if prefix != "" {
+		summary = prefix + strings.ToLower(summary[:1]) + summary[1:]
+	}
+	out := []string{hangPrefix(ctx) + t.Dim().Render(ansi.Truncate(summary, width, t.Glyphs.Ellipsis))}
+	for _, row := range rows {
+		out = append(out, strings.Repeat(" ", resultIndent+1)+row)
 	}
 	return out
 }
 
-func truncateAll(lines []string, width int, tail string) []string {
-	for i, line := range lines {
-		if ansi.StringWidth(line) > width {
-			lines[i] = ansi.Truncate(line, width-1, "") + tail
-		}
+// changeSummary is "Added 2 lines, removed 1 line".
+func changeSummary(added, removed int) string {
+	var parts []string
+	if added > 0 {
+		parts = append(parts, fmt.Sprintf("added %d %s", added, plural(added, "line", "lines")))
 	}
-	return lines
+	if removed > 0 {
+		parts = append(parts, fmt.Sprintf("removed %d %s", removed, plural(removed, "line", "lines")))
+	}
+	if len(parts) == 0 {
+		return "No lines changed"
+	}
+	return capital(strings.Join(parts, ", "))
 }
 
-// drawChange is the summary and the inline diff of a file edit.
-func drawChange(ctx renderContext, call *toolCall) []string {
-	t := ctx.theme
-	lines := diff.Lines(call.change.Before, call.change.After)
-	added, removed := diff.Count(lines)
-	path := relPath(call.change.Path, ctx.cwd)
-	var summary string
-	if call.change.Before == "" {
-		summary = fmt.Sprintf("Wrote %d %s to %s", countLines(call.change.After), plural(countLines(call.change.After), "line", "lines"), path)
-	} else {
-		summary = fmt.Sprintf("Updated %s with %d %s and %d %s", t.Bold().Render(path), added, plural(added, "addition", "additions"), removed, plural(removed, "removal", "removals"))
-	}
-	out := []string{hangPrefix(ctx) + t.Dim().Render(summary)}
-	limit := 40
-	if ctx.expanded {
-		limit = 0
-	}
-	if call.change.Before == "" && !ctx.expanded {
-		limit = 10
-	}
-	for _, row := range diff.Render(t, lines, max(ctx.width-resultIndent-1, 20), limit) {
-		out = append(out, strings.Repeat(" ", resultIndent+1)+row)
+// codeRows is a file as numbered, coloured lines, at most max of them (0 for all).
+func codeRows(t *theme.Theme, path, text string, width, max int) []string {
+	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
+	coloured := syntax.Lines(t, path, text)
+	gutter := len(itoa(len(lines)))
+	var out []string
+	for i, line := range lines {
+		if max > 0 && i == max && len(lines) > max+1 {
+			out = append(out, t.Faint().Render(fmt.Sprintf("%s +%d lines (ctrl+o to expand)", t.Glyphs.Ellipsis, len(lines)-max)))
+			break
+		}
+		code := t.Fg(t.Palette.Text).Render(strings.ReplaceAll(line, "\t", "    "))
+		if i < len(coloured) && coloured[i] != nil {
+			code = ""
+			for _, span := range coloured[i] {
+				style := t.Fg(t.Palette.Text)
+				if span.Color != nil {
+					style = t.Fg(span.Color).Italic(span.Italic)
+				}
+				code += style.Render(strings.ReplaceAll(span.Text, "\t", "    "))
+			}
+		}
+		number := itoa(i + 1)
+		out = append(out, t.Faint().Render(strings.Repeat(" ", gutter-len(number))+number+"  ")+ansi.Truncate(code, width-gutter-2, t.Glyphs.Ellipsis))
 	}
 	return out
 }
@@ -521,16 +766,22 @@ func drawTodoLines(ctx renderContext, items []Todo, indent int, hangFirst bool) 
 	var out []string
 	for i, item := range items {
 		var mark, text string
+		room := max(ctx.width-indent-2, 8)
+		short := func(s string) string { return ansi.Truncate(s, room, g.Ellipsis) }
 		switch item.Status {
 		case TodoDone:
-			mark = t.Fg(t.Palette.Success).Render(g.BoxChecked)
-			text = t.Dim().Strikethrough(true).Render(item.Text)
+			mark = t.Fg(t.Palette.Success).Render(g.Check)
+			text = t.Faint().Strikethrough(true).Render(short(item.Text))
 		case TodoActive:
-			mark = t.Fg(t.Palette.Permission).Render(g.BoxActive)
-			text = t.Bold().Render(item.Text)
+			mark = t.Fg(t.Palette.Accent).Render(g.BoxActive)
+			name := item.ActiveText
+			if name == "" {
+				name = item.Text
+			}
+			text = t.Bold().Render(short(name))
 		default:
 			mark = t.Dim().Render(g.Box)
-			text = t.Fg(t.Palette.Text).Render(item.Text)
+			text = t.Dim().Render(short(item.Text))
 		}
 		prefix := strings.Repeat(" ", indent)
 		if i == 0 && hangFirst {
@@ -539,4 +790,12 @@ func drawTodoLines(ctx renderContext, items []Todo, indent int, hangFirst bool) 
 		out = append(out, prefix+mark+" "+text)
 	}
 	return out
+}
+
+// joinHint adds a hint to a line when there is room for all of it: half a hint is only noise.
+func joinHint(line, hint string, width int) string {
+	if ansi.StringWidth(line)+ansi.StringWidth(hint) > width {
+		return ansi.Truncate(line, width, "")
+	}
+	return line + hint
 }

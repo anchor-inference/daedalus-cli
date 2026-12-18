@@ -3,41 +3,91 @@ package tui
 import (
 	"context"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/anchor-inference/daedalus-cli/internal/tui/markdown"
 	"github.com/anchor-inference/daedalus-cli/internal/tui/theme"
 )
 
-// builtins are the slash commands this client answers itself. Server commands and skills are merged
-// in from Backend.Commands; a builtin of the same name wins, since these change the client's own
-// state and the server cannot.
+// builtins are the slash commands this client answers itself. The backend's commands and skills are
+// merged in from Backend.Commands; a builtin of the same name wins, since these change the client's
+// own state and the backend cannot.
 var builtins = []Command{
-	{Name: "help", Description: "Show keys and commands"},
-	{Name: "clear", Description: "Start a new session in this folder", Aliases: []string{"new", "reset"}},
-	{Name: "compact", Description: "Summarise the conversation to free context", Args: "[focus]"},
-	{Name: "resume", Description: "Resume a session", Aliases: []string{"continue"}},
-	{Name: "rewind", Description: "Restore the code and/or conversation to an earlier prompt", Aliases: []string{"checkpoint", "undo"}},
-	{Name: "model", Description: "Choose the model and its effort"},
-	{Name: "config", Description: "Settings: theme, editor mode, fullscreen, thinking", Aliases: []string{"settings"}},
-	{Name: "status", Description: "Show the server, device, session and model"},
-	{Name: "login", Description: "Pair this terminal with the server"},
-	{Name: "theme", Description: "Change the colour theme"},
-	{Name: "vim", Description: "Toggle vim editing in the prompt"},
-	{Name: "todos", Description: "Show the agent's todo list"},
-	{Name: "copy", Description: "Copy the last answer to the clipboard"},
-	{Name: "cost", Description: "Show the session's token use", Aliases: []string{"usage"}},
-	{Name: "context", Description: "Show how full the context window is"},
-	{Name: "exit", Description: "Exit", Aliases: []string{"quit"}},
+	{Name: "help", Description: "Show the keys and the commands"},
+	{Name: "clear", Description: "Start a new session in this folder; the old one stays in /resume", Aliases: []string{"new", "reset"}},
+	{Name: "compact", Description: "Summarise the conversation to make room", Args: "[what to keep]"},
+	{Name: "resume", Description: "Go on with an earlier session", Aliases: []string{"continue"}},
+	{Name: "rewind", Description: "Go back to an earlier prompt, files included", Aliases: []string{"checkpoint", "undo"}},
+	{Name: "branch", Description: "Go on in a copy of this session", Aliases: []string{"fork"}},
+	{Name: "rename", Description: "Name this session", Args: "[name]"},
+	{Name: "model", Description: "Choose the model and its effort", Args: "[model] [effort]"},
+	{Name: "effort", Description: "Choose how long the model thinks", Args: "[level]"},
+	{Name: "context", Description: "Show what fills the context window"},
+	{Name: "usage", Description: "Show tokens and cost by model", Aliases: []string{"cost", "stats"}},
+	{Name: "status", Description: "Show the session, the model, the account and the versions"},
+	{Name: "config", Description: "Change the settings", Aliases: []string{"settings"}},
+	{Name: "permissions", Description: "See and change what runs without asking", Aliases: []string{"allowed-tools"}},
+	{Name: "plan", Description: "Read and plan only, until you approve", Args: "[task]"},
+	{Name: "diff", Description: "Look through the changes, by file and by turn"},
+	{Name: "tasks", Description: "Look after the commands in the background", Aliases: []string{"ps", "jobs", "bashes"}},
+	{Name: "btw", Description: "Ask something aside, without adding it to the conversation", Args: "<question>"},
+	{Name: "init", Description: "Write an AGENTS.md that describes this project"},
+	{Name: "memory", Description: "See and edit the files of instructions and memory"},
+	{Name: "mcp", Description: "Look after the MCP servers"},
+	{Name: "agents", Description: "See the agents a task can be given to"},
+	{Name: "skills", Description: "See the skills"},
+	{Name: "hooks", Description: "See the hooks"},
+	{Name: "add-dir", Description: "Let the agent work in another folder too", Args: "<folder>"},
+	{Name: "export", Description: "Save or copy the conversation as Markdown", Args: "[file]"},
+	{Name: "copy", Description: "Copy the last answer, or the Nth from the end", Args: "[N]"},
+	{Name: "focus", Description: "Show only the last prompt, what was done and the answer"},
+	{Name: "todos", Description: "Show or hide the agent's todo list"},
+	{Name: "theme", Description: "Change the colours", Args: "[name]"},
+	{Name: "statusline", Description: "Set the command that draws your own line under the prompt", Args: "[command | off]"},
+	{Name: "keybindings", Description: "Open your keybindings.json"},
+	{Name: "vim", Description: "Switch vim editing in the prompt on or off"},
+	{Name: "login", Description: "Sign in, or pair this terminal"},
+	{Name: "exit", Description: "Leave", Aliases: []string{"quit"}},
 }
 
-// allCommands is the palette's list: the builtins, then the server's commands and skills by name.
+// offered leaves out the commands this backend has no answer for.
+func (m *Model) offered(name string) bool {
+	has := true
+	switch name {
+	case "btw":
+		_, has = m.backend.(SideAsker)
+	case "tasks":
+		_, has = m.backend.(JobKeeper)
+	case "memory":
+		_, has = m.backend.(MemoryLister)
+	case "mcp":
+		_, has = m.backend.(MCPKeeper)
+	case "agents":
+		_, has = m.backend.(AgentLister)
+	case "hooks":
+		_, has = m.backend.(HookLister)
+	case "permissions", "add-dir":
+		_, has = m.backend.(RuleKeeper)
+	case "rename":
+		_, has = m.backend.(SessionKeeper)
+	}
+	return has
+}
+
+// allCommands is the palette's list: the builtins, then the backend's commands and skills by name.
 func (m *Model) allCommands() []Command {
-	out := append([]Command(nil), builtins...)
+	out := make([]Command, 0, len(builtins)+len(m.commands))
 	seen := map[string]bool{}
 	for _, c := range builtins {
+		if !m.offered(c.Name) {
+			continue
+		}
+		out = append(out, c)
 		seen[c.Name] = true
 		for _, a := range c.Aliases {
 			seen[a] = true
@@ -68,65 +118,140 @@ func (m *Model) findCommand(name string) (Command, bool) {
 	return Command{}, false
 }
 
+// answer puts a command and what it did into the transcript.
+func (m *Model) answer(line, text string) tea.Cmd {
+	m.appendBlock(&block{kind: blockCommand, text: line, origin: text, at: m.now()})
+	return m.commit()
+}
+
+// breaks are the commands that would pull the conversation out from under a running turn.
+var breaks = map[string]bool{"clear": true, "compact": true, "resume": true, "rewind": true, "branch": true}
+
 // runSlash runs a line that starts with a slash.
 func (m *Model) runSlash(line string) tea.Cmd {
 	name, args, _ := strings.Cut(strings.TrimPrefix(line, "/"), " ")
 	args = strings.TrimSpace(args)
 	command, ok := m.findCommand(name)
 	if !ok {
-		m.addNotice(NoticeWarning, fmt.Sprintf("Unknown command: /%s · /help lists the commands", name))
-		return m.commit()
+		return m.answer(line, "There is no command /"+name+". Type / to see them all.")
 	}
 	if command.Source != CommandBuiltin {
-		m.appendBlock(&block{kind: blockUser, text: line, at: m.now()})
+		id := m.nextID()
+		b := &block{kind: blockUser, id: id, text: line, at: m.now()}
+		m.appendBlock(b)
 		return tea.Batch(m.call("/"+command.Name, func(ctx context.Context) error { return m.backend.RunCommand(ctx, line) }), m.commit())
+	}
+	if m.running && breaks[command.Name] {
+		return m.answer(line, "The agent is working. Press esc to stop it first, or wait for the turn to end.")
 	}
 	switch command.Name {
 	case "help":
-		m.dialog = m.helpPanel()
+		m.openHelp()
 	case "clear":
 		return m.clearSession()
 	case "compact":
 		m.compacting, m.compactAt = true, m.now()
 		return tea.Batch(m.call("compact", func(ctx context.Context) error { return m.backend.Compact(ctx, args) }), m.tick())
 	case "resume":
+		if args != "" {
+			return m.startAnother(StartRequest{Resume: args})
+		}
 		return m.openResume()
+	case "branch":
+		return tea.Batch(m.answer(line, "Going on in a copy; the original stays as it is."), m.startAnother(StartRequest{Fork: true, Resume: m.session.ID}))
+	case "rename":
+		return m.rename(line, args)
 	case "rewind":
 		return m.openRewind()
 	case "model":
 		if args != "" {
 			model, effort, _ := strings.Cut(args, " ")
-			return m.call("model", func(ctx context.Context) error { return m.backend.SetModel(ctx, model, strings.TrimSpace(effort)) })
+			return m.setModel(line, model, strings.TrimSpace(effort))
 		}
-		return m.openModels()
+		return m.openModels(line)
+	case "effort":
+		if args != "" {
+			return m.setModel(line, m.session.Model, args)
+		}
+		return m.openEffort(line)
 	case "config":
-		m.openConfig()
+		return m.openSettings("Config")
+	case "status":
+		return m.openSettings("Status")
+	case "usage":
+		return m.openSettings("Usage")
+	case "context":
+		return m.showContext(line)
+	case "permissions":
+		return m.openPermissions()
+	case "plan":
+		cmds := []tea.Cmd{m.setGuard(GuardPlan)}
+		if args != "" {
+			cmds = append(cmds, m.send(Prompt{Text: args}, args))
+		} else {
+			cmds = append(cmds, m.answer(line, "Plan mode is on: "+m.options.AgentName+" reads and plans, and changes nothing until you approve."))
+		}
+		return tea.Batch(cmds...)
+	case "diff":
+		return m.openDiff()
+	case "tasks":
+		m.openTasks()
+	case "btw":
+		if args == "" {
+			return m.answer(line, "Write the question after it: /btw what does this flag do?")
+		}
+		return m.openAside(args)
+	case "init":
+		return m.send(Prompt{Text: initPrompt}, line)
+	case "memory":
+		return m.openMemory()
+	case "mcp":
+		return m.openMCP()
+	case "agents":
+		return m.openAgents()
+	case "skills":
+		m.openSkills()
+	case "hooks":
+		return m.openHooks()
+	case "add-dir":
+		if args == "" {
+			return m.answer(line, "Name the folder: /add-dir ../other")
+		}
+		return m.ruleCall("add-dir", "Added "+args, line, func(ctx context.Context, k RuleKeeper) error { return k.AddFolder(ctx, args) })
+	case "export":
+		return m.export(line, args)
+	case "copy":
+		return m.copyAnswer(line, args)
+	case "focus":
+		m.focusView = !m.focusView
+		m.port.follow = true
+		if m.focusView {
+			m.flash("Focus view on " + m.theme.Glyphs.Separator + " /focus goes back")
+		} else {
+			m.flash("Focus view off")
+		}
+		return m.tick()
+	case "todos":
+		m.showTodo = !m.showTodo
+		if len(m.todos) == 0 {
+			return m.answer(line, "The agent has no todo list in this session.")
+		}
 	case "theme":
 		if args != "" {
-			m.prefs.Theme = args
-			m.applyTheme()
-			return m.savePrefs()
+			return m.setTheme(line, args)
 		}
-		m.openThemes()
+		m.openThemes(line)
+	case "statusline":
+		return m.setStatusLine(line, args)
+	case "keybindings":
+		return m.editKeys(line)
 	case "vim":
-		m.prefs.Vim = !m.prefs.Vim
-		m.editor.SetVim(m.prefs.Vim)
+		m.setVim(!m.prefs.Vim)
+		text := "Vim editing is off"
 		if m.prefs.Vim {
-			m.flash("Vim mode on · esc for NORMAL")
-		} else {
-			m.flash("Vim mode off")
+			text = "Vim editing is on; esc goes to NORMAL"
 		}
-		return tea.Batch(m.savePrefs(), m.tick())
-	case "todos":
-		m.dialog = m.todosPanel()
-	case "copy":
-		return m.copyLastAnswer()
-	case "cost":
-		m.dialog = m.usagePanel()
-	case "context":
-		m.dialog = m.contextPanel()
-	case "status":
-		return m.openStatus()
+		return tea.Batch(m.savePrefs(), m.answer(line, text))
 	case "login":
 		return m.openLogin()
 	case "exit":
@@ -135,6 +260,13 @@ func (m *Model) runSlash(line string) tea.Cmd {
 	return nil
 }
 
+const initPrompt = `Look through this project and write an AGENTS.md at its root for the agents that will work here.
+
+Include the commands to build, check and test it (with how to run a single test), the shape of the code that
+takes reading several files to understand, and the conventions a newcomer would break. Take over what is
+useful from a README, a CLAUDE.md or editor rules that are already here. Leave out what any reader can see
+from the file tree, and general advice. If there is an AGENTS.md already, improve it.`
+
 func (m *Model) clearSession() tea.Cmd {
 	return func() tea.Msg {
 		session, err := m.backend.Clear(m.ctx)
@@ -142,357 +274,274 @@ func (m *Model) clearSession() tea.Cmd {
 	}
 }
 
-func (m *Model) helpPanel() *panel {
-	t := m.theme
-	lines := []string{t.Bold().Render("Keys")}
-	keys := [][2]string{
-		{"enter", "send · steer the running turn"},
-		{"tab (while working)", "queue for after the turn"},
-		{"shift+enter, \\ enter, ctrl+j", "new line"},
-		{"esc", "interrupt · esc esc: clear, or rewind when empty"},
-		{"ctrl+c", "interrupt · clear · twice to exit"},
-		{"ctrl+d", "twice on an empty prompt to exit"},
-		{"shift+tab", "cycle the local guard: ask, auto, plan"},
-		{"ctrl+o", "transcript with full outputs and thinking"},
-		{"ctrl+t", "toggle the todo list"},
-		{"ctrl+r", "search prompt history"},
-		{"ctrl+g", "edit the prompt in $EDITOR"},
-		{"ctrl+v", "paste an image from the clipboard"},
-		{"up / down", "history · up on empty: take back a queued message"},
-		{"pgup / pgdn, wheel", "scroll · ctrl+end to jump to the bottom"},
-		{"! / @ / ?", "shell mode · mention a file · shortcuts"},
-	}
-	for _, k := range keys {
-		lines = append(lines, "  "+t.Fg(t.Palette.Text).Render(padRight(k[0], 30))+t.Dim().Render(k[1]))
-	}
-	lines = append(lines, "", t.Bold().Render("Commands"))
-	for _, c := range m.allCommands() {
-		name := "/" + c.Name
-		if c.Args != "" {
-			name += " " + c.Args
-		}
-		lines = append(lines, "  "+t.Fg(t.Palette.Text).Render(padRight(name, 30))+t.Dim().Render(c.Description+sourceTag(c.Source)))
-	}
-	return &panel{title: m.options.AgentName + " · help", lines: lines}
-}
-
-func sourceTag(s CommandSource) string {
-	switch s {
-	case CommandSkill:
-		return " (skill)"
-	case CommandServer:
-		return " (server)"
-	}
-	return ""
-}
-
-func (m *Model) todosPanel() *panel {
-	p := &panel{title: "Todos"}
-	if len(m.todos) == 0 {
-		p.lines = []string{m.theme.Dim().Render("The agent has no todo list in this session.")}
-		return p
-	}
-	p.lines = drawTodoLines(m.renderContext(m.width, false), m.todos, 2, false)
-	return p
-}
-
-func (m *Model) usagePanel() *panel {
-	t := m.theme
-	u := m.usage
-	lines := []string{
-		"  " + padRight("Input tokens", 18) + t.Fg(t.Palette.Text).Render(formatTokens(u.InputTokens)),
-		"  " + padRight("Output tokens", 18) + t.Fg(t.Palette.Text).Render(formatTokens(u.OutputTokens)),
-	}
-	if u.CostUSD > 0 {
-		lines = append(lines, "  "+padRight("Cost", 18)+t.Fg(t.Palette.Text).Render(fmt.Sprintf("$%.2f", u.CostUSD)))
-	}
-	return &panel{title: "Usage", lines: lines}
-}
-
-// contextPanel draws the context window as a bar of cells, the shape of Claude Code's /context grid
-// reduced to the one number this client knows.
-func (m *Model) contextPanel() *panel {
-	t := m.theme
-	u := m.usage
-	if u.ContextWindow <= 0 {
-		return &panel{title: "Context", lines: []string{t.Dim().Render("The server has not reported the context window yet.")}}
-	}
-	cells := 40
-	used := min(u.ContextTokens*cells/u.ContextWindow, cells)
-	bar := t.Fg(t.Palette.Accent).Render(strings.Repeat("█", used)) + t.Faint().Render(strings.Repeat("░", cells-used))
-	pct := u.ContextTokens * 100 / u.ContextWindow
-	return &panel{title: "Context", lines: []string{
-		"  " + bar,
-		"",
-		"  " + t.Fg(t.Palette.Text).Render(fmt.Sprintf("%s of %s tokens used (%d%%)", formatTokens(u.ContextTokens), formatTokens(u.ContextWindow), pct)),
-		"  " + t.Dim().Render("/compact summarises the history to free space"),
-	}}
-}
-
-func (m *Model) openStatus() tea.Cmd {
-	p := &panel{title: "Status", loading: true}
-	p.loaded = func(m *Model, p *panel, data any) {
-		status := data.(Status)
-		t := m.theme
-		width := 10
-		for _, item := range status.Items {
-			width = max(width, len(item.Label)+2)
-		}
-		for _, item := range status.Items {
-			p.lines = append(p.lines, "  "+t.Dim().Render(padRight(item.Label, width))+t.Fg(t.Palette.Text).Render(item.Value))
-		}
-		p.lines = append(p.lines,
-			"  "+t.Dim().Render(padRight("Guard", width))+t.Fg(t.Palette.Text).Render(guardName(m.guard)),
-			"  "+t.Dim().Render(padRight("Theme", width))+t.Fg(t.Palette.Text).Render(m.theme.Name),
-		)
-	}
-	m.dialog = p
+func (m *Model) startAnother(request StartRequest) tea.Cmd {
 	return func() tea.Msg {
-		status, err := m.backend.Status(m.ctx)
-		return dialogMsg{kind: "status", data: status, err: err}
+		session, err := m.backend.Start(m.ctx, request)
+		return startedMsg{session: session, err: err, cleared: true}
 	}
 }
 
-func (m *Model) openLogin() tea.Cmd {
-	m.dialog = &loginDialog{loading: true}
-	return func() tea.Msg {
-		challenge, err := m.backend.Login(m.ctx)
-		return dialogMsg{kind: "login", data: challenge, err: err}
-	}
-}
-
-func (m *Model) openResume() tea.Cmd {
-	p := &picker{title: "Resume a session", loading: true, filterable: true, footer: "type to filter · enter to resume · esc to cancel"}
-	p.loaded = func(m *Model, p *picker, data any) {
-		for _, s := range data.([]SessionSummary) {
-			detail := fmt.Sprintf("%d %s", s.Messages, plural(s.Messages, "message", "messages"))
-			if s.Kind != "" && s.Kind != "terminal" {
-				detail += " · " + s.Kind
-			}
-			if s.Running {
-				detail += " · running"
-			}
-			p.items = append(p.items, pickItem{label: s.Title, detail: detail, right: relativeTime(m.now(), s.Updated), value: s.ID})
-		}
-	}
-	p.choose = func(m *Model, item pickItem) tea.Cmd {
-		m.dialog = nil
-		id := item.value.(string)
-		return func() tea.Msg {
-			session, err := m.backend.Start(m.ctx, StartRequest{Resume: id})
-			return startedMsg{session: session, err: err, cleared: true}
-		}
-	}
-	m.dialog = p
-	return func() tea.Msg {
-		sessions, err := m.backend.Sessions(m.ctx, 50)
-		return dialogMsg{kind: "sessions", data: sessions, err: err}
-	}
-}
-
-// openRewind lists the session's prompts, newest first, and then asks what to restore.
-func (m *Model) openRewind() tea.Cmd {
-	p := &picker{title: "Rewind", subtitle: "Restore the code and/or conversation to the point before…", loading: true}
-	p.loaded = func(m *Model, p *picker, data any) {
-		points := data.([]Checkpoint)
-		for i := len(points) - 1; i >= 0; i-- {
-			cp := points[i]
-			detail := ""
-			if !cp.Code {
-				detail = "no code snapshot"
-			}
-			p.items = append(p.items, pickItem{label: oneLine(cp.Prompt), detail: detail, right: relativeTime(m.now(), cp.At), value: cp})
-		}
-		if len(p.items) == 0 {
-			p.err = "Nothing to rewind to yet."
-		}
-	}
-	p.choose = func(m *Model, item pickItem) tea.Cmd {
-		m.dialog = m.rewindScope(item.value.(Checkpoint))
+func (m *Model) rename(line, name string) tea.Cmd {
+	keeper, ok := m.backend.(SessionKeeper)
+	if !ok {
 		return nil
 	}
-	m.dialog = p
+	if name == "" {
+		return m.answer(line, "Write the name after it: /rename the cursor bug")
+	}
+	id := m.session.ID
+	m.session.Title, m.named = name, true
+	return tea.Batch(m.answer(line, "This session is now called "+name), m.call("rename", func(ctx context.Context) error { return keeper.RenameSession(ctx, id, name) }))
+}
+
+// setGuard changes what runs without asking, here and in the backend, and remembers it for the next
+// session. Bypassing every check is not remembered: it is asked for each time.
+func (m *Model) setGuard(guard Guard) tea.Cmd {
+	m.guard = guard
+	if guard != GuardBypass {
+		m.prefs.Guard = guardName(guard)
+	}
+	return tea.Batch(m.savePrefs(), m.refreshStatus(), m.call("guard", func(ctx context.Context) error {
+		return m.backend.SetGuard(ctx, guard)
+	}))
+}
+
+var guardNames = map[Guard]string{GuardAsk: "ask", GuardAuto: "auto", GuardPlan: "plan", GuardEdits: "edits", GuardBypass: "bypass"}
+
+func guardName(g Guard) string { return guardNames[g] }
+
+func guardNamed(name string) (Guard, bool) {
+	for g, n := range guardNames {
+		if n == name {
+			return g, true
+		}
+	}
+	return GuardAuto, false
+}
+
+func (m *Model) setVim(on bool) {
+	m.prefs.Vim = on
+	m.editor.SetVim(on)
+	m.editor.SetVimEscape(m.prefs.VimEscape)
+}
+
+// setModel changes the model or its effort and says so once the backend has agreed.
+func (m *Model) setModel(line, model, effort string) tea.Cmd {
+	for _, o := range m.models {
+		if strings.EqualFold(o.Label, model) {
+			model = o.ID
+		}
+	}
+	for _, o := range m.models {
+		if o.ID == model && effort != "" && !contains(o.Efforts, effort) {
+			return m.answer(line, o.Label+" has no effort "+effort+"; it has "+strings.Join(o.Efforts, ", "))
+		}
+	}
+	return m.side(line, func(ctx context.Context) (string, error) {
+		if err := m.backend.SetModel(ctx, model, effort); err != nil {
+			return "", err
+		}
+		name := model
+		for _, o := range m.models {
+			if o.ID == model && o.Label != "" {
+				name = o.Label
+			}
+		}
+		text := "The model is " + name
+		if effort != "" {
+			text += ", with " + effort + " effort"
+		}
+		return text, nil
+	})
+}
+
+// sideMsg is the answer of a command that had to ask the backend first.
+type sideMsg struct {
+	line string
+	text string
+	err  error
+}
+
+// side runs a command's work off the update loop and puts its answer into the transcript.
+func (m *Model) side(line string, fn func(ctx context.Context) (string, error)) tea.Cmd {
 	return func() tea.Msg {
-		points, err := m.backend.Checkpoints(m.ctx)
-		return dialogMsg{kind: "checkpoints", data: points, err: err}
+		text, err := fn(m.ctx)
+		return sideMsg{line: line, text: text, err: err}
 	}
 }
 
-// rewindScope is the second step of a rewind: Claude Code's five choices. The chosen prompt goes back
-// into the composer, so the person can edit and resend it.
-func (m *Model) rewindScope(cp Checkpoint) *picker {
-	p := &picker{title: "Rewind to: " + oneLine(cp.Prompt), footer: "enter to choose · esc to cancel"}
-	if cp.Code {
-		p.items = append(p.items, pickItem{label: "Restore code and conversation", value: RewindBoth})
+func (m *Model) sideDone(msg sideMsg) tea.Cmd {
+	if msg.err != nil {
+		return m.answer(msg.line, "That did not work: "+msg.err.Error())
 	}
-	p.items = append(p.items, pickItem{label: "Restore conversation", value: RewindConversation})
-	if cp.Code {
-		p.items = append(p.items, pickItem{label: "Restore code", value: RewindCode})
-	}
-	p.items = append(p.items,
-		pickItem{label: "Summarize from here", value: RewindSummarize},
-		pickItem{label: "Never mind", value: -1},
-	)
-	p.choose = func(m *Model, item pickItem) tea.Cmd {
-		m.dialog = nil
-		scope, ok := item.value.(RewindScope)
-		if !ok {
-			return nil
-		}
-		if scope != RewindCode {
-			m.editor.SetValue(cp.Prompt)
-		}
-		id := cp.ID
-		return m.call("rewind", func(ctx context.Context) error { return m.backend.Rewind(ctx, id, scope) })
-	}
-	return p
+	return m.answer(msg.line, msg.text)
 }
 
-func (m *Model) openModels() tea.Cmd {
-	p := &picker{title: "Select model", subtitle: "← → to change the effort", loading: true, footer: "enter to choose · ← → effort · esc to cancel"}
-	type choice struct {
-		option ModelOption
-		effort int
+func (m *Model) setTheme(line, name string) tea.Cmd {
+	if name == "auto" {
+		name = ""
 	}
-	p.loaded = func(m *Model, p *picker, data any) {
-		for _, o := range data.([]ModelOption) {
-			c := &choice{option: o}
-			for i, e := range o.Efforts {
-				if o.ID == m.session.Model && e == m.session.Effort {
-					c.effort = i
-				}
-			}
-			item := pickItem{label: o.Label, detail: o.ID, value: c}
-			if len(o.Efforts) > 0 {
-				item.right = "effort: " + o.Efforts[c.effort]
-			}
-			if o.ID == m.session.Model {
-				item.label += " " + m.theme.Glyphs.Check
-				p.cursor = len(p.items)
-			}
-			p.items = append(p.items, item)
+	if name != "" && !contains(theme.Names, name) {
+		if _, ok := m.customThemes()[name]; !ok {
+			return m.answer(line, "There is no theme "+name+"; there are auto, "+strings.Join(m.themeNames()[1:], ", "))
 		}
 	}
-	p.side = func(m *Model, item *pickItem, delta int) {
-		c := item.value.(*choice)
-		if n := len(c.option.Efforts); n > 0 {
-			c.effort = (c.effort + delta + n) % n
-			item.right = "effort: " + c.option.Efforts[c.effort]
-		}
-	}
-	p.choose = func(m *Model, item pickItem) tea.Cmd {
-		m.dialog = nil
-		c := item.value.(*choice)
-		effort := ""
-		if len(c.option.Efforts) > 0 {
-			effort = c.option.Efforts[c.effort]
-		}
-		id := c.option.ID
-		return m.call("model", func(ctx context.Context) error { return m.backend.SetModel(ctx, id, effort) })
-	}
-	m.dialog = p
-	return func() tea.Msg {
-		models, err := m.backend.Models(m.ctx)
-		return dialogMsg{kind: "models", data: models, err: err}
-	}
+	m.prefs.Theme = name
+	m.applyTheme()
+	return tea.Batch(m.savePrefs(), m.answer(line, "The colours are "+strings.ToLower(m.themeLabel(name)[:1])+m.themeLabel(name)[1:]))
 }
 
-// openConfig lists the local settings; enter changes the one under the pointer and saves at once.
-func (m *Model) openConfig() {
-	p := &picker{title: "Settings", footer: "enter or ← → to change · esc to close"}
-	refresh := func(m *Model, p *picker) {
-		onOff := func(b bool) string {
-			if b {
-				return "on"
-			}
-			return "off"
-		}
-		themeName := m.prefs.Theme
-		if themeName == "" {
-			themeName = "auto (" + m.theme.Name + ")"
-		}
-		editor := "normal"
-		if m.prefs.Vim {
-			editor = "vim"
-		}
-		p.items = []pickItem{
-			{label: "Theme", right: themeName, value: "theme"},
-			{label: "Editor mode", right: editor, value: "vim"},
-			{label: "Fullscreen", right: onOff(!m.prefs.Inline), value: "inline"},
-			{label: "Show thinking", right: onOff(m.prefs.ShowThinking), value: "thinking"},
-			{label: "Verbose tool output", right: onOff(m.prefs.Verbose), value: "verbose"},
-			{label: "Notifications", right: onOff(m.prefs.NotifyOn()), value: "notify"},
-		}
-	}
-	change := func(m *Model, item *pickItem, delta int) {
-		switch item.value {
-		case "theme":
-			names := append([]string{""}, theme.Names...)
-			i := 0
-			for j, n := range names {
-				if n == m.prefs.Theme {
-					i = j
-				}
-			}
-			m.prefs.Theme = names[(i+delta+len(names))%len(names)]
-			m.applyTheme()
-		case "vim":
-			m.prefs.Vim = !m.prefs.Vim
-			m.editor.SetVim(m.prefs.Vim)
-		case "inline":
-			m.prefs.Inline = !m.prefs.Inline
-			m.committed = len(m.blocks)
-		case "thinking":
-			m.prefs.ShowThinking = !m.prefs.ShowThinking
-		case "verbose":
-			m.prefs.Verbose = !m.prefs.Verbose
-		case "notify":
-			on := !m.prefs.NotifyOn()
-			m.prefs.Notify = &on
-		}
-		refresh(m, p)
-	}
-	refresh(m, p)
-	p.side = func(m *Model, item *pickItem, delta int) { change(m, item, delta) }
-	p.choose = func(m *Model, item pickItem) tea.Cmd {
-		cursor := p.cursor
-		change(m, &item, 1)
-		p.cursor = cursor
-		return m.savePrefs()
-	}
-	m.dialog = p
+func (m *Model) streamOf(text string) *markdown.Stream {
+	s := markdown.NewStream(m.md)
+	s.Append(text)
+	s.Close()
+	return s
 }
 
-func (m *Model) openThemes() {
-	p := &picker{title: "Theme", footer: "enter to choose · esc to cancel"}
-	for _, name := range append([]string{"auto"}, theme.Names...) {
-		item := pickItem{label: name, value: name}
-		if name == m.prefs.Theme || (name == "auto" && m.prefs.Theme == "") {
-			item.label += " " + m.theme.Glyphs.Check
-		}
-		p.items = append(p.items, item)
+// setStatusLine sets the command of the person's own line, shows the present one, or turns it off.
+func (m *Model) setStatusLine(line, args string) tea.Cmd {
+	now := m.prefs.StatusLine
+	switch {
+	case args == "" && (now == nil || now.Command == ""):
+		return m.answer(line, "No status line is set. Give it a command that reads the session as JSON and prints a line, for example:\n/statusline jq -r '.model.display_name + \" \" + .workspace.current_dir'\nA script written for Claude Code's status line works as it is.")
+	case args == "":
+		command := now.Command
+		input := m.statusInput()
+		return m.side(line, func(ctx context.Context) (string, error) {
+			out, err := tryStatus(ctx, command, input)
+			if err != nil {
+				return "", err
+			}
+			return "The status line is made by: " + command + "\n" + out, nil
+		})
+	case args == "off":
+		m.prefs.StatusLine, m.status = nil, statusRun{wanted: m.status.wanted + 1}
+		return tea.Batch(m.savePrefs(), m.answer(line, "The status line is off"))
 	}
-	p.choose = func(m *Model, item pickItem) tea.Cmd {
-		m.dialog = nil
-		name := item.value.(string)
-		if name == "auto" {
-			name = ""
-		}
-		m.prefs.Theme = name
-		m.applyTheme()
-		return m.savePrefs()
+	next := StatusLine{Command: args}
+	if now != nil {
+		next.Padding, next.RefreshInterval = now.Padding, now.RefreshInterval
 	}
-	m.dialog = p
+	m.prefs.StatusLine = &next
+	return tea.Batch(m.savePrefs(), m.refreshStatus(), m.answer(line, "The status line is made by: "+args))
 }
 
-// copyLastAnswer copies the last answer with OSC 52, which reaches the local clipboard even over SSH.
-func (m *Model) copyLastAnswer() tea.Cmd {
-	for i := len(m.blocks) - 1; i >= 0; i-- {
-		if b := m.blocks[i]; b.kind == blockAssistant {
-			m.flash("Copied the last answer")
-			return tea.Batch(tea.SetClipboard(b.stream.Text()), m.tick())
+// editKeys opens keybindings.json, with an empty one written first when there is none, and reads it
+// again afterwards.
+func (m *Model) editKeys(line string) tea.Cmd {
+	file := m.keysFile()
+	if file == "" {
+		return m.answer(line, "There is no folder to keep keybindings.json in.")
+	}
+	if _, err := os.Stat(file); os.IsNotExist(err) {
+		if err := os.MkdirAll(m.configHome(), 0o700); err != nil {
+			return m.answer(line, err.Error())
+		}
+		if err := os.WriteFile(file, []byte(keysTemplate), 0o600); err != nil {
+			return m.answer(line, err.Error())
 		}
 	}
-	m.flash("No answer to copy yet")
-	return m.tick()
+	return m.openInEditor(file, func(string, error) tea.Msg { return keysEditedMsg{line: line} })
+}
+
+type keysEditedMsg struct{ line string }
+
+func (m *Model) keysEdited(line string) tea.Cmd {
+	m.keys = newKeymap(m.keysFile())
+	if len(m.keys.problems) > 0 {
+		return m.answer(line, strings.Join(m.keys.problems, "\n"))
+	}
+	return m.answer(line, "The keys are read from "+shortPath(m.keysFile()))
+}
+
+// openAside asks /btw's question and shows the answer over the prompt.
+func (m *Model) openAside(question string) tea.Cmd {
+	asker, ok := m.backend.(SideAsker)
+	if !ok {
+		return nil
+	}
+	m.dialog = &asideDialog{question: question, waiting: true, since: m.now()}
+	return tea.Batch(m.load("aside", func(ctx context.Context) (any, error) { return asker.AskAside(ctx, question) }), m.tick())
+}
+
+// asideDialog is a side question and its answer. It is not part of the conversation and leaves
+// nothing in it.
+type asideDialog struct {
+	question string
+	answer   string
+	err      string
+	waiting  bool
+	since    time.Time
+	top      int
+}
+
+func (d *asideDialog) view(m *Model) []string {
+	t := m.theme
+	body := []string{t.Dim().Render(ansiTruncate(m, d.question, m.width-4)), ""}
+	hint := "esc to close"
+	switch {
+	case d.waiting:
+		body = append(body, m.spin()+" "+t.Dim().Render("Thinking about it"+t.Glyphs.Ellipsis+" "+formatElapsed(m.now().Sub(d.since))))
+	case d.err != "":
+		body = append(body, t.Fg(t.Palette.Error).Render(d.err))
+	default:
+		rows := strings.Split(m.md.Render(d.answer, max(m.width-4, 10)), "\n")
+		room := max(m.pageRoom()-2, 3)
+		d.top = min(max(d.top, 0), max(len(rows)-room, 0))
+		hint = "c to copy " + t.Glyphs.Separator + " " + hint
+		if len(rows) > room {
+			rows, hint = rows[d.top:d.top+room], "↑/↓ to scroll "+t.Glyphs.Separator+" "+hint
+		}
+		body = append(body, rows...)
+	}
+	return m.framed("By the way", nil, 0, body, hint)
+}
+
+func (d *asideDialog) key(m *Model, msg tea.KeyPressMsg) tea.Cmd {
+	switch msg.String() {
+	case "esc", "enter", "q", "space":
+		m.closeDialog()
+	case "up", "k":
+		d.top--
+	case "down", "j":
+		d.top++
+	case "c":
+		if d.answer != "" {
+			m.flash("Copied the answer")
+			return tea.Batch(tea.SetClipboard(d.answer), m.tick())
+		}
+	}
+	return nil
+}
+
+func (d *asideDialog) cancel(m *Model) tea.Cmd {
+	m.closeDialog()
+	return nil
+}
+
+func (d *asideDialog) update(m *Model, msg dialogMsg) tea.Cmd {
+	if msg.kind != "aside" {
+		return nil
+	}
+	d.waiting = false
+	if msg.err != nil {
+		d.err = msg.err.Error()
+	} else if text, ok := msg.data.(string); ok {
+		d.answer = text
+	}
+	return nil
+}
+
+// ruleCall changes a permission and says so in the transcript.
+func (m *Model) ruleCall(op, done, line string, fn func(ctx context.Context, k RuleKeeper) error) tea.Cmd {
+	keeper, ok := m.backend.(RuleKeeper)
+	if !ok {
+		return nil
+	}
+	return m.side(line, func(ctx context.Context) (string, error) {
+		if err := fn(ctx, keeper); err != nil {
+			return "", fmt.Errorf("%s: %w", op, err)
+		}
+		return done, nil
+	})
 }
