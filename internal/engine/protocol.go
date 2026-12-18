@@ -122,6 +122,9 @@ type OpenedSession struct {
 	Todos   []TodoItem   `json:"todos"`
 	Usage   Usage        `json:"usage"`
 	Context Context      `json:"context"`
+	Goal    *Goal        `json:"goal"`
+	// GoalLimits are those of a goal that names none; `session.clear` leaves them out.
+	GoalLimits *GoalLimits `json:"goal_limits"`
 }
 
 type SessionInfo struct {
@@ -244,6 +247,8 @@ type JobChanged struct {
 	State     string `json:"state"`
 	ExitCode  *int   `json:"exit_code,omitempty"`
 	Tail      string `json:"tail"`
+	// Known is an end the agent needs no word of: it ended the job, or saw it end.
+	Known bool `json:"known,omitempty"`
 }
 
 // ToolCall is the engine asking for one of the client's tools.

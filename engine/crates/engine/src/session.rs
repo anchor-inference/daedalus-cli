@@ -1,7 +1,7 @@
 //! One open conversation with the person: what they sent and what waits, the turn that runs, the
 //! session file, and the events the client draws from.
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Once, OnceLock, Weak};
@@ -45,6 +45,8 @@ use crate::usage::{Spent, Usage};
 use crate::warm::Latest;
 use crate::weight;
 use crate::{host, models};
+
+mod goal;
 
 /// A message of the person on its way to the model.
 #[derive(Clone)]
@@ -119,6 +121,7 @@ struct State {
     closing: Option<u64>,
     summary_wanted: Option<String>,
     background: HashMap<String, CancellationToken>,
+    pursuit: goal::Pursuit,
 }
 
 /// The client's tools outside the list. They may change while the conversation goes on.
@@ -348,6 +351,7 @@ impl Session {
                 closing: None,
                 summary_wanted: None,
                 background: HashMap::new(),
+                pursuit: goal::Pursuit::default(),
             }),
             seq: Mutex::default(),
             closed: CancellationToken::new(),
@@ -374,6 +378,7 @@ impl Session {
                 };
                 session.keep(&mut state, record);
             }
+            session.rest(&mut state);
         }
         session.set_out(source);
         Ok(session)
@@ -452,8 +457,13 @@ impl Session {
         let compaction = chosen.map(|chosen| Record::Compaction {
             chosen: Some(chosen),
         });
+        let goal = state.transcript.goal.clone();
+        let goal = goal.map(|goal| Record::Goal {
+            goal: Some(goal),
+            note: None,
+        });
         let first = [Record::Session(header), model_record(&state.choice)];
-        let first: Vec<Record> = first.into_iter().chain(compaction).collect();
+        let first: Vec<Record> = first.into_iter().chain(compaction).chain(goal).collect();
         let begun = state.journal.start().and_then(|()| {
             first
                 .iter()
@@ -507,6 +517,8 @@ impl Session {
             "todos": state.transcript.todos,
             "usage": state.transcript.usage,
             "context": context,
+            "goal": self.goal_of(&state),
+            "goal_limits": self.usual_limits(),
         })
     }
 
@@ -701,6 +713,7 @@ impl Session {
                 "the session is closed",
             ));
         }
+        self.answered(&mut state);
         if state.running.is_none() && state.queue.is_empty() {
             self.start(&mut state, Some(sent));
             return Ok(false);
@@ -716,10 +729,13 @@ impl Session {
     }
 
     pub fn interrupt(&self) -> Result<(), Problem> {
-        let state = self.state.lock().unwrap();
-        match &state.running {
-            Some(cancel) => cancel.cancel(),
-            None => return Err(Problem::new(Reason::NotRunning, "nothing is running")),
+        let mut state = self.state.lock().unwrap();
+        // At once and not when the turn has ended: the one that runs may be over by itself already.
+        let goal = self.interrupt_goal(&mut state);
+        if let Some(cancel) = &state.running {
+            cancel.cancel();
+        } else if !goal {
+            return Err(Problem::new(Reason::NotRunning, "nothing is running"));
         }
         Ok(())
     }
@@ -730,6 +746,7 @@ impl Session {
         let at = at.ok_or_else(|| Problem::invalid("that message is no longer waiting"))?;
         let queued = state.queue.remove(at).expect("the place was just found");
         self.emit("queue.changed", json!({"items": queue_of(&state)}));
+        self.goal_withdrawn(&mut state, &queued);
         Ok(queued.display.unwrap_or(queued.text))
     }
 
@@ -801,6 +818,7 @@ impl Session {
             Problem::new(Reason::UnknownModel, "the model of this session is gone")
         })?;
         let cancel = self.closed.child_token();
+        self.call_off_judge(&mut state);
         state.running = Some(cancel.clone());
         let session = self.arc();
         tokio::spawn(async move {
@@ -808,6 +826,7 @@ impl Session {
             // How it went is told as an event.
             let _ = compact::summarise(&agent, &model, &focus, "manual", until).await;
             session.next_turn(true);
+            session.weigh();
         });
         Ok(())
     }
@@ -847,6 +866,7 @@ impl Session {
         };
         self.keep(&mut state, record);
         self.history_changed(&mut state, "rewind");
+        self.goal_rewound(&mut state);
         self.emit("todos.changed", json!({"items": state.transcript.todos}));
         Ok(json!({"session": self.info_of(&state), "history": state.transcript.screen}))
     }
@@ -861,6 +881,7 @@ impl Session {
     fn forget_told(&self, state: &mut State) {
         state.announced.clear();
         state.shape_told = false;
+        state.pursuit.told = false;
         self.extensions.forget_touched();
         self.offered.forget_instructions();
     }
@@ -900,6 +921,10 @@ impl Session {
             let last = history.last()?;
             let over = last.role == MessageRole::Assistant && unanswered(history).is_empty();
             if self.headless || !over || !state.queue.is_empty() || !state.turn.cost_known {
+                return None;
+            }
+            // The judge says what comes next.
+            if self.goal_runs(&state) {
                 return None;
             }
             let prompt = state.transcript.prompts.last()?;
@@ -955,16 +980,24 @@ impl Session {
     /// A background job of the client changed.
     pub fn job_changed(&self, job: &Value) {
         let state = job["state"].as_str().unwrap_or_default();
-        if state == "running" {
+        let id = job["job_id"].as_str().unwrap_or_default();
+        let command = job["command"].as_str().unwrap_or_default();
+        let running = (state == "running").then_some(command);
+        self.command_changed(id, running);
+        if running.is_some() {
             return;
         }
-        let id = job["job_id"].as_str().unwrap_or_default();
+        // The agent that ended it, or saw its end, is not told again.
+        if job["known"] == true {
+            self.returned.notify_waiters();
+            return;
+        }
         let mut text = format!("The background job {id} ended: {state}");
         if let Some(code) = job["exit_code"].as_i64() {
             text.push_str(&format!(", exit status {code}"));
         }
         text.push('.');
-        if let Some(command) = job["command"].as_str() {
+        if !command.is_empty() {
             text.push_str(&format!(" It ran: {command}"));
         }
         let tail = job["tail"].as_str().unwrap_or_default().trim();
@@ -989,8 +1022,8 @@ impl Session {
     }
 
     /// Tell the model something at its next request, or now when nothing is running.
-    /// A headless session begins no turn by itself: whoever runs it counts one for each message, and
-    /// would take the answer of such a turn for that of the next.
+    /// A headless session begins no turn by itself unless a goal runs: whoever runs it counts one for
+    /// each message, and would take the answer of such a turn for that of the next.
     pub fn tell(&self, text: String, event: Option<(&'static str, Value)>) {
         let mut state = self.state.lock().unwrap();
         state.notes.push(Note {
@@ -998,7 +1031,8 @@ impl Session {
             event,
             wakes: true,
         });
-        if state.running.is_none() && !self.headless && !self.closed.is_cancelled() {
+        let begins = !self.headless || self.goal_runs(&state);
+        if state.running.is_none() && begins && !self.closed.is_cancelled() {
             self.start(&mut state, None);
         }
     }
@@ -1091,6 +1125,7 @@ impl Session {
         state.closing = None;
         state.discarded = 0;
         self.emit("turn.started", json!({"run_id": run_id, "at": now_ms()}));
+        self.goal_turn(state);
         let session = self.arc();
         tokio::spawn(async move {
             let began = Instant::now();
@@ -1170,9 +1205,11 @@ impl Session {
             }
         }
         self.emit("turn.ended", payload);
+        self.goal_turn_ended(&mut state, &end);
         drop(state);
         // After a failure the same would happen to the next message: it waits for the person.
         self.next_turn(matches!(end, End::Completed | End::Interrupted));
+        self.weigh();
     }
 
     /// The turn is over: begin the next one, if something waits for it.
@@ -1194,7 +1231,9 @@ impl Session {
         if let Some(next) = state.queue.pop_front() {
             self.start(&mut state, Some(next));
             self.emit("queue.changed", json!({"items": queue_of(&state)}));
-        } else if !self.headless && state.notes.iter().any(|note| note.wakes) {
+        } else if (!self.headless || self.goal_runs(&state))
+            && state.notes.iter().any(|note| note.wakes)
+        {
             self.start(&mut state, None);
         }
     }
@@ -1223,6 +1262,11 @@ impl Session {
         {
             facts.push(shape.told());
         }
+        if let Some(goal) = state.transcript.goal.as_ref().filter(|goal| goal.runs())
+            && !std::mem::replace(&mut state.pursuit.told, true)
+        {
+            facts.push(prompt::goal(&goal.text));
+        }
         for note in std::mem::take(&mut state.notes) {
             facts.push(note.text);
             if let Some((kind, payload)) = note.event {
@@ -1240,7 +1284,7 @@ impl Session {
         }
         let cost = state.transcript.usage.cost_usd;
         if state.closing.is_none() {
-            if let Some(text) = state.limits.last_answer(state.turn.steps, cost) {
+            if let Some(text) = last_answer_due(state) {
                 facts.push(text);
                 if self.shape.is_some() {
                     let text = "It must be the JSON value that was asked for all the same.";
@@ -1390,6 +1434,9 @@ impl Session {
         state.turn.add(spent);
         if spent.step {
             state.limits.paid(spent.cost_usd.unwrap_or(0.0));
+        }
+        if self.goal_runs(state) {
+            self.goal_changed(state);
         }
     }
 
@@ -1657,6 +1704,7 @@ impl Stage for Session {
         };
         self.keep(&mut state, record);
         state.finished.insert(finished.id.to_owned());
+        state.pursuit.acted = true;
         self.emit(
             "tool.finished",
             finished_event(&finished, None, &finished.outcome.text),
@@ -1693,8 +1741,7 @@ impl Stage for Session {
                 .iter()
                 .any(|queued| queued.mode == SendMode::Auto);
             let limit = state.closing.is_none()
-                && (state.limits.due(cost)
-                    || state.limits.last_answer(state.turn.steps, cost).is_some());
+                && (state.limits.due(cost) || last_answer_due(&state).is_some());
             let plan = (state.guard == "plan") != (state.guard_told == "plan");
             if mode || limit || plan || !state.notes.is_empty() {
                 return Some(Cut::Place);
@@ -1870,6 +1917,17 @@ fn with_fill(mut payload: Value, (used, window): (i64, i64)) -> Value {
     payload["context_used"] = json!(used);
     payload["context_window"] = json!(window);
     payload
+}
+
+/// The request for a last answer, when a limit of the run or of the goal is reached.
+fn last_answer_due(state: &State) -> Option<String> {
+    let cost = state.transcript.usage.cost_usd;
+    let own = state.limits.last_answer(state.turn.steps, cost);
+    own.or_else(|| {
+        let goal = state.transcript.goal.as_ref()?;
+        let limit = goal.over(now_ms())?;
+        Some(prompt::LAST_ANSWER.trim().replace("{limit}", &limit))
+    })
 }
 
 fn queue_of(state: &State) -> Vec<Value> {

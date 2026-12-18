@@ -34,6 +34,8 @@ was, so `/rewind` can take back the conversation, the files, or both, or put a s
 was said before a prompt, or from it on. Text under the mouse that unfolds is underlined: a click shows the
 rest. A file somebody else has changed since is left alone and named. What a shell command changed is not covered: that is what git is for.
 
+`/goal <text>` lets the agent work turn after turn until something is reached: [goals](goal.md).
+
 `dae -w [name]` works in a git worktree: the last commit once more in a folder of its own, under the
 program's data, on the branch `worktree-<name>`. What is not committed here is not in it. On leaving, a
 worktree without changes is removed, and one with files changed or commits of its own is kept and named;

@@ -108,6 +108,8 @@ type Session struct {
 	Todos   []Todo
 	// Jobs are the background jobs that still run.
 	Jobs []Job
+	// Goal is the one it has, nil without.
+	Goal *Goal
 }
 
 // SessionInfo names the session and where it works.

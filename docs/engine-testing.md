@@ -29,6 +29,7 @@ queue; an empty queue answers `(the script has no more replies)`.
 | `side` | `btw.ask` |
 | `title` | the name of a new session, when `small_model` is set in `config.json` |
 | `suggest` | `prompt.suggest`, when the models have a `price` |
+| `goal` | the judge of a goal. Its `text` is a verdict, such as `{"verdict": "done", "summary": "It builds."}` |
 | `ask` | a tool's question to the small model, such as `WebFetch` puts |
 | `refresh` | the engine itself, to keep the cache during a long wait; see `cache_lifetime_ms`. Of its reply only `usage`, `delay_ms` and `error` are used |
 | `search` | `WebSearch`, for a model with `"search": true`. Not a request: only `text` is used |
