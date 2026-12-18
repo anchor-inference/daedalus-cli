@@ -39,6 +39,10 @@ curl -fsSL https://raw.githubusercontent.com/anchor-inference/daedalus-cli/main/
 irm https://raw.githubusercontent.com/anchor-inference/daedalus-cli/main/scripts/install.ps1 | iex
 ```
 
+> [!NOTE]
+> The first release is being prepared, and the two commands above work from the moment it is out. Until then, with Go,
+> Rust and a C compiler: `git clone https://github.com/anchor-inference/daedalus-cli && daedalus-cli/scripts/install.sh --from-source`
+
 That is all: in the next terminal you open, `dae` starts in any folder. The script needs nothing but what the
 system has, asks for no password, puts the programs into your own folder and that folder on your PATH, and installs
 a release only if it carries the project's signature. Updating is `dae update`.
