@@ -56,6 +56,11 @@ func TestLayers(t *testing.T) {
 	if len(s.Notices) != 1 || !strings.Contains(s.Notices[0], "no rule") {
 		t.Errorf("notices %q", s.Notices)
 	}
+	put(t, filepath.Join(p.ConfigDir, "config.json"), `{"read_claude_settings": false}`)
+	if got := texts(Load(p)); got != "allow WebSearch local" {
+		t.Errorf("without Claude Code's files: %s", got)
+	}
+	_ = os.Remove(filepath.Join(p.ConfigDir, "config.json"))
 	// A folder nobody vouched for may narrow what is allowed and never widen it.
 	p.Trusted = false
 	s = Load(p)

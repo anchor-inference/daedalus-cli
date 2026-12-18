@@ -125,31 +125,37 @@ func (p Places) resolve(dir, base string) string {
 	return filepath.Clean(dir)
 }
 
-// files are the settings files that exist, the weakest first. A project's are the nearest ones from
-// the working folder up to the repository's root.
+// files are the settings files that exist, the weakest first: the order the engine lays them in as
+// well (docs/engine-design.md). A project's are the nearest ones from the working folder up to the
+// repository's root. `read_claude_settings: false` in the person's own file leaves Claude Code's out.
 func (p Places) files() []file {
 	home := p.home()
-	found := []file{
-		{path: filepath.Join(home, ".claude", "settings.json"), scope: permission.ScopeUser, base: home},
-		{path: p.userFile(), scope: permission.ScopeUser, base: home, ours: true},
-	}
+	theirs := file{path: filepath.Join(home, ".claude", "settings.json"), scope: permission.ScopeUser, base: home}
+	found := []file{theirs, {path: p.userFile(), scope: permission.ScopeUser, base: home, ours: true}}
 	for _, name := range []struct {
 		folder, file, scope string
 	}{
 		{".claude", "settings.json", permission.ScopeProject},
-		{".daedalus", "settings.json", permission.ScopeProject},
 		{".claude", "settings.local.json", permission.ScopeLocal},
+		{".daedalus", "settings.json", permission.ScopeProject},
 		{".daedalus", "settings.local.json", permission.ScopeLocal},
 	} {
 		for dir := range p.projectFolders() {
 			path := filepath.Join(dir, name.folder, name.file)
-			if _, err := os.Stat(path); err == nil && path != found[0].path {
+			if _, err := os.Stat(path); err == nil && path != theirs.path {
 				found = append(found, file{path: path, scope: name.scope, base: dir, ours: name.folder == ".daedalus"})
 				break
 			}
 		}
 	}
-	return slices.DeleteFunc(found, func(f file) bool { _, err := os.Stat(f.path); return err != nil })
+	claude := true
+	if o, err := config.ReadObject(p.userFile()); err == nil {
+		o.Get("read_claude_settings", &claude)
+	}
+	return slices.DeleteFunc(found, func(f file) bool {
+		_, err := os.Stat(f.path)
+		return err != nil || !f.ours && !claude
+	})
 }
 
 func (p Places) userFile() string { return filepath.Join(p.ConfigDir, "config.json") }
