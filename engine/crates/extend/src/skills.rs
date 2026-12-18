@@ -1,0 +1,593 @@
+//! Skills and custom commands. They are one thing in two places: a command is a skill of one file,
+//! written for a person to start.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use globset::GlobSet;
+use protocore::contracts::tools::ToolContext;
+use protocore::contracts::types::records::{ToolDefinition, ToolResult};
+use protocore::ports::tools::Tool;
+use protocore::ports::{CallCx, PortError, PortFuture};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+use crate::Extensions;
+use crate::expand::Values;
+use crate::frontmatter::{self, Document};
+use crate::hooks::HookTable;
+use crate::host::{Call, Fork, Host, arguments, definition};
+use crate::instructions::path_globs;
+use crate::roots::{Notice, Reader, Roots, Scope, Unread, files_below, folders, relative};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Skill,
+    Command,
+}
+
+#[derive(Clone)]
+pub struct Skill {
+    pub name: String,
+    pub kind: Kind,
+    pub scope: Scope,
+    pub description: String,
+    pub argument_hint: Option<String>,
+    pub arguments: Vec<String>,
+    /// Permission rules it brings. Empty for a folder that is not trusted.
+    pub allowed_tools: Vec<String>,
+    pub disallowed_tools: Vec<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// The model may start it by itself.
+    pub for_model: bool,
+    /// It is in the person's menu.
+    pub for_person: bool,
+    /// The agent whose own conversation it runs in, for `context: fork`.
+    pub fork: Option<String>,
+    pub path: PathBuf,
+    pub(crate) hooks: HookTable,
+    /// The folder's name, which starts it as well when `name` says something else.
+    alias: String,
+    when: When,
+    /// The model has been told of it.
+    announced: bool,
+}
+
+/// What has to be touched before the model is told of a skill.
+#[derive(Clone, Default)]
+struct When {
+    /// For one that lies below the working folder.
+    below: Option<PathBuf>,
+    /// `paths`, and the folder they are relative to.
+    paths: Option<(GlobSet, PathBuf)>,
+}
+
+/// The longest description the index carries, as in Claude Code.
+const LONGEST_DESCRIPTION: usize = 1536;
+
+pub(crate) struct Skills {
+    list: Vec<Skill>,
+    scanned: HashSet<PathBuf>,
+    project: PathBuf,
+    reader: Reader,
+    trusted: bool,
+}
+
+impl Skills {
+    pub(crate) fn load(
+        roots: &Roots,
+        reader: Reader,
+        trusted: bool,
+        notices: &mut Vec<Notice>,
+    ) -> Self {
+        let folders = folders(&roots.cwd);
+        let mut this = Self {
+            list: Vec::new(),
+            scanned: HashSet::new(),
+            project: folders[0].clone(),
+            reader,
+            trusted,
+        };
+        // A person's own skill outweighs a project's of the same name: what they type does what
+        // they are used to, whatever the repository brings.
+        let mut own = vec![roots.config_dir.clone()];
+        if let Some(home) = &roots.home {
+            own.extend([home.join(".claude"), home.join(".agents")]);
+        }
+        this.scan(&own, None, None, notices);
+        for folder in folders {
+            this.scan_project(&folder, None, notices);
+        }
+        // Skills first, so that one outweighs a command of its name wherever either lies.
+        for skill in &mut this.list {
+            skill.announced = skill.when.paths.is_none();
+        }
+        this
+    }
+
+    fn scan_project(&mut self, folder: &Path, below: Option<&Path>, notices: &mut Vec<Notice>) {
+        if !self.scanned.insert(folder.to_owned()) {
+            return;
+        }
+        let places = [".daedalus", ".claude", ".agents"].map(|name| folder.join(name));
+        self.scan(&places, Some(folder), below, notices);
+    }
+
+    /// Reads the skills and then the commands of one level. `folder` is the project's folder the
+    /// places belong to; `None` for the person's own.
+    fn scan(
+        &mut self,
+        places: &[PathBuf],
+        folder: Option<&Path>,
+        below: Option<&Path>,
+        notices: &mut Vec<Notice>,
+    ) {
+        let scope = if folder.is_some() {
+            Scope::Project
+        } else {
+            Scope::User
+        };
+        let mut found = Vec::new();
+        for place in places {
+            let Ok(entries) = std::fs::read_dir(place.join("skills")) else {
+                continue;
+            };
+            let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+            paths.sort();
+            for path in paths {
+                let name = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                found.push((Kind::Skill, name, path.join("SKILL.md")));
+            }
+        }
+        for place in places {
+            let commands = place.join("commands");
+            for path in files_below(&commands, "md", 8) {
+                let name = relative(&path.with_extension(""), &commands).unwrap_or_default();
+                found.push((Kind::Command, name.replace('/', ":"), path));
+            }
+        }
+        let level = self.list.len();
+        for (kind, alias, path) in found {
+            let document = match self.reader.read(&path, scope) {
+                Ok((text, _)) => frontmatter::parse(&text),
+                Err(Unread::Missing) => continue,
+                Err(Unread::Refused(why)) => {
+                    notices.push(Notice::new(&path, None, why));
+                    continue;
+                }
+            };
+            let Some(mut skill) = self.read(kind, &alias, &path, scope, &document, notices) else {
+                continue;
+            };
+            let base = folder.unwrap_or(&self.project).to_owned();
+            let patterns = document
+                .list("paths", frontmatter::commas)
+                .unwrap_or_default();
+            skill.when = When {
+                below: below.map(Path::to_owned),
+                paths: (!patterns.is_empty()).then(|| (path_globs(&patterns), base)),
+            };
+            if let Some(taken) = self.list.iter().position(|it| it.name == skill.name) {
+                // Within one level, and against the person's own, the first stays. Two folders of
+                // one project may each have a `deploy`, and both are wanted.
+                let prefix = folder.and_then(|folder| relative(folder, &self.project));
+                let same_level = taken >= level;
+                let prefix = prefix.filter(|prefix| !prefix.is_empty());
+                let nested = self.list[taken].scope == Scope::Project && !same_level;
+                match prefix {
+                    Some(prefix) if nested => {
+                        skill.name = format!("{prefix}:{}", skill.name);
+                        skill.description =
+                            format!("{} (for work in {prefix}/)", skill.description);
+                    }
+                    _ => continue,
+                }
+            }
+            self.list.push(skill);
+        }
+    }
+
+    fn read(
+        &self,
+        kind: Kind,
+        alias: &str,
+        path: &Path,
+        scope: Scope,
+        document: &Document,
+        notices: &mut Vec<Notice>,
+    ) -> Option<Skill> {
+        if let Some(problem) = &document.problem {
+            let message = format!(
+                "has a front matter that cannot be read ({problem}): its fields are not used"
+            );
+            notices.push(Notice::new(path, Some(1), message));
+        }
+        let usable = |name: &str| {
+            !name.is_empty()
+                && name.trim() == name
+                && !name.contains("  ")
+                && !name.contains(['<', '>'])
+                && !name
+                    .chars()
+                    .any(|it| it.is_control() || (it.is_whitespace() && it != ' '))
+        };
+        if !usable(alias) {
+            notices.push(Notice::new(
+                path,
+                None,
+                "has a name that cannot be typed: not used",
+            ));
+            return None;
+        }
+        let name = match kind {
+            Kind::Skill => document.text("name").filter(|name| usable(name)),
+            Kind::Command => None,
+        };
+        let first_line = || {
+            let line = document
+                .body
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty());
+            line.unwrap_or_default()
+                .trim_start_matches(['#', ' '])
+                .to_owned()
+        };
+        let mut description = document.text("description").unwrap_or_else(first_line);
+        if let Some(when) = document
+            .text("when_to_use")
+            .or(document.text("when-to-use"))
+        {
+            description = format!("{description} - {when}");
+        }
+        let description = description.split_whitespace().collect::<Vec<_>>().join(" ");
+        let trusted = self.trusted || scope == Scope::User;
+        let list = |name: &str| document.list(name, frontmatter::tools).unwrap_or_default();
+        let hooks = match document.field("hooks").filter(|_| trusted) {
+            Some(hooks) => {
+                let (table, problems) = HookTable::read(hooks, path, scope);
+                for (at, message) in problems {
+                    let message = format!("`{}` {message}: not used", at.join("."));
+                    notices.push(Notice::new(path, None, message));
+                }
+                table
+            }
+            None => HookTable::default(),
+        };
+        let forks = document.text("context").as_deref() == Some("fork");
+        let agent = document
+            .text("agent")
+            .unwrap_or_else(|| "general-purpose".to_owned());
+        Some(Skill {
+            name: name.unwrap_or_else(|| alias.to_owned()),
+            kind,
+            scope,
+            description: shortened(&description, LONGEST_DESCRIPTION),
+            argument_hint: match document.field("argument-hint") {
+                // `argument-hint: [file]` is a list to YAML and a hint to everybody else.
+                Some(Value::Array(items)) => {
+                    let items: Vec<&str> = items.iter().filter_map(Value::as_str).collect();
+                    Some(format!("[{}]", items.join(", ")))
+                }
+                _ => document.text("argument-hint"),
+            },
+            arguments: list("arguments"),
+            allowed_tools: if trusted {
+                list("allowed-tools")
+            } else {
+                Vec::new()
+            },
+            disallowed_tools: list("disallowed-tools"),
+            model: document.text("model").filter(|model| model != "inherit"),
+            effort: document.text("effort"),
+            for_model: !document.flag("disable-model-invocation").unwrap_or(false),
+            for_person: document.flag("user-invocable").unwrap_or(true),
+            fork: forks.then_some(agent),
+            path: path.to_owned(),
+            hooks,
+            alias: alias.to_owned(),
+            when: When::default(),
+            announced: false,
+        })
+    }
+
+    pub(crate) fn list(&self) -> &[Skill] {
+        &self.list
+    }
+
+    pub(crate) fn get(&self, name: &str) -> Option<&Skill> {
+        let name = name.trim().trim_start_matches('/');
+        let named = self.list.iter().find(|skill| skill.name == name);
+        named.or_else(|| self.list.iter().find(|skill| skill.alias == name))
+    }
+
+    /// The text of a skill as it is now: one that was put right while the session ran is used.
+    pub(crate) fn body(&self, skill: &Skill) -> Result<String, String> {
+        match self.reader.read(&skill.path, skill.scope) {
+            Ok((text, _)) => Ok(frontmatter::parse(&text).body),
+            Err(Unread::Missing) => Err(format!("{} is no longer there.", skill.path.display())),
+            Err(Unread::Refused(why)) => Err(format!("{} {why}.", skill.path.display())),
+        }
+    }
+
+    /// The skills the model hears of for the first time because `path` was touched.
+    pub(crate) fn touched(&mut self, path: &Path, notices: &mut Vec<Notice>) -> Vec<Skill> {
+        let mut folders: Vec<&Path> = path
+            .ancestors()
+            .skip(1)
+            .take_while(|it| it.starts_with(&self.project))
+            .collect();
+        folders.reverse();
+        for folder in folders.into_iter().map(Path::to_owned).collect::<Vec<_>>() {
+            self.scan_project(&folder, Some(&folder), notices);
+        }
+        let mut new = Vec::new();
+        for skill in self
+            .list
+            .iter_mut()
+            .filter(|it| !it.announced && it.for_model)
+        {
+            let below = skill
+                .when
+                .below
+                .as_ref()
+                .is_none_or(|folder| path.starts_with(folder));
+            let fits = skill.when.paths.as_ref().is_none_or(|(globs, base)| {
+                relative(path, base).is_some_and(|path| globs.is_match(path))
+            });
+            if below && fits {
+                skill.announced = true;
+                new.push(skill.clone());
+            }
+        }
+        new
+    }
+
+    pub(crate) fn forget_touched(&mut self) {
+        for skill in &mut self.list {
+            skill.announced = skill.when.below.is_none() && skill.when.paths.is_none();
+        }
+    }
+
+    /// The list for the system prompt, within `most` characters. Descriptions get shorter before
+    /// they go, and they go before any name does: a name alone can still be started.
+    pub(crate) fn index(&self, most: usize) -> Option<String> {
+        let skills: Vec<&Skill> = self
+            .list
+            .iter()
+            .filter(|it| it.for_model && it.when.below.is_none() && it.when.paths.is_none())
+            .collect();
+        if skills.is_empty() {
+            return None;
+        }
+        let render = |longest: usize| {
+            let lines: Vec<String> = skills.iter().map(|skill| line(skill, longest)).collect();
+            lines.join("\n")
+        };
+        let mut longest = LONGEST_DESCRIPTION;
+        let mut text = render(longest);
+        while text.chars().count() > most && longest > 0 {
+            longest = if longest > 24 { longest * 3 / 4 } else { 0 };
+            text = render(longest);
+        }
+        if text.chars().count() > most {
+            let mut kept = String::new();
+            let mut count = 0;
+            for line in text.lines() {
+                if kept.chars().count() + line.chars().count() + 1 > most {
+                    break;
+                }
+                kept.push_str(line);
+                kept.push('\n');
+                count += 1;
+            }
+            kept.push_str(&format!("({} more are not listed)", skills.len() - count));
+            text = kept;
+        }
+        Some(text)
+    }
+}
+
+pub(crate) fn line(skill: &Skill, longest: usize) -> String {
+    match longest {
+        0 => format!("- {}", skill.name),
+        _ => format!(
+            "- {}: {}",
+            skill.name,
+            shortened(&skill.description, longest)
+        ),
+    }
+}
+
+fn shortened(text: &str, longest: usize) -> String {
+    match text.char_indices().nth(longest) {
+        Some((at, _)) => format!("{}…", text[..at].trim_end()),
+        None => text.to_owned(),
+    }
+}
+
+/// A skill or a command made into a prompt.
+#[derive(Clone)]
+pub struct Expanded {
+    pub text: String,
+    /// What it came from; `None` for a prompt of an MCP server.
+    pub skill: Option<Skill>,
+}
+
+/// What [`Extensions::expand`] needs to know.
+pub struct Expand<'a> {
+    pub session_id: &'a str,
+    pub name: &'a str,
+    pub args: &'a str,
+    pub effort: &'a str,
+    pub host: &'a dyn Host,
+}
+
+impl Extensions {
+    pub(crate) async fn expand_skill(
+        &self,
+        skill: &Skill,
+        request: &Expand<'_>,
+    ) -> Result<String, String> {
+        let body = crate::held(&self.skills).body(skill)?;
+        let folder = skill.path.parent().unwrap_or(&skill.path).to_string_lossy();
+        let project = self.project_dir.to_string_lossy();
+        let variables = [
+            ("CLAUDE_SESSION_ID", request.session_id),
+            ("DAEDALUS_SESSION_ID", request.session_id),
+            ("CLAUDE_EFFORT", request.effort),
+            ("DAEDALUS_EFFORT", request.effort),
+            ("CLAUDE_SKILL_DIR", &folder),
+            ("DAEDALUS_SKILL_DIR", &folder),
+            ("CLAUDE_PROJECT_DIR", &project),
+            ("DAEDALUS_PROJECT_DIR", &project),
+        ];
+        let values = Values {
+            args: request.args,
+            names: &skill.arguments,
+            variables: &variables,
+        };
+        let text = crate::expand::expand(
+            skill,
+            &body,
+            &values,
+            &self.roots.cwd,
+            request.session_id,
+            request.host,
+        )
+        .await?;
+        self.hooks.add(skill.hooks.clone());
+        Ok(match skill.kind {
+            Kind::Skill => format!("Base directory for this skill: {folder}\n\n{}", text.trim()),
+            Kind::Command => text.trim().to_owned(),
+        })
+    }
+}
+
+/// The key under which a `Skill` result says what the skill brings.
+pub const SKILL_METADATA_KEY: &str = "dae.skill";
+
+/// Loads a skill into the conversation.
+pub(crate) struct SkillTool {
+    pub extensions: Arc<Extensions>,
+    pub host: Arc<dyn Host>,
+}
+
+#[derive(Deserialize)]
+struct SkillInput {
+    skill: String,
+    #[serde(default)]
+    args: String,
+}
+
+const SKILL_DESCRIPTION: &str = "\
+Loads a skill: instructions written for a kind of task, with the files that go with them. The skills \
+are listed in the system prompt. When one fits the task, load it before you do anything else, and \
+follow it. Do not name a skill without loading it, and do not load one that is loaded already.";
+
+impl SkillTool {
+    async fn run(&self, call: Call, input: Map<String, Value>) -> ToolResult {
+        let SkillInput { skill: name, args } = match arguments(&input) {
+            Ok(read) => read,
+            Err(why) => return call.fail(why),
+        };
+        let skill = crate::held(&self.extensions.skills).get(&name).cloned();
+        let Some(skill) = skill else {
+            return call.fail(format!(
+                "There is no skill `{name}`. Use a name from the list."
+            ));
+        };
+        if !skill.for_model {
+            return call.fail(format!(
+                "Only the person can start `{0}`: they type /{0}.",
+                skill.name
+            ));
+        }
+        let title = format!("Use the skill {}", skill.name);
+        if let Err(refused) = call.permit(&*self.host, "Skill", &input, true, title).await {
+            return *refused;
+        }
+        let request = Expand {
+            session_id: &call.session_id,
+            name: &skill.name,
+            args: &args,
+            effort: self.extensions.config.effort.as_deref().unwrap_or_default(),
+            host: &*self.host,
+        };
+        let text = match self.extensions.expand_skill(&skill, &request).await {
+            Ok(text) => text,
+            Err(why) => return call.fail(why),
+        };
+        if let Some(agent) = &skill.fork {
+            let fork = Fork {
+                session_id: call.session_id.clone(),
+                call_id: call.call_id.clone(),
+                agent: agent.clone(),
+                description: skill.name.clone(),
+                prompt: text,
+                model: skill.model.clone(),
+                effort: skill.effort.clone(),
+                allowed_tools: skill.allowed_tools.clone(),
+            };
+            return match self.host.fork(fork).await {
+                Ok(answer) => call.answer(answer),
+                Err(why) => call.fail(why),
+            };
+        }
+        let mut result = call.answer(text);
+        result.metadata.insert(
+            SKILL_METADATA_KEY.to_owned(),
+            json!({
+                "name": skill.name, "path": skill.path, "allowed_tools": skill.allowed_tools,
+                "disallowed_tools": skill.disallowed_tools, "model": skill.model,
+                "effort": skill.effort,
+            }),
+        );
+        result
+    }
+}
+
+impl Tool for SkillTool {
+    fn name(&self, _: &CallCx) -> Result<String, PortError> {
+        Ok("Skill".to_owned())
+    }
+
+    fn definition(&self, _: &CallCx) -> Result<ToolDefinition, PortError> {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "skill": {"type": "string", "description": "The name from the list"},
+                "args": {"type": "string", "description": "Arguments, when the skill takes any"},
+            },
+            "required": ["skill"],
+            "additionalProperties": false,
+        });
+        Ok(definition("Skill", SKILL_DESCRIPTION, schema))
+    }
+
+    /// A skill that forks, or whose commands take long, keeps its own time.
+    fn should_defer(&self, _: &CallCx) -> Result<bool, PortError> {
+        Ok(true)
+    }
+
+    /// In the model's list from the first request.
+    fn always_load(&self) -> bool {
+        true
+    }
+
+    fn invoke<'a>(
+        &'a self,
+        _: &CallCx,
+        context: ToolContext,
+        arguments: Map<String, Value>,
+    ) -> PortFuture<'a, ToolResult> {
+        protocore::ports::native(async move { Ok(self.run(Call::of(&context), arguments).await) })
+    }
+}
