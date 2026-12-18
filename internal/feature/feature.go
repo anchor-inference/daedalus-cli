@@ -9,6 +9,7 @@ package feature
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 
 	"github.com/anchor-inference/daedalus-cli/internal/engine"
@@ -136,6 +137,10 @@ type Engined interface {
 	// the feature starts an engine of its own.
 	Attach(call Call)
 }
+
+// ErrToFetch is what Set of an Installer gives for a value it has kept and that takes effect once
+// Install has run again, such as another model. Whoever changes settings starts that installation.
+var ErrToFetch = errors.New("it has to be downloaded first")
 
 // Session is the conversation a toolbox belongs to.
 type Session struct {

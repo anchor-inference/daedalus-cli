@@ -501,5 +501,11 @@ func (c *componentsCommand) set(ctx context.Context, args []string) error {
 			return err
 		}
 	}
-	return c.keeper.Set(ctx, one.ID, s.Key, value)
+	if err := c.keeper.Set(ctx, one.ID, s.Key, value); err != nil {
+		return err
+	}
+	if i := c.keeper.Installs(); i != nil && i.Look(one.ID).State == installs.Running {
+		fmt.Fprintf(c.t.out, "What it needs is being downloaded. `%s components status %s` shows how far it is.\n", name(), one.ID)
+	}
+	return nil
 }

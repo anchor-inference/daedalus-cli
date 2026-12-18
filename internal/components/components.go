@@ -119,13 +119,17 @@ func (k *Keeper) look(ctx context.Context, f feature.Feature) Component {
 	return c
 }
 
-// Set changes a setting. The value is of the kind's type, as Read gives it.
+// Set changes a setting. The value is of the kind's type, as Read gives it. What the new value needs
+// is fetched in the background.
 func (k *Keeper) Set(ctx context.Context, id, key string, value any) error {
 	f, err := k.Feature(id)
 	if err != nil {
 		return err
 	}
-	return f.Set(ctx, key, value)
+	if err = f.Set(ctx, key, value); errors.Is(err, feature.ErrToFetch) {
+		return k.Install(ctx, id)
+	}
+	return err
 }
 
 // Install begins an installation that goes on by itself.

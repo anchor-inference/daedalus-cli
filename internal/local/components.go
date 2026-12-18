@@ -26,7 +26,9 @@ func (b *Backend) Components(ctx context.Context) []components.Component { retur
 
 // SetComponent changes a setting and gives the agent the tools there are then.
 func (b *Backend) SetComponent(ctx context.Context, id, key string, value any) error {
-	if err := b.keeper.Set(ctx, id, key, value); err != nil {
+	err := b.keeper.Set(ctx, id, key, value)
+	b.lookAtInstalls() // the change may have begun one
+	if err != nil {
 		return err
 	}
 	b.refreshTools(ctx)

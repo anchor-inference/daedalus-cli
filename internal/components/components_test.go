@@ -1,6 +1,7 @@
 package components
 
 import (
+	"context"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -92,5 +93,20 @@ func TestRead(t *testing.T) {
 	}
 	if Label(feature.Setting{Kind: feature.Secret, Value: true}) != "stored" {
 		t.Error("a secret is told")
+	}
+}
+
+// wanting is a component one of whose values has to be downloaded.
+type wanting struct{ *featuretest.Browser }
+
+func (w wanting) Set(context.Context, string, any) error { return feature.ErrToFetch }
+
+func TestASettingThatNeedsADownloadStartsIt(t *testing.T) {
+	dir := t.TempDir()
+	i := installs.New(filepath.Join(dir, "installs"), []string{filepath.Join(dir, "the installer")}, nil)
+	w := wanting{&featuretest.Browser{Config: feature.Config{Dir: dir}, Dir: filepath.Join(dir, "browser")}}
+	k := New([]feature.Feature{w}, feature.Config{Dir: dir}, i)
+	if err := k.Set(t.Context(), "browser", "model", "large"); err == nil || !strings.Contains(err.Error(), "the installer") {
+		t.Error(err)
 	}
 }
