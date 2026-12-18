@@ -3,7 +3,7 @@
   Components
 
     ✔ Background service          ready │ Dictation                                                      off
-    ◔ Browser                       41% │ Say the message instead of typing it
+    ◑ Browser                       41% │ Say the message instead of typing it
   ❯ ○ Dictation                     off │
     · Computer control      unavailable │ Hold a key, say what you want, and the words appear in the prompt.
                                         │

@@ -181,7 +181,7 @@ func chooseComponents(ctx context.Context, t *terminal, k *components.Keeper, al
 		case c.State.Condition == feature.Missing && c.Installable:
 			note := lower(c.Summary)
 			if c.Size > 0 {
-				note = strings.TrimSuffix(megabytes(c.Size), " MB") + " MB to download; " + note
+				note = megabytes(c.Size) + "; " + note
 			}
 			if c.Installing() {
 				continue
@@ -202,7 +202,7 @@ func chooseComponents(ctx context.Context, t *terminal, k *components.Keeper, al
 			break
 		}
 		q.Title, q.Back = "What do you want?", true
-		q.Body = []string{"What has to be downloaded is installed in the background, while you work."}
+		q.Body = []string{"What has a size is downloaded, and installed in the background while you work."}
 		got, err := t.check(q, on)
 		if errors.Is(err, tui.ErrBack) && service >= 0 {
 			continue

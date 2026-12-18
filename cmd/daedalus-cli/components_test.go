@@ -268,7 +268,7 @@ func TestAnInstallationOutlivesItsTerminal(t *testing.T) {
 	s.send("2")
 	s.wait("background?")
 	s.send("1")
-	s.wait("download;")
+	s.wait("MB;")
 	s.send(" \r")
 	s.wait("That is all")
 	_ = cmd.Wait()

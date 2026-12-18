@@ -41,7 +41,10 @@ func (m *checker) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "enter":
 			m.chosen = 0
 			return m, tea.Quit
-		case "esc", "q", "ctrl+c", "ctrl+d":
+		case "q":
+			m.left = true
+			return m, tea.Quit
+		case "esc", "ctrl+c", "ctrl+d":
 			// As in every question.
 		default:
 			if len(k) == 1 && k[0] >= '1' && int(k[0]-'0') <= rows {
@@ -49,10 +52,6 @@ func (m *checker) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.on[m.cursor] = !m.on[m.cursor]
 			}
 			return m, nil
-		}
-		if key.String() == "q" {
-			m.left = true
-			return m, tea.Quit
 		}
 	}
 	_, cmd := m.chooser.Update(msg)

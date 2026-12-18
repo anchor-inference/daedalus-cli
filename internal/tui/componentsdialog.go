@@ -531,9 +531,9 @@ func (d *componentsDialog) mark(m *Model, c *components.Component) (sign, word s
 	g := t.Glyphs
 	switch {
 	case c.Installing():
-		dial, word := g.Levels[0], "installing"
+		dial, word := g.Levels[1], "installing" // an empty one would look like what is off
 		if share, ok := shareOf(c.Install.Progress); ok {
-			dial, word = g.Levels[int(share*float64(len(g.Levels)-1))], fmt.Sprintf("%.0f%%", math.Floor(share*100))
+			dial, word = g.Levels[1+int(share*float64(len(g.Levels)-2))], fmt.Sprintf("%.0f%%", math.Floor(share*100))
 		}
 		return dial, word, t.Fg(t.Palette.Accent)
 	case c.State.Condition == feature.Broken:
@@ -851,10 +851,12 @@ func (d *componentsDialog) question(m *Model, width int) []paneLine {
 	out = append(out, paneLine{})
 	for _, losing := range []bool{false, true} {
 		label := map[bool]string{false: q.keep, true: q.lose}[losing]
-		line := m.button(label, "", q.losing == losing)
-		line.current = q.losing == losing
-		line.do = func(m *Model) tea.Cmd { return d.settle(m, losing) }
-		out = append(out, line)
+		lead, style := "  ", t.Fg(t.Palette.Text)
+		if q.losing == losing {
+			lead, style = t.Glyphs.Pointer+" ", t.Fg(t.Palette.Suggestion)
+		}
+		out = append(out, paneLine{text: style.Render(lead + label), mark: 2, end: 2 + ansi.StringWidth(label), current: q.losing == losing,
+			do: func(m *Model) tea.Cmd { return d.settle(m, losing) }})
 	}
 	return out
 }
