@@ -158,13 +158,19 @@ func (s *session) live(ctx context.Context, id string, request tui.StartRequest,
 			return nil
 		case <-time.After(forgotten / 60):
 		}
-		if !s.hub.Quiet() {
+		if !s.quiet() {
 			quiet = time.Now()
 		}
 		if time.Since(quiet) > forgotten {
 			return nil
 		}
 	}
+}
+
+// quiet reports a conversation that nothing more comes of by itself. Between two passes of a loop it only
+// looks so, and a loop ends with the process.
+func (s *session) quiet() bool {
+	return s.hub.Quiet() && !s.background.loops()
 }
 
 // notBehind are the flags that mean a run with somebody or something waiting for it.
@@ -276,7 +282,7 @@ func (s *session) handOver(args []string, out io.Writer) error {
 	b := s.behind
 	n := agents.New{Args: args, Session: b.row.Session, Title: b.row.Title, Folder: s.cwd, Task: agents.Task{Prompt: b.prompt, GoOn: b.cut}, Last: b.row}
 	if s.tree != nil {
-		n.Folder = s.tree.origin
+		n.Folder, n.Last.Branch, n.Last.Origin = s.tree.origin, s.tree.branch, s.tree.origin
 		n.Args = append(n.Args, "--worktree="+s.tree.name)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

@@ -284,6 +284,15 @@ func splitWhen(text string) (when, rest string) {
 	return strings.Join(words[:n], " "), rest
 }
 
+// loops reports whether a loop runs in the conversation.
+func (bg *background) loops() bool {
+	if bg.schedules == nil {
+		return false
+	}
+	loops := bg.schedules.Loops()
+	return loops != nil && loops.Current() != nil
+}
+
 func (bg *background) Loop(text string) (string, error) {
 	var loops *schedules.Loops
 	if bg.schedules != nil {

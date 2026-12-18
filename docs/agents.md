@@ -69,7 +69,9 @@ starts it again.
 - In a folder you have not trusted yet, an agent in the background leaves out the project's own settings, hooks
   and MCP servers, since nobody is asked. Start `dae` there once.
 - A worktree stays as long as its agent is in the list. When you delete the agent and nothing was changed, the
-  worktree goes too; otherwise it is kept, and the screen says where.
+  worktree goes too; otherwise it is kept, and the screen says where. Files that git ignores count as changes.
+- `/loop` works in the background as well, and keeps the agent's process. A loop of your terminal ends with
+  `/background`, and has to be begun again there.
 - Deleting an agent does not delete its conversation: `dae sessions` still has it.
 - The agent asks you before it starts another one this way, in every permission mode but bypass.
 - It needs the [background service](background.md). `dae service disable` stops all of them.
