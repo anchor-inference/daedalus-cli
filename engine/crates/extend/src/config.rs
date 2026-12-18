@@ -25,7 +25,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::hooks::HookTable;
@@ -72,11 +72,12 @@ pub struct Permissions {
     pub additional_directories: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Compaction {
     /// Whether a full window is compacted without being asked; `None` is the engine's default.
     pub auto: Option<bool>,
-    /// The share of the window, between 0 and 1, at which it happens.
+    /// Where it happens: a share of the window up to 1, or a number of tokens.
     pub at: Option<f64>,
 }
 
@@ -443,6 +444,12 @@ impl Permissions {
 }
 
 impl Compaction {
+    /// Whether `at` can be a threshold. Below these the conversation would be summed up after every
+    /// other request, since what it begins with is most of it.
+    pub fn fits(at: f64) -> bool {
+        (0.1..=1.0).contains(&at) || at >= 20_000.0
+    }
+
     fn apply(&mut self, fields: &Map<String, Value>, wrong: &mut Wrong<'_>) {
         for (key, value) in fields {
             match (key.as_str(), value) {
@@ -451,8 +458,11 @@ impl Compaction {
                 ("auto", _) => wrong(&["compaction", "auto"], "must be true or false"),
                 ("at", Value::Null) => self.at = None,
                 ("at", value) => match value.as_f64() {
-                    Some(at) if at > 0.0 && at <= 1.0 => self.at = Some(at),
-                    _ => wrong(&["compaction", "at"], "must be a number between 0 and 1"),
+                    Some(at) if Self::fits(at) => self.at = Some(at),
+                    _ => wrong(
+                        &["compaction", "at"],
+                        "must be a share of the window between 0.1 and 1, or at least 20000 tokens",
+                    ),
                 },
                 _ => {}
             }

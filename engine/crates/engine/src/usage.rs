@@ -85,7 +85,12 @@ impl Spent {
         Self {
             model: model.id.clone(),
             tokens: usage.into(),
-            cost_usd: usage.reported_cost.or(priced),
+            cost_usd: if model.plan {
+                // Some plans tell what the request would have cost, which nobody pays.
+                Some(0.0)
+            } else {
+                usage.reported_cost.or(priced)
+            },
             api_ms,
             step,
             refresh: false,

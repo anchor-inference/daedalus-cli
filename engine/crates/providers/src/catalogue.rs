@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -25,7 +25,7 @@ use protocore_openai::wire::ImageLoader;
 use protocore_openai::{EndpointSpec, OpenAiCompatProvider, ProviderCapabilities, ProviderOptions};
 use serde::de::{DeserializeOwned, Error as _, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::anthropic::{Anthropic, AnthropicCapabilities};
 use crate::chat::{Quirk, QuirkTransport};
@@ -35,10 +35,16 @@ use crate::problem::{ProviderProblem, Reason};
 use crate::responses::{Responses, ResponsesCapabilities};
 use crate::retry::{Callbacks, Guard, Guarded, PromptCache, Retries, no_key, read_again};
 use crate::search::{self, By, OwnSearch, SearchReport, SearchRequest};
-use crate::wire::{Dialect, Endpoint, Native};
+use crate::wire::{Dialect, Endpoint, LiveKey, Native};
 
 const PROVIDERS: &str = include_str!("providers.json");
 const MODELS: &str = include_str!("models.json");
+/// Written by `scripts/models` from models.dev; what `models.json` says comes first.
+const MORE_MODELS: &str = include_str!("more-models.json");
+/// The window of a model of a hosted provider that nobody here knows: one that came out since.
+const USUAL_WINDOW: i64 = 131_072;
+/// What requests call this program. Some plans serve only programs that say who they are.
+const USER_AGENT: &str = concat!("dae/", env!("CARGO_PKG_VERSION"));
 /// The reply limit of a model whose provider does not say.
 const USUAL_REPLY: i64 = 32_768;
 const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
@@ -49,7 +55,7 @@ const ANSWER_LIMIT: usize = 16 << 20;
 const SEARCH_ATTEMPTS: u32 = 3;
 
 /// The API a provider speaks.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Wire {
     /// Anthropic's Messages.
@@ -59,6 +65,26 @@ pub enum Wire {
     /// Chat completions.
     #[default]
     Chat,
+}
+
+/// How a provider is paid, which is how a person looks for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Group {
+    /// A subscription: the tokens are paid already, so a request has no price.
+    Plan,
+    /// By the token.
+    Api,
+    /// A server of the person's own, on this machine or another.
+    Local,
+}
+
+/// A way to a key other than typing it. The client walks it and hands over what comes out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignIn {
+    /// Sign in with ChatGPT, whose tokens live for an hour.
+    Chatgpt,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -92,6 +118,8 @@ pub struct Model {
     pub search: bool,
     /// What it costs, when that is known.
     pub price: Option<Price>,
+    /// Whether a subscription pays for it.
+    pub plan: bool,
 }
 
 /// A model as the snapshot, a provider's list and the configuration name it: what is not known is
@@ -106,6 +134,8 @@ pub(crate) struct ModelEntry {
     pub default_effort: Option<String>,
     pub images: bool,
     pub price: Option<Price>,
+    /// The API it is spoken to in, where its provider has several.
+    pub wire: Option<Wire>,
 }
 
 impl<'de> Deserialize<'de> for ModelEntry {
@@ -123,6 +153,7 @@ impl<'de> Deserialize<'de> for ModelEntry {
             #[serde(default)]
             images: bool,
             price: Option<Price>,
+            wire: Option<Wire>,
         }
         let whole = match Value::deserialize(deserializer)? {
             Value::String(id) => {
@@ -142,17 +173,39 @@ impl<'de> Deserialize<'de> for ModelEntry {
             default_effort: whole.default_effort,
             images: whole.images,
             price: whole.price,
+            wire: whole.wire,
         })
     }
 }
 
 impl ModelEntry {
-    fn offer(&self, provider: &str, search: bool) -> Model {
+    /// What `other` knows and this does not.
+    fn filled(&self, other: &Self) -> Self {
+        Self {
+            label: self.label.clone().or(other.label.clone()),
+            context_window: self.context_window.or(other.context_window),
+            max_output_tokens: self.max_output_tokens.or(other.max_output_tokens),
+            efforts: if self.efforts.is_empty() {
+                other.efforts.clone()
+            } else {
+                self.efforts.clone()
+            },
+            default_effort: self.default_effort.clone().or(other.default_effort.clone()),
+            images: self.images || other.images,
+            price: self.price.clone().or(other.price.clone()),
+            wire: self.wire.or(other.wire),
+            ..self.clone()
+        }
+    }
+
+    fn offer(&self, provider: &Provider) -> Model {
+        let definition = &provider.definition;
         let context_window = self.context_window.unwrap_or(UNKNOWN_WINDOW);
+        let plan = provider.group() == Group::Plan;
         Model {
-            id: format!("{provider}/{}", self.id),
+            id: format!("{}/{}", provider.id, self.id),
             label: self.label.clone().unwrap_or_else(|| self.id.clone()),
-            provider: provider.to_owned(),
+            provider: provider.id.clone(),
             context_window,
             // A reply that may take all of a small window leaves nothing for the question.
             max_output_tokens: self
@@ -162,8 +215,9 @@ impl ModelEntry {
             efforts: self.efforts.clone(),
             default_effort: self.default_effort.clone(),
             images: self.images,
-            search,
-            price: self.price.clone(),
+            search: definition.web_search.is_some(),
+            price: self.price.clone().filter(|_| !plan),
+            plan,
         }
     }
 }
@@ -192,6 +246,11 @@ impl<'de> Deserialize<'de> for Names {
 #[serde(default, deny_unknown_fields)]
 struct Definition {
     label: Option<String>,
+    /// Where it is listed. By itself a built-in is an API and what a person adds is their own.
+    group: Option<Group>,
+    /// What a person should know before they choose it.
+    note: Option<String>,
+    sign_in: Option<SignIn>,
     wire: Wire,
     /// The API root, its version included: the wire adds `/messages`, `/responses` or
     /// `/chat/completions`.
@@ -206,6 +265,10 @@ struct Definition {
     capabilities: Map<String, Value>,
     /// For models whose name starts with a key: another wire at the same address.
     wires: BTreeMap<String, OtherWire>,
+    /// The API roots of other wires, for models that name theirs.
+    base_urls: BTreeMap<Wire, String>,
+    /// The header that carries the conversation's key.
+    session_header: Option<String>,
     quirk: Option<Quirk>,
     /// The body field that carries the session's cache key (`chat` only).
     cache_key_field: Option<String>,
@@ -217,6 +280,17 @@ struct Definition {
     small_model: Option<String>,
     /// Ask the provider for its models. Without it, only a provider that names none is asked.
     list_models: Option<bool>,
+    /// Its own list is the whole truth about its models, once it is here. Elsewhere it has models of
+    /// every kind and does not say which, so that only known ones are taken from it.
+    trust_list: bool,
+    /// Its list only takes away from the models known here: it names ones that are gone, and one that
+    /// is missing from it is refused.
+    list_narrows: bool,
+    /// Where the list is, where that is not `/models`.
+    models_path: Option<String>,
+    /// Anybody may read the list, so that a key is tried with a request that has no messages. It is
+    /// refused either way, for the key or for the messages, and costs nothing.
+    open_list: bool,
     /// What `check` asks for instead of `/models`.
     check_path: Option<String>,
     /// A server on somebody's own machine, which needs no key.
@@ -243,13 +317,18 @@ struct Route<'a> {
     wire: Wire,
     auth: Auth,
     capabilities: &'a Map<String, Value>,
+    base_url: &'a str,
 }
+
+/// The capabilities of a wire nothing is said of.
+static USUAL: LazyLock<Map<String, Value>> = LazyLock::new(Map::new);
 
 struct Provider {
     id: String,
     definition: Definition,
     /// Whether the person's configuration names it.
     named: bool,
+    built_in: bool,
     snapshot: Vec<ModelEntry>,
     client: Mutex<Option<reqwest::Client>>,
 }
@@ -269,6 +348,12 @@ pub struct ProviderInfo {
     pub env: Option<String>,
     /// Where a person gets a key.
     pub key_url: Option<String>,
+    /// How it is paid.
+    pub group: Group,
+    /// The way to sign in, where no key is typed.
+    pub sign_in: Option<SignIn>,
+    /// What a person should know before they choose it.
+    pub note: Option<String>,
 }
 
 /// A model ready to be driven.
@@ -289,8 +374,10 @@ pub struct Catalogue {
     /// In the order a default is looked for: the hosted ones, the person's own, the local ones.
     providers: Vec<Provider>,
     warnings: Vec<String>,
-    credentials: RwLock<BTreeMap<String, String>>,
+    credentials: Arc<RwLock<BTreeMap<String, String>>>,
     environment: Environment,
+    /// What is known of a model at any provider, by its bare name.
+    facts: BTreeMap<String, ModelEntry>,
     /// What the providers themselves listed, by provider.
     listed: RwLock<BTreeMap<String, Vec<ModelEntry>>>,
     folder: PathBuf,
@@ -324,6 +411,19 @@ impl Catalogue {
             serde_json::from_str(PROVIDERS).expect("providers.json is checked by a test");
         let mut snapshot: BTreeMap<String, Vec<ModelEntry>> =
             serde_json::from_str(MODELS).expect("models.json is checked by a test");
+        let more: BTreeMap<String, Vec<ModelEntry>> =
+            serde_json::from_str(MORE_MODELS).expect("more-models.json is checked by a test");
+        snapshot.extend(more);
+        let mut facts: BTreeMap<String, ModelEntry> = BTreeMap::new();
+        for entry in snapshot.values().flatten() {
+            let fact = facts
+                .entry(bare(&entry.id))
+                .or_insert_with(|| entry.clone());
+            // Not every server gives a model its whole window.
+            if entry.context_window < fact.context_window {
+                *fact = entry.clone();
+            }
+        }
         let mut warnings = Vec::new();
         let mut providers = Vec::new();
         let own = configuration
@@ -331,7 +431,7 @@ impl Catalogue {
             .filter(|id| !built_in.contains_key(*id));
         for id in built_in.keys().chain(own) {
             let given = configuration.get(id);
-            let mut definition = built_in.get(id).cloned().unwrap_or_default();
+            let (mut definition, like) = whole(&built_in, id);
             if let Some(given) = given {
                 lay_over(&mut definition, given);
             }
@@ -342,15 +442,20 @@ impl Catalogue {
                 Ok(definition) => (definition, given.is_some()),
                 Err(error) => {
                     warnings.push(format!("providers.{id}: {error}"));
-                    let Some(built_in) = built_in.get(id) else {
+                    if !built_in.contains_key(id) {
                         continue;
-                    };
-                    let definition = serde_json::from_value(built_in.clone());
+                    }
+                    let definition = serde_json::from_value(whole(&built_in, id).0);
                     (definition.expect("checked by a test"), false)
                 }
             };
             providers.push(Provider {
-                snapshot: snapshot.remove(id).unwrap_or_default(),
+                snapshot: [Some(id.as_str()), like]
+                    .into_iter()
+                    .flatten()
+                    .find_map(|id| snapshot.get(id).cloned())
+                    .unwrap_or_default(),
+                built_in: built_in.contains_key(id),
                 id: id.clone(),
                 definition,
                 named,
@@ -361,8 +466,9 @@ impl Catalogue {
         let catalogue = Self {
             providers,
             warnings,
-            credentials: RwLock::new(credentials),
+            credentials: Arc::new(RwLock::new(credentials)),
             environment,
+            facts,
             listed: RwLock::default(),
             folder: data_dir.join("models"),
             retries: Retries::default(),
@@ -404,11 +510,15 @@ impl Catalogue {
                 configured: self.is_configured(provider),
                 env: provider.definition.api_key_env.0.first().cloned(),
                 key_url: provider.definition.key_url.clone(),
+                group: provider.group(),
+                sign_in: provider.definition.sign_in,
+                note: provider.definition.note.clone(),
             })
             .collect()
     }
 
-    /// Gives a provider its key, or takes it away. Models opened before keep the old one.
+    /// Gives a provider its key, or takes it away. Models opened before keep the old one, but for
+    /// those of a provider one signs in to: its keys are gone within the hour.
     pub fn set_credential(&self, provider: &str, key: Option<String>) {
         let mut credentials = write(&self.credentials);
         match key.filter(|key| !key.trim().is_empty()) {
@@ -493,15 +603,18 @@ impl Catalogue {
         };
         let key = self.key_of(provider);
         if key.is_none() && provider.needs_key() {
-            return Err(no_key(
-                &provider.id,
-                provider.label(),
-                &provider.definition.api_key_env.0,
-            ));
+            return Err(provider.no_key());
         }
-        let route = provider.route(name);
+        let route = self.route(provider, name);
         let load_image = image_loader(callbacks.load_image.clone());
-        let (llm, native) = provider.llm(&route, key.as_deref(), &model, load_image)?;
+        let opening = Opening {
+            key: key.as_deref(),
+            live_key: self.live_key(provider),
+            model: &model,
+            session_key,
+            load_image,
+        };
+        let (llm, native) = provider.llm(&route, opening)?;
         let guard = Guard {
             llm,
             provider: provider.id.clone(),
@@ -510,7 +623,8 @@ impl Catalogue {
             max_output_tokens: model.max_output_tokens,
             efforts: model.efforts.clone(),
             default_effort: model.default_effort.clone(),
-            wire_turns_thinking_off: route.wire == Wire::Anthropic,
+            wire_turns_thinking_off: route.wire == Wire::Anthropic
+                && bare(name).starts_with("claude"),
             retries: self.retries,
             callbacks,
         };
@@ -545,10 +659,9 @@ impl Catalogue {
         };
         let key = self.key_of(provider);
         if key.is_none() && provider.needs_key() {
-            let env = &provider.definition.api_key_env.0;
-            return Err(no_key(&provider.id, provider.label(), env));
+            return Err(provider.no_key());
         }
-        let mut route = provider.route(name);
+        let mut route = self.route(provider, name);
         if own.by == By::OpenRouter {
             // One address for the models of every maker.
             (route.wire, route.auth) = (Wire::Responses, Auth::Bearer);
@@ -669,10 +782,11 @@ impl Catalogue {
         });
         let asked = due.map(|provider| async move {
             let client = provider.client().ok()?;
-            let route = provider.route("");
+            let route = provider.route("", None);
             let asker = Asker {
                 client,
                 base_url: provider.definition.base_url.clone(),
+                path: provider.definition.models_path.clone(),
                 headers: provider.headers(&route, self.key_of(provider).as_deref()),
                 local: provider.definition.local,
             };
@@ -723,15 +837,28 @@ impl Catalogue {
         };
         let key = key.map(str::to_owned).or_else(|| self.key_of(found));
         if key.is_none() && found.needs_key() {
-            let env = &found.definition.api_key_env.0;
-            return Err(no_key(provider, found.label(), env));
+            return Err(found.no_key());
         }
-        let route = found.route("");
-        let path = found.definition.check_path.as_deref().unwrap_or("/models");
+        let route = found.route("", None);
+        let path = match &found.definition.check_path {
+            Some(path) => path,
+            None if found.definition.open_list => "/chat/completions",
+            None => "/models",
+        };
         let base = found.definition.base_url.trim_end_matches('/');
         let headers = request_header_map(&found.headers(&route, key.as_deref()))
             .map_err(|error| ProviderProblem::new(Reason::Invalid, provider, error))?;
-        let request = with_headers(found.client()?.get(format!("{base}{path}")), &headers);
+        let client = found.client()?;
+        let url = format!("{base}{path}");
+        let request = if found.definition.open_list {
+            let model = &found.definition.default_model;
+            client
+                .post(url)
+                .json(&json!({"model": model, "messages": []}))
+        } else {
+            client.get(url)
+        };
+        let request = with_headers(request, &headers);
         let unreached = |error: reqwest::Error| {
             ProviderProblem::from_llm(provider, &transport_error(provider, &error))
         };
@@ -746,8 +873,10 @@ impl Catalogue {
         match status {
             200..=299 => {
                 let body: Value = serde_json::from_slice(&body).unwrap_or_default();
-                Ok(body["data"].as_array().map(Vec::len))
+                let listed = body["data"].as_array().or(body["models"].as_array());
+                Ok(listed.map(Vec::len))
             }
+            400 | 404 | 422 if found.definition.open_list => Ok(None),
             // A gateway without a list of models: it is there, and did not mind the key.
             404 | 405 if found.definition.check_path.is_none() => Ok(None),
             _ => {
@@ -771,29 +900,82 @@ impl Catalogue {
     /// exception: prices and windows there change by the day.
     fn models_of(&self, provider: &Provider) -> Vec<Model> {
         let listed = read(&self.listed);
-        let empty = Vec::new();
-        let listed = listed.get(&provider.id).unwrap_or(&empty);
+        self.entries(provider, &listed)
+            .into_iter()
+            .map(|entry| self.completed(provider, entry).offer(provider))
+            .collect()
+    }
+
+    fn entries<'a>(
+        &self,
+        provider: &'a Provider,
+        listed: &'a BTreeMap<String, Vec<ModelEntry>>,
+    ) -> Vec<&'a ModelEntry> {
+        let listed = listed.get(&provider.id).map_or(&[][..], Vec::as_slice);
         let mut entries: Vec<&ModelEntry> = provider.definition.models.iter().collect();
-        let (first, second) = if provider.definition.wires.is_empty() {
-            (&provider.snapshot, listed)
+        if provider.definition.list_narrows && !listed.is_empty() {
+            let offered = |entry: &&ModelEntry| listed.iter().any(|known| known.id == entry.id);
+            entries.extend(provider.snapshot.iter().filter(offered));
+            return entries;
+        }
+        let (first, second) = if !provider.definition.trust_list {
+            (provider.snapshot.as_slice(), listed)
+        } else if listed.is_empty() {
+            (listed, provider.snapshot.as_slice())
         } else {
-            (listed, &provider.snapshot)
+            (listed, &[][..])
         };
-        // A router's whole list makes the snapshot of it old news.
-        let second = if !provider.definition.wires.is_empty() && !listed.is_empty() {
-            &empty
-        } else {
-            second
+        let known = |entry: &&ModelEntry| {
+            provider.definition.trust_list
+                || !provider.built_in
+                || provider.definition.local.is_some()
+                || entry.context_window.is_some()
+                || self.facts.contains_key(&bare(&entry.id))
         };
-        for entry in first.iter().chain(second) {
+        for entry in first.iter().chain(second).filter(known) {
             if !entries.iter().any(|known| known.id == entry.id) {
                 entries.push(entry);
             }
         }
         entries
-            .into_iter()
-            .map(|entry| entry.offer(&provider.id, provider.definition.web_search.is_some()))
-            .collect()
+    }
+
+    /// A list of models is often a list of names. What is missing is taken from the snapshot of the
+    /// provider, then the window from the same model elsewhere. A window that is too small only has
+    /// the conversation summed up early, but the one assumed for a small local model would do so
+    /// every other minute.
+    fn completed(&self, provider: &Provider, entry: &ModelEntry) -> ModelEntry {
+        let known = provider.snapshot.iter().find(|known| known.id == entry.id);
+        let mut entry = known.map_or_else(|| entry.clone(), |known| entry.filled(known));
+        if entry.context_window.is_none()
+            && provider.built_in
+            && provider.definition.local.is_none()
+        {
+            let fact = self.facts.get(&bare(&entry.id));
+            entry.context_window = fact
+                .and_then(|fact| fact.context_window)
+                .or(Some(USUAL_WINDOW));
+            entry.images |= fact.is_some_and(|fact| fact.images);
+        }
+        if entry.default_effort.is_none() {
+            entry.default_effort = usual_effort(&entry.efforts);
+        }
+        entry
+    }
+
+    /// How the model called `name` is reached.
+    fn route<'a>(&self, provider: &'a Provider, name: &str) -> Route<'a> {
+        let listed = read(&self.listed);
+        let entries = self.entries(provider, &listed);
+        let entry = entries.into_iter().find(|entry| entry.id == name);
+        provider.route(name, entry.and_then(|entry| entry.wire))
+    }
+
+    /// Reads a key that changes while a model is open.
+    fn live_key(&self, provider: &Provider) -> Option<LiveKey> {
+        provider.definition.sign_in?;
+        let (credentials, id) = (Arc::clone(&self.credentials), provider.id.clone());
+        Some(Arc::new(move || read(&credentials).get(&id).cloned()))
     }
 
     fn key_of(&self, provider: &Provider) -> Option<String> {
@@ -830,6 +1012,32 @@ impl Catalogue {
             .collect();
         self.folder.join(format!("{name}.json"))
     }
+}
+
+/// The definition of a built-in and the one it is `like`, over which it is laid.
+fn whole<'a>(built_in: &'a Map<String, Value>, id: &str) -> (Value, Option<&'a str>) {
+    let Some(Value::Object(own)) = built_in.get(id) else {
+        return (Value::Null, None);
+    };
+    let mut own = own.clone();
+    own.remove("like");
+    let like = built_in[id]["like"].as_str();
+    let mut definition = like.map_or(Value::Null, |like| whole(built_in, like).0);
+    lay_over(&mut definition, &Value::Object(own));
+    (definition, like)
+}
+
+/// The effort of a model nobody said one for. What is sent and what the screen shows must be the
+/// same, so it is chosen here rather than left to the provider.
+fn usual_effort(efforts: &[String]) -> Option<String> {
+    let has = |wanted: &&str| efforts.iter().any(|effort| effort == wanted);
+    let usual = ["medium", "high", "max", "low"].into_iter().find(has);
+    usual.map(str::to_owned).or_else(|| efforts.last().cloned())
+}
+
+/// A model's name without its maker, as most providers write it one way or another.
+fn bare(id: &str) -> String {
+    id.rsplit('/').next().unwrap_or(id).to_lowercase()
 }
 
 fn read<T>(lock: &RwLock<T>) -> std::sync::RwLockReadGuard<'_, T> {
@@ -894,6 +1102,11 @@ impl Definition {
         EndpointSpec::new("provider", &self.base_url)
             .validate()
             .map_err(|_| "base_url must be an http(s) URL".to_owned())?;
+        for url in self.base_urls.values() {
+            EndpointSpec::new("provider", url)
+                .validate()
+                .map_err(|_| "base_urls must be http(s) URLs".to_owned())?;
+        }
         let others = self
             .wires
             .values()
@@ -927,7 +1140,31 @@ impl Provider {
     /// A provider that names no variable for a key is one that wants none: a gateway on somebody's
     /// own network.
     fn needs_key(&self) -> bool {
-        self.definition.local.is_none() && !self.definition.api_key_env.0.is_empty()
+        self.definition.local.is_none()
+            && (self.definition.sign_in.is_some() || !self.definition.api_key_env.0.is_empty())
+    }
+
+    fn no_key(&self) -> ProviderProblem {
+        if self.definition.sign_in.is_some() {
+            let message = format!(
+                "nobody is signed in to {}; run `dae login {}`",
+                self.label(),
+                self.id
+            );
+            return ProviderProblem::new(Reason::Unauthorized, &*self.id, message);
+        }
+        no_key(&self.id, self.label(), &self.definition.api_key_env.0)
+    }
+
+    fn group(&self) -> Group {
+        let definition = &self.definition;
+        definition
+            .group
+            .unwrap_or(if definition.local.is_some() || !self.built_in {
+                Group::Local
+            } else {
+                Group::Api
+            })
     }
 
     fn lists(&self) -> bool {
@@ -936,8 +1173,18 @@ impl Provider {
             .unwrap_or(self.snapshot.is_empty() && self.definition.models.is_empty())
     }
 
-    fn route(&self, model: &str) -> Route<'_> {
+    /// `own` is the wire the model itself names.
+    fn route(&self, model: &str, own: Option<Wire>) -> Route<'_> {
         let definition = &self.definition;
+        if let Some(wire) = own.filter(|wire| *wire != definition.wire) {
+            let base_url = definition.base_urls.get(&wire);
+            return Route {
+                wire,
+                auth: definition.auth.unwrap_or(wire.auth()),
+                capabilities: &USUAL,
+                base_url: base_url.unwrap_or(&definition.base_url),
+            };
+        }
         let other = definition
             .wires
             .iter()
@@ -948,17 +1195,15 @@ impl Provider {
         };
         Route {
             wire,
-            auth: auth.unwrap_or(match wire {
-                Wire::Anthropic => Auth::XApiKey,
-                _ => Auth::Bearer,
-            }),
+            auth: auth.unwrap_or(wire.auth()),
             capabilities,
+            base_url: &definition.base_url,
         }
     }
 
     /// The headers of every request: the key and the person's own, which win.
     fn headers(&self, route: &Route<'_>, key: Option<&str>) -> Vec<(String, String)> {
-        let mut headers = Vec::new();
+        let mut headers = vec![("user-agent".to_owned(), USER_AGENT.to_owned())];
         if route.wire == Wire::Anthropic {
             headers.push((
                 "anthropic-version".to_owned(),
@@ -979,8 +1224,14 @@ impl Provider {
         headers
     }
 
-    fn spec(&self) -> EndpointSpec {
-        let mut spec = EndpointSpec::new(self.id.as_str(), self.definition.base_url.as_str());
+    /// The header that tells the provider which conversation a request belongs to.
+    fn session(&self, key: &str) -> Option<(String, String)> {
+        let name = self.definition.session_header.as_ref()?;
+        Some((name.to_lowercase(), key.to_owned()))
+    }
+
+    fn spec(&self, base_url: &str) -> EndpointSpec {
+        let mut spec = EndpointSpec::new(self.id.as_str(), base_url);
         if let Some(seconds) = self.definition.timeout_seconds.filter(|s| *s > 0.0) {
             spec.timeout_seconds = seconds;
         }
@@ -993,7 +1244,7 @@ impl Provider {
         if let Some(client) = &*client {
             return Ok(client.clone());
         }
-        let built = build_client(&self.spec()).map_err(|error| {
+        let built = build_client(&self.spec(&self.definition.base_url)).map_err(|error| {
             ProviderProblem::new(Reason::Internal, &*self.id, error.to_string())
         })?;
         Ok(client.insert(built).clone())
@@ -1003,14 +1254,13 @@ impl Provider {
     fn llm(
         &self,
         route: &Route<'_>,
-        key: Option<&str>,
-        model: &Model,
-        load_image: ImageLoader,
+        opening: Opening<'_>,
     ) -> Result<(Arc<dyn LlmProvider>, Option<Native>), ProviderProblem> {
+        let model = opening.model;
         let internal =
             |error: String| ProviderProblem::new(Reason::Internal, self.id.as_str(), error);
         let dialect: Box<dyn Dialect> = match route.wire {
-            Wire::Chat => return Ok((self.chat(route, key, model, load_image)?, None)),
+            Wire::Chat => return Ok((self.chat(route, opening)?, None)),
             Wire::Anthropic => Box::new(Anthropic {
                 provider: self.id.clone(),
                 capabilities: parse(route.capabilities).map_err(internal)?,
@@ -1022,23 +1272,25 @@ impl Provider {
                 !model.efforts.is_empty(),
             )),
         };
+        let mut headers = self.headers(route, opening.key);
+        headers.extend(self.session(opening.session_key));
         let endpoint = Endpoint {
             provider: self.id.clone(),
-            base_url: self.definition.base_url.clone(),
-            headers: self.headers(route, key),
+            base_url: route.base_url.to_owned(),
+            headers,
+            live_key: opening.live_key,
             client: self.client()?,
         };
-        let native = Native::new(endpoint, dialect, load_image, model.images);
+        let native = Native::new(endpoint, dialect, opening.load_image, model.images);
         Ok((Arc::new(native.clone()), Some(native)))
     }
 
     fn chat(
         &self,
         route: &Route<'_>,
-        key: Option<&str>,
-        model: &Model,
-        load_image: ImageLoader,
+        opening: Opening<'_>,
     ) -> Result<Arc<dyn LlmProvider>, ProviderProblem> {
+        let model = opening.model;
         let internal =
             |error: String| ProviderProblem::new(Reason::Internal, self.id.as_str(), error);
         let mut capabilities: ProviderCapabilities = parse(route.capabilities).map_err(internal)?;
@@ -1050,16 +1302,21 @@ impl Provider {
                 .reasoning_off_effort
                 .get_or_insert_with(|| "none".to_owned());
         }
-        let mut spec = self.spec();
-        spec.api_key = ApiKey::new(key.unwrap_or_default());
-        spec.headers.clone_from(&self.definition.headers);
+        let mut spec = self.spec(route.base_url);
+        spec.api_key = ApiKey::new(opening.key.unwrap_or_default());
+        spec.headers
+            .insert("user-agent".to_owned(), USER_AGENT.to_owned());
+        spec.headers.extend(self.session(opening.session_key));
+        for (name, value) in &self.definition.headers {
+            spec.headers.insert(name.to_lowercase(), value.clone());
+        }
         spec.capabilities = capabilities;
         spec.cache_key_field
             .clone_from(&self.definition.cache_key_field);
         spec.extra_body.clone_from(&self.definition.extra_body);
         let client = self.client()?;
         let options = ProviderOptions {
-            image_loader: Some(load_image),
+            image_loader: Some(opening.load_image),
             transport: self.definition.quirk.map(|quirk| {
                 let client = client.clone();
                 Arc::new(QuirkTransport { client, quirk }) as Arc<_>
@@ -1069,6 +1326,24 @@ impl Provider {
         let provider = OpenAiCompatProvider::with_client(spec, client, options)
             .map_err(|error| internal(error.to_string()))?;
         Ok(Arc::new(provider))
+    }
+}
+
+/// What a model is opened with.
+struct Opening<'a> {
+    key: Option<&'a str>,
+    live_key: Option<LiveKey>,
+    model: &'a Model,
+    session_key: &'a str,
+    load_image: ImageLoader,
+}
+
+impl Wire {
+    fn auth(self) -> Auth {
+        match self {
+            Self::Anthropic => Auth::XApiKey,
+            _ => Auth::Bearer,
+        }
     }
 }
 

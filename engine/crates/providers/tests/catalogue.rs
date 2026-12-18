@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use dae_providers::{Catalogue, Reason};
+use dae_providers::{Catalogue, Group, Reason};
 use serde_json::{Value, json};
 use support::*;
 use wiremock::matchers::{header, method, path};
@@ -29,29 +29,25 @@ async fn lists(server: &MockServer, at: &str, body: Value) {
         .await;
 }
 
-const EVERY_KEY: &[&str] = &[
-    "ANTHROPIC_API_KEY",
-    "OPENAI_API_KEY",
-    "OPENROUTER_API_KEY",
-    "GEMINI_API_KEY",
-    "XAI_API_KEY",
-    "DEEPSEEK_API_KEY",
-    "ZAI_API_KEY",
-    "MOONSHOT_API_KEY",
-    "DASHSCOPE_API_KEY",
-    "GROQ_API_KEY",
-];
-
 #[test]
 fn every_built_in_provider_is_whole() {
     let folder = tempfile::tempdir().unwrap();
-    let catalogue = built(json!({}), EVERY_KEY, folder.path());
+    // Every key there is, and somebody signed in.
+    let catalogue = Catalogue::with_environment(
+        &serde_json::Map::new(),
+        BTreeMap::from([("chatgpt".to_owned(), "a token".to_owned())]),
+        folder.path(),
+        Arc::new(|name| Some(format!("{name}-value"))),
+    );
+    assert_eq!(catalogue.warnings(), [] as [String; 0]);
+    let file: Value = serde_json::from_str(include_str!("../src/providers.json")).unwrap();
     let models = catalogue.models();
     let mut seen = BTreeSet::new();
     for model in &models {
         assert!(seen.insert(&model.id), "{} is there twice", model.id);
         assert!(model.max_output_tokens < model.context_window, "{model:?}");
-        assert!(model.price.is_some(), "{} has no price", model.id);
+        // The makers' own prices are kept by hand; what models.dev has no price of is free or new.
+        assert!(!model.plan || model.price.is_none(), "{model:?}");
         if let Some(effort) = &model.default_effort {
             assert!(model.efforts.contains(effort), "{model:?}");
         }
@@ -61,22 +57,31 @@ fn every_built_in_provider_is_whole() {
     let hosted: Vec<_> = catalogue
         .providers()
         .into_iter()
-        .filter(|provider| provider.env.is_some())
+        .filter(|provider| provider.group != Group::Local)
         .collect();
-    assert_eq!(hosted.len(), EVERY_KEY.len());
+    let file_has = file.as_object().unwrap().values();
+    let hosted_there = file_has.filter(|one| one.get("local").is_none()).count();
+    assert_eq!(hosted.len(), hosted_there);
     for provider in hosted {
         assert!(provider.configured, "{}", provider.id);
-        assert!(provider.key_url.unwrap().starts_with("https://"));
+        match provider.sign_in {
+            Some(_) => assert!(provider.env.is_none() && provider.key_url.is_none()),
+            None => assert!(provider.key_url.unwrap().starts_with("https://")),
+        }
         // The default and the small model must exist under the names given to them.
         let alone = built(json!({}), &[], folder.path());
         alone.set_credential(&provider.id, Some("key".into()));
         let default = alone.default_model().unwrap();
         assert_eq!(default.provider, provider.id);
         let small = alone.small_model(&default.id).unwrap();
-        let file = include_str!("../src/providers.json");
-        let file: Value = serde_json::from_str(file).unwrap();
-        let named = &file[&provider.id];
-        let full = |key: &str| format!("{}/{}", provider.id, named[key].as_str().unwrap());
+        let own = &file[&provider.id];
+        let like = own["like"]
+            .as_str()
+            .map_or(&Value::Null, |like| &file[like]);
+        let full = |key: &str| {
+            let name = own[key].as_str().or(like[key].as_str());
+            format!("{}/{}", provider.id, name.unwrap())
+        };
         assert_eq!(default.id, full("default_model"));
         assert_eq!(small.id, full("small_model"));
     }

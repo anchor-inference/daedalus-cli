@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, Once, OnceLock, Weak};
 use std::time::Instant;
 
 use async_trait::async_trait;
-use dae_extend::{Expand, Extensions, Fork, HookEvent, Skill};
+use dae_extend::{Compaction, Expand, Extensions, Fork, HookEvent, Skill};
 use dae_providers::TokenUsage;
 use protocore::contracts::types::{IMAGE_REFS_METADATA_KEY, ImageRefBlock, Message, MessageRole};
 use serde_json::{Value, json};
@@ -427,7 +427,12 @@ impl Session {
             .header
             .clone()
             .expect("a session has a header");
+        let chosen = state.transcript.compaction.clone();
+        let compaction = chosen.map(|chosen| Record::Compaction {
+            chosen: Some(chosen),
+        });
         let first = [Record::Session(header), model_record(&state.choice)];
+        let first: Vec<Record> = first.into_iter().chain(compaction).collect();
         let begun = state.journal.start().and_then(|()| {
             first
                 .iter()
@@ -535,12 +540,35 @@ impl Session {
 
     /// Whether the conversation is made smaller without being asked.
     pub fn makes_room(&self) -> bool {
-        self.extensions.config().compaction.auto != Some(false)
+        self.compaction().auto != Some(false)
     }
 
     /// The fill at which that happens.
     pub fn compact_at(&self, window: i64) -> i64 {
-        tuning::compact_at(window, self.extensions.config().compaction.at)
+        tuning::compact_at(window, self.compaction().at)
+    }
+
+    /// What the person chose for this conversation, else for all of them.
+    fn compaction(&self) -> Compaction {
+        let own = self.state.lock().unwrap().transcript.compaction.clone();
+        own.unwrap_or_else(|| self.extensions.config().compaction.clone())
+    }
+
+    /// Chooses for this conversation; `None` goes back to the configuration.
+    pub fn set_compaction(&self, chosen: Option<Compaction>) -> Result<(), Problem> {
+        if let Some(at) = chosen.as_ref().and_then(|chosen| chosen.at)
+            && !Compaction::fits(at)
+        {
+            return Err(Problem::new(
+                Reason::Invalid,
+                "the threshold is a share of the window between 0.1 and 1, or at least 20000 tokens",
+            ));
+        }
+        let mut state = self.state.lock().unwrap();
+        if state.transcript.compaction != chosen {
+            self.keep(&mut state, Record::Compaction { chosen });
+        }
+        Ok(())
     }
 
     // What the person does.

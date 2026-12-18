@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use dae_providers::{
-    Opened, Price, PromptCache, ProviderInfo, ProviderProblem, Reason, SearchReport, SearchRequest,
-    TokenUsage, Wire,
+    Group, Opened, Price, PromptCache, ProviderInfo, ProviderProblem, Reason, SearchReport,
+    SearchRequest, TokenUsage, Wire,
 };
 use futures::future::BoxFuture;
 use protocore::contracts::llm::{
@@ -77,6 +77,7 @@ impl From<ScriptedModel> for Model {
             images: model.images,
             search: model.search,
             price: model.price,
+            plan: false,
         }
     }
 }
@@ -240,6 +241,7 @@ fn models() -> Vec<Model> {
             cache_write: Some(1.25 * price),
             ..Price::default()
         }),
+        plan: false,
     };
     vec![
         model("script/claude-scripted", "Scripted", 200_000, 3.0),
@@ -303,6 +305,9 @@ impl Catalogue for Scripted {
             configured: true,
             env: None,
             key_url: None,
+            group: Group::Api,
+            sign_in: None,
+            note: None,
         }]
     }
     async fn check(&self, _: &str, _: Option<&str>) -> Result<Option<usize>, ProviderProblem> {

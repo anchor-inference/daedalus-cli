@@ -1,6 +1,8 @@
 //! How a server is written down: `.mcp.json` and `mcp_servers`, in Claude Code's format.
 
+use std::collections::BTreeSet;
 use std::fmt;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use serde_json::{Map, Value};
@@ -188,23 +190,11 @@ impl ServerConfig {
     }
 }
 
-/// The variables that hold a provider's or a search service's key: those of `providers.json`
-/// (a test holds the two lists together), and what their own programs read.
+/// The variables that hold a provider's or a search service's key: those of `providers.json`, and
+/// what their own programs read.
 fn is_credential(name: &str) -> bool {
     const KEYS: &[&str] = &[
-        "ANTHROPIC_API_KEY",
         "ANTHROPIC_AUTH_TOKEN",
-        "OPENAI_API_KEY",
-        "OPENROUTER_API_KEY",
-        "GEMINI_API_KEY",
-        "GOOGLE_API_KEY",
-        "XAI_API_KEY",
-        "DEEPSEEK_API_KEY",
-        "ZAI_API_KEY",
-        "ZHIPU_API_KEY",
-        "MOONSHOT_API_KEY",
-        "DASHSCOPE_API_KEY",
-        "GROQ_API_KEY",
         "BRAVE_API_KEY",
         "BRAVE_SEARCH_API_KEY",
         "TAVILY_API_KEY",
@@ -212,7 +202,19 @@ fn is_credential(name: &str) -> bool {
         "SERPER_API_KEY",
         "DAEDALUS_TOKEN",
     ];
-    KEYS.contains(&name) || name.starts_with("AWS_")
+    static PROVIDERS: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
+        let file = include_str!("../../../providers/src/providers.json");
+        let file: Map<String, Value> = serde_json::from_str(file).expect("checked by a test");
+        let names = file.values().map(|provider| &provider["api_key_env"]);
+        names
+            .flat_map(|names| match names {
+                Value::Array(names) => names.clone(),
+                name => vec![name.clone()],
+            })
+            .filter_map(|name| name.as_str().map(str::to_owned))
+            .collect()
+    });
+    KEYS.contains(&name) || name.starts_with("AWS_") || PROVIDERS.contains(name)
 }
 
 /// `${NAME}` and `${NAME:-default}`. A variable that is set to nothing counts as set.
@@ -343,26 +345,15 @@ mod tests {
 
     #[test]
     fn the_key_of_every_provider_is_known_for_one() {
-        let providers: Value =
-            serde_json::from_str(include_str!("../../../providers/src/providers.json")).unwrap();
-        let mut seen = 0;
-        let each = |it: &Value| {
-            it.as_array()
-                .cloned()
-                .or(it.as_object().map(|it| it.values().cloned().collect()))
-        };
-        for provider in each(&providers).unwrap() {
-            let names = match &provider["api_key_env"] {
-                Value::Array(names) => names.clone(),
-                Value::Null => continue,
-                name => vec![name.clone()],
-            };
-            for name in names {
-                assert!(is_credential(name.as_str().unwrap()), "{name}");
-                seen += 1;
-            }
+        for name in [
+            "OPENAI_API_KEY",
+            "GOOGLE_API_KEY",
+            "ZAI_PLAN_API_KEY",
+            "HF_TOKEN",
+        ] {
+            assert!(is_credential(name), "{name}");
         }
-        assert!(seen > 5);
+        assert!(!is_credential("CONTEXT7_API_KEY"));
     }
 
     #[test]

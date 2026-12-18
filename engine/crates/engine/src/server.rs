@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use dae_extend::{CommandLine, Config, Env, Extensions, Roots};
+use dae_extend::{CommandLine, Compaction, Config, Env, Extensions, Roots};
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use protocore::ports::tools::Tool;
@@ -125,6 +125,8 @@ struct Named {
     effort: Option<String>,
     #[serde(default)]
     focus: Option<String>,
+    #[serde(default)]
+    compaction: Option<Compaction>,
     #[serde(default)]
     name: String,
     #[serde(default)]
@@ -283,12 +285,20 @@ impl Server {
                 let session = self.session(&sent.session_id)?;
                 Ok(json!({"queued": session.send(sent, None)?}))
             }),
-            "turn.interrupt" | "queue.withdraw" | "session.set_model" | "session.set_guard"
-            | "session.usage" | "session.context" | "session.messages" | "session.prompts"
-            | "session.compact" | "session.rename" | "session.delete" | "job.changed" => {
-                params::<Named>(value.clone())
-                    .and_then(|asked| self.of_session(method, asked, value))
-            }
+            "turn.interrupt"
+            | "queue.withdraw"
+            | "session.set_model"
+            | "session.set_guard"
+            | "session.set_compaction"
+            | "session.usage"
+            | "session.context"
+            | "session.messages"
+            | "session.prompts"
+            | "session.compact"
+            | "session.rename"
+            | "session.delete"
+            | "job.changed" => params::<Named>(value.clone())
+                .and_then(|asked| self.of_session(method, asked, value)),
             _ => return None,
         };
         Some(answer)
@@ -318,6 +328,10 @@ impl Server {
                 return Ok(json!({"model": choice.model, "effort": choice.effort}));
             }
             "session.set_guard" => session.set_guard(asked.guard),
+            "session.set_compaction" => {
+                session.set_compaction(asked.compaction)?;
+                return Ok(session.context());
+            }
             "session.usage" => return Ok(json!(session.usage())),
             "session.context" => return Ok(session.context()),
             "session.messages" => return Ok(session.messages(asked.after)),

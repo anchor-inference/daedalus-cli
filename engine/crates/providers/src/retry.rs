@@ -23,6 +23,7 @@ use tokio::time::Instant;
 
 use crate::price::TokenUsage;
 use crate::problem::{ProviderProblem, Reason};
+use crate::responses::PLAN_USED_UP;
 use crate::wire::{Native, declined};
 
 /// How often the loop hears from a request that waits for its next attempt. Its watchdog takes
@@ -152,7 +153,8 @@ pub(crate) struct Guard {
     pub max_output_tokens: i64,
     pub efforts: Vec<String>,
     pub default_effort: Option<String>,
-    /// Whether the wire has its own way to turn thinking off, beside the effort `none`.
+    /// Whether the model can be told not to think without an effort `none`, as Claude can. Others
+    /// behind the same API refuse that, MiniMax's among them.
     pub wire_turns_thinking_off: bool,
     pub retries: Retries,
     pub callbacks: Callbacks,
@@ -214,6 +216,11 @@ impl Guard {
         let extra = &mut request.extra;
         if self.efforts.is_empty() {
             extra.remove("reasoning_effort");
+            if !self.wire_turns_thinking_off {
+                // The loop says "no thinking" of a model without levels. Some think whatever is asked,
+                // and refuse to be told otherwise; what nobody chose is left to the provider.
+                extra.remove("enable_thinking");
+            }
             return;
         }
         // Models that reason refuse a temperature or pass over it.
@@ -327,8 +334,25 @@ impl Guard {
     }
 }
 
-/// Some providers answer a wrong key as a malformed request.
+/// Some providers answer a wrong key as a malformed request, and a plan that is used up as too many
+/// requests for the moment.
 pub(crate) fn read_again(error: &mut LlmError) {
+    if error.message.contains(PLAN_USED_UP) {
+        error.retryable = false;
+        error.message = "the ChatGPT plan gives no more for now; \
+                         see https://chatgpt.com/settings/usage"
+            .to_owned();
+        if let Some(verdict) = &mut error.classified {
+            verdict.retryable = false;
+        }
+    }
+    if error.message.contains("does not yet include access") {
+        // Z.AI answers 429 for a model the plan does not have: no wait changes that.
+        error.retryable = false;
+        if let Some(verdict) = &mut error.classified {
+            verdict.retryable = false;
+        }
+    }
     if let Some(verdict) = &mut error.classified
         && verdict.reason == Failure::FormatError
         && verdict.provider_message.to_lowercase().contains("api key")

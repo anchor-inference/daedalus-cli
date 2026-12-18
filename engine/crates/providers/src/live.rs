@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::catalogue::ModelEntry;
+use crate::catalogue::{ModelEntry, Wire};
 use crate::price::{Price, PriceTier};
 
 /// How long a list is good for.
@@ -38,6 +38,8 @@ pub(crate) struct Asker {
     pub client: reqwest::Client,
     /// The API root.
     pub base_url: String,
+    /// Where the list is, where that is not `/models`.
+    pub path: Option<String>,
     pub headers: Vec<(String, String)>,
     pub local: Option<Local>,
 }
@@ -51,11 +53,10 @@ impl Asker {
                 lm_studio(&self.get(&url).await?)
             }
             Some(Local::LlamaCpp) => self.llama_cpp().await?,
-            _ => listed(
-                &self
-                    .get(&format!("{}/models?limit=1000", self.base()))
-                    .await?,
-            ),
+            _ => {
+                let path = self.path.as_deref().unwrap_or("/models?limit=1000");
+                listed(&self.get(&format!("{}{path}", self.base())).await?)
+            }
         };
         models.retain(|model| !model.id.contains("embed"));
         Ok(models)
@@ -141,9 +142,11 @@ fn supported(value: &Value) -> bool {
     value["supported"].as_bool().unwrap_or(false)
 }
 
+const LEVELS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+
 /// Orders levels from the least thinking to the most, and drops what is none.
 fn in_order(levels: Vec<String>) -> Vec<String> {
-    ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+    LEVELS
         .iter()
         .filter(|level| levels.iter().any(|have| have == *level))
         .map(|level| (*level).to_owned())
@@ -151,24 +154,77 @@ fn in_order(levels: Vec<String>) -> Vec<String> {
 }
 
 /// `GET /models` of anybody: every server adds its own fields to OpenAI's bare list of names, and
-/// no two mean different things by the same one.
+/// no two mean different things by the same one. ChatGPT's list is `models`, Together's has no name.
 fn listed(body: &Value) -> Vec<ModelEntry> {
-    rows(body, "data").filter_map(row).collect()
+    let lists = [body, &body["data"], &body["models"]];
+    let list = lists.into_iter().find_map(Value::as_array);
+    list.into_iter().flatten().filter_map(row).collect()
+}
+
+/// Whether an agent can work with the model: it writes text, calls tools and is meant to be shown.
+/// What a server does not say is taken to be so.
+fn fits(row: &Value) -> bool {
+    let has = |list: &Value, wanted: &str| {
+        let words = words(list);
+        words.is_empty() || words.iter().any(|word| word == wanted)
+    };
+    let capabilities = &row["capabilities"];
+    let told = [
+        &capabilities["tools"]["supported"],
+        &capabilities["tool_calling"],
+        &capabilities["function_calling"],
+        &row["supports_tool_calling"],
+        &row["supports_tools"],
+        &row["model_spec"]["capabilities"]["supportsFunctionCalling"],
+    ];
+    let kind = row["type"].as_str().or(row["model_type"].as_str());
+    let hosts = || rows(row, "providers");
+    told.iter().all(|says| says.as_bool() != Some(false))
+        && has(&row["supported_parameters"], "tools")
+        && has(&row["supported_features"], "tools")
+        && has(&row["architecture"]["output_modalities"], "text")
+        && has(&row["output_modalities"], "text")
+        && !words(&row["architecture"]["output_modalities"])
+            .iter()
+            .any(|kind| kind == "image")
+        && has(&row["modalities"]["output"], "text")
+        && kind.is_none_or(|kind| matches!(kind, "chat" | "language" | "text" | "llm" | "model"))
+        && row["visibility"].as_str().is_none_or(|seen| seen == "list")
+        && row["supported_endpoints"] != json!([])
+        && (hosts().next().is_none() || hosts().any(|host| host["supports_tools"] != false))
+}
+
+/// The wire a model asks to be spoken to in, where its server has several: OpenCode's list says so.
+/// `None` is a wire that is not spoken here.
+fn wire(row: &Value) -> Option<Option<Wire>> {
+    Some(match row["recommended_api"].as_str() {
+        None => None,
+        Some("chat-completions") => Some(Wire::Chat),
+        Some("responses") => Some(Wire::Responses),
+        Some("messages") => Some(Wire::Anthropic),
+        Some(_) => return None,
+    })
 }
 
 fn row(row: &Value) -> Option<ModelEntry> {
-    let id = row["id"].as_str()?;
-    let parameters = words(&row["supported_parameters"]);
-    let without_tools = !parameters.is_empty() && !parameters.iter().any(|name| name == "tools");
-    // OpenRouter's `:batch` answers in hours.
-    if without_tools || id.ends_with(":batch") || row["type"] == "embedding" {
+    let id = row["id"].as_str().or(row["slug"].as_str())?;
+    // The same model again: OpenRouter's `:batch` answers in hours, and Requesty's `@` is a region.
+    if !fits(row) || id.ends_with(":batch") || id.contains('@') {
         return None;
     }
+    let wire = wire(row)?;
     let first = |keys: &[&Value]| {
         keys.iter()
             .find_map(|value| value.as_i64())
             .filter(|n| *n > 0)
     };
+    let spec = &row["model_spec"];
+    // A router that does not say where a request goes has the window of the smallest host.
+    let hosts = rows(row, "providers").filter(|host| host["supports_tools"] != false);
+    let smallest = hosts
+        .filter_map(|host| host["context_length"].as_i64())
+        .min();
+    let smallest = json!(smallest);
     let window = first(&[
         &row["meta"]["n_ctx"],
         &row["loaded_context_length"],
@@ -176,15 +232,25 @@ fn row(row: &Value) -> Option<ModelEntry> {
         &row["context_window"],
         &row["context_length"],
         &row["max_input_tokens"],
+        &row["context_size"],
+        &row["limit"]["input"],
+        &row["limit"]["context"],
+        &row["metadata"]["context_length"],
+        &spec["availableContextTokens"],
+        &smallest,
         &row["meta"]["n_ctx_train"],
     ]);
     let output = first(&[
         &row["top_provider"]["max_completion_tokens"],
         &row["max_completion_tokens"],
         &row["max_tokens"],
+        &row["max_output_length"],
+        &row["max_output_tokens"],
+        &row["limit"]["output"],
+        &spec["maxCompletionTokens"],
     ]);
     let capabilities = &row["capabilities"];
-    let efforts = match &capabilities["effort"] {
+    let mut efforts = match &capabilities["effort"] {
         Value::Object(levels) => {
             let mut efforts: Vec<String> = levels
                 .iter()
@@ -196,8 +262,55 @@ fn row(row: &Value) -> Option<ModelEntry> {
             }
             efforts
         }
-        _ => words(&row["reasoning"]["supported_efforts"]),
+        _ => [
+            &row["reasoning"]["supported_efforts"],
+            &capabilities["reasoning"]["effort"],
+            &row["reasoning_parameters"]["efforts"],
+            &spec["capabilities"]["reasoningEffortOptions"],
+        ]
+        .into_iter()
+        .map(words)
+        .find(|levels| !levels.is_empty())
+        .unwrap_or_else(|| {
+            rows(row, "supported_reasoning_levels")
+                .chain(rows(row, "reasoning_options"))
+                .flat_map(|level| match level["effort"].as_str() {
+                    Some(effort) => vec![effort.to_owned()],
+                    None => words(&level["values"]),
+                })
+                .collect()
+        }),
     };
+    let reasoning = &row["reasoning"];
+    if let Some(mandatory) = reasoning["mandatory"].as_bool() {
+        // OpenRouter's words: `null` is every level there is, and a model without the field can only
+        // be switched on and off, where any level is on.
+        match reasoning.get("supported_efforts") {
+            Some(Value::Null) => efforts.extend(LEVELS[1..].iter().map(|l| (*l).to_owned())),
+            None if !mandatory => efforts.push("high".to_owned()),
+            _ => {}
+        }
+        if mandatory {
+            efforts.retain(|effort| effort != "none");
+        } else if !efforts.is_empty() {
+            efforts.push("none".to_owned());
+        }
+    }
+    let efforts = in_order(efforts);
+    let default_effort = row["reasoning"]["default_effort"]
+        .as_str()
+        .or(row["default_reasoning_level"].as_str())
+        .or(spec["capabilities"]["defaultReasoningEffort"].as_str())
+        .or((reasoning["default_enabled"] == false).then_some("none"))
+        .or((reasoning.is_object() && efforts.len() == 2 && efforts[0] == "none").then_some("high"))
+        .filter(|effort| efforts.iter().any(|level| level == effort))
+        .map(str::to_owned);
+    let inputs = [
+        &row["architecture"]["input_modalities"],
+        &row["input_modalities"],
+        &row["modalities"]["input"],
+    ];
+
     Some(ModelEntry {
         id: id.to_owned(),
         label: ["display_name", "name"]
@@ -205,22 +318,61 @@ fn row(row: &Value) -> Option<ModelEntry> {
             .find_map(|key| row[*key].as_str())
             .map(str::to_owned),
         context_window: window,
-        max_output_tokens: output.map(|tokens| tokens.min(LONGEST_REPLY)),
-        efforts: in_order(efforts),
-        default_effort: row["reasoning"]["default_effort"]
-            .as_str()
-            .map(str::to_owned),
+        // A limit as long as the window is the server's way to say that there is none.
+        max_output_tokens: output
+            .map(|tokens| tokens.min(LONGEST_REPLY))
+            .filter(|tokens| window.is_none_or(|window| *tokens < window)),
+        efforts,
+        default_effort,
         images: supported(&capabilities["image_input"])
-            || words(&row["architecture"]["input_modalities"])
-                .iter()
-                .any(|kind| kind == "image"),
-        price: price(&row["pricing"]),
+            || row["supports_vision"] == true
+            || spec["capabilities"]["supportsVision"] == true
+            || inputs
+                .into_iter()
+                .flat_map(words)
+                .any(|kind| kind.starts_with("image")),
+        price: price(row),
+        wire,
     })
 }
 
+/// The price a list tells, in the ways whose unit is certain.
+fn price(row: &Value) -> Option<Price> {
+    let text = &row["cost"]["text"];
+    if let (Some(input), Some(output)) = (
+        text["input"]["price"].as_f64(),
+        text["output"]["price"].as_f64(),
+    ) {
+        // OpenCode's, for a million tokens.
+        let cache = &text["input"]["cache"];
+        return Some(Price {
+            input,
+            output,
+            cache_read: cache["read"].as_f64(),
+            cache_write: cache["write"].as_f64(),
+            ..Price::default()
+        });
+    }
+    let dollars = |key: &str| {
+        let one = row[key].as_f64()?;
+        (one >= 0.0).then(|| (one * 1e12).round() / 1e6)
+    };
+    if let (Some(input), Some(output)) = (dollars("input_price"), dollars("output_price")) {
+        // Requesty's, for one.
+        return Some(Price {
+            input,
+            output,
+            cache_read: dollars("cached_price"),
+            cache_write: dollars("caching_price"),
+            ..Price::default()
+        });
+    }
+    prices(&row["pricing"])
+}
+
 /// OpenRouter's prices: dollars for one token, as text, and `-1` where it depends on the model a
-/// router picks.
-fn price(pricing: &Value) -> Option<Price> {
+/// router picks. Vercel has other names for two of them.
+fn prices(pricing: &Value) -> Option<Price> {
     let dollars = |value: &Value| {
         let one: f64 = value.as_str()?.parse().ok()?;
         // Back to the round number the provider set: 0.0000002 is not 0.2 in binary.
@@ -228,8 +380,8 @@ fn price(pricing: &Value) -> Option<Price> {
     };
     let of = |prices: &Value| {
         Some(Price {
-            input: dollars(&prices["prompt"])?,
-            output: dollars(&prices["completion"])?,
+            input: dollars(&prices["prompt"]).or_else(|| dollars(&prices["input"]))?,
+            output: dollars(&prices["completion"]).or_else(|| dollars(&prices["output"]))?,
             cache_read: dollars(&prices["input_cache_read"]),
             cache_write: dollars(&prices["input_cache_write"]),
             cache_write_long: dollars(&prices["input_cache_write_1h"]),

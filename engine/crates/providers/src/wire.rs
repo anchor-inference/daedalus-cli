@@ -39,6 +39,9 @@ const REFUSAL_LIMIT: usize = 64 << 10;
 /// How long a body is still read after the reply ended, so that its connection can be used again.
 const DRAIN: Duration = Duration::from_secs(2);
 
+/// Gives the key of the moment.
+pub(crate) type LiveKey = Arc<dyn Fn() -> Option<String> + Send + Sync>;
+
 /// Where requests go and what they carry besides the dialect's own.
 #[derive(Clone)]
 pub(crate) struct Endpoint {
@@ -48,6 +51,8 @@ pub(crate) struct Endpoint {
     pub base_url: String,
     /// Credentials and the provider's extra headers.
     pub headers: Vec<(String, String)>,
+    /// Where the bearer token is read before each request, for one that is soon another.
+    pub live_key: Option<LiveKey>,
     pub client: reqwest::Client,
 }
 
@@ -370,6 +375,10 @@ impl Inner {
         let mut headers = vec![("content-type".to_owned(), "application/json".to_owned())];
         headers.extend(self.dialect.headers(body));
         headers.extend(self.endpoint.headers.iter().cloned());
+        if let Some(key) = self.endpoint.live_key.as_ref().and_then(|key| key()) {
+            headers.retain(|(name, _)| name != "authorization");
+            headers.push(("authorization".to_owned(), format!("Bearer {key}")));
+        }
         let headers =
             request_header_map(&headers).map_err(|error| llm_port_error(&invalid(name, &error)))?;
         let url = format!(

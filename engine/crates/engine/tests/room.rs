@@ -141,3 +141,36 @@ fn a_result_of_any_size_is_cut_and_kept_in_a_file() {
     assert_eq!(std::fs::read_to_string(path).unwrap().len(), 60_008);
     client.event("turn.ended");
 }
+
+#[test]
+fn the_person_says_when_a_conversation_is_summed_up() {
+    let (dir, mut client, id) = run(json!({"replies": {"main": [{"text": "Hi."}]}}));
+    let context = client.ask("session.context", json!({"session_id": id}));
+    let window = context["window"].as_i64().unwrap();
+    let usual = context["compact_at"].clone();
+    let mut set = |compaction: Value| {
+        let asked = json!({"session_id": id, "compaction": compaction});
+        client.try_ask("session.set_compaction", asked)
+    };
+    assert_eq!(
+        set(json!({"at": 0.5})).unwrap()["compact_at"],
+        json!(window / 2)
+    );
+    assert_eq!(set(json!({"at": 60_000})).unwrap()["compact_at"], 60_000);
+    // More than the model has is what the model has.
+    assert_eq!(set(json!({"at": 9_000_000})).unwrap()["compact_at"], usual);
+    assert_eq!(
+        set(json!({"auto": false})).unwrap()["compact_at"],
+        json!(window)
+    );
+    assert!(set(json!({"at": 100})).is_err());
+    assert_eq!(set(Value::Null).unwrap()["compact_at"], usual);
+    set(json!({"at": 60_000})).unwrap();
+
+    client.turn(&id, "Hi");
+    client.end();
+    let mut client = Client::start(dir.path(), json!({"replies": {}}));
+    client.open(json!({"resume": id}));
+    let context = client.ask("session.context", json!({"session_id": id}));
+    assert_eq!(context["compact_at"], 60_000);
+}

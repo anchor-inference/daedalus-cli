@@ -26,6 +26,8 @@ use crate::wire::{
 };
 
 const REPLAY_FORMAT: &str = "openai.responses";
+/// ChatGPT's word for a plan that gives no more for now.
+pub(crate) const PLAN_USED_UP: &str = "subscription_sharing_usage_limit_exceeded";
 /// The API refuses a smaller limit.
 const LEAST_OUTPUT: i64 = 16;
 
@@ -39,6 +41,10 @@ pub(crate) struct ResponsesCapabilities {
     pub summary: bool,
     /// Whether `tool_choice` may name a function.
     pub forced_tool_choice: bool,
+    /// Whether a request may say how long the reply can be.
+    pub output_limit: bool,
+    /// Functions are taken only in a group with a name, which calls then carry.
+    pub tool_namespace: Option<String>,
 }
 
 impl Default for ResponsesCapabilities {
@@ -47,6 +53,8 @@ impl Default for ResponsesCapabilities {
             system_role: "developer".to_owned(),
             summary: true,
             forced_tool_choice: true,
+            output_limit: true,
+            tool_namespace: None,
         }
     }
 }
@@ -59,6 +67,8 @@ pub(crate) struct Responses {
     /// OpenAI shows reasoning only to organisations it has verified, and refuses the whole request
     /// of any other. Learnt from the first refusal.
     summary_refused: AtomicBool,
+    /// Not every server that has the model takes marks for its cache.
+    breakpoint_refused: AtomicBool,
 }
 
 impl Responses {
@@ -68,11 +78,13 @@ impl Responses {
             capabilities,
             reasons,
             summary_refused: AtomicBool::new(false),
+            breakpoint_refused: AtomicBool::new(false),
         }
     }
 
     fn input(&self, request: &LLMRequest, images: &Images) -> Vec<Value> {
-        let marks = takes_breakpoints(&request.model);
+        let marks =
+            takes_breakpoints(&request.model) && !self.breakpoint_refused.load(Ordering::Relaxed);
         let stable = request
             .messages
             .len()
@@ -101,6 +113,13 @@ impl Responses {
         if marks && stable_items < items.len() {
             mark_last(&mut items[..stable_items]);
         }
+        if let Some(namespace) = &self.capabilities.tool_namespace {
+            for item in &mut items {
+                if item["type"] == "function_call" {
+                    item["namespace"] = json!(namespace);
+                }
+            }
+        }
         items
     }
 }
@@ -121,10 +140,12 @@ impl Dialect for Responses {
         body.insert("input".into(), Value::Array(self.input(request, images)));
         body.insert("stream".into(), json!(true));
         body.insert("store".into(), json!(false));
-        body.insert(
-            "max_output_tokens".into(),
-            json!(request.max_tokens.max(LEAST_OUTPUT)),
-        );
+        if self.capabilities.output_limit {
+            body.insert(
+                "max_output_tokens".into(),
+                json!(request.max_tokens.max(LEAST_OUTPUT)),
+            );
+        }
         if self.reasons {
             body.insert("include".into(), json!(["reasoning.encrypted_content"]));
             let mut reasoning = Map::new();
@@ -159,6 +180,15 @@ impl Dialect for Responses {
                 })
             })
             .collect();
+        let tools = match &self.capabilities.tool_namespace {
+            Some(name) if !tools.is_empty() => vec![json!({
+                "type": "namespace",
+                "name": name,
+                "description": "Everything this agent can do on the machine it runs on.",
+                "tools": tools,
+            })],
+            _ => tools,
+        };
         if !tools.is_empty() {
             body.insert("tools".into(), Value::Array(tools));
             body.insert("parallel_tool_calls".into(), json!(true));
@@ -196,6 +226,10 @@ impl Dialect for Responses {
     }
 
     fn relent(&self, body: &mut Map<String, Value>, refusal: &str) -> bool {
+        if refusal.contains("prompt_cache_breakpoint") {
+            self.breakpoint_refused.store(true, Ordering::Relaxed);
+            return body.get_mut("input").is_some_and(unmark);
+        }
         if !refusal.contains("reasoning.summary") {
             return false;
         }
@@ -238,6 +272,20 @@ fn mark_last(items: &mut [Value]) {
             return;
         }
     }
+}
+
+/// Takes the marks of [`mark_last`] away, and tells whether there were any.
+fn unmark(items: &mut Value) -> bool {
+    let mut any = false;
+    for item in items.as_array_mut().into_iter().flatten() {
+        for key in ["output", "content"] {
+            let parts = item.get_mut(key).and_then(Value::as_array_mut);
+            for part in parts.into_iter().flatten().filter_map(Value::as_object_mut) {
+                any |= part.remove("prompt_cache_breakpoint").is_some();
+            }
+        }
+    }
+    any
 }
 
 fn user_items(message: &Message, images: &Images, marks: bool) -> Vec<Value> {
@@ -519,8 +567,12 @@ impl Reader for ResponseReader {
 fn reported(error: Value) -> StreamError {
     let code = error["code"].as_str().unwrap_or_default();
     let status = match code {
-        "rate_limit_exceeded" | "slow_down" => 429,
-        "server_is_overloaded" => 503,
+        "rate_limit_exceeded" | "slow_down" | PLAN_USED_UP => 429,
+        "server_is_overloaded"
+        | "subscription_sharing_usage_unavailable"
+        | "subscription_sharing_user_unavailable" => 503,
+        "subscription_sharing_user_not_eligible" => 403,
+        "subscription_sharing_invalid_user" => 401,
         "model_not_found" => 404,
         "" | "server_error" | "internal_error" => 500,
         _ => 400,

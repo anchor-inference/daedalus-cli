@@ -94,10 +94,13 @@ pub const REFRESH_PAUSE_SHARE: f64 = 1.0 / 30.0;
 /// …and given up after this one (half a minute).
 pub const REFRESH_PATIENCE_SHARE: f64 = 0.1;
 
-/// The fill at which the conversation is made smaller; `share` is the person's own choice.
-pub fn compact_at(window: i64, share: Option<f64>) -> i64 {
-    if let Some(share) = share {
-        return (window as f64 * share) as i64;
+/// The fill at which the conversation is made smaller; `at` is the person's own choice, a share of the
+/// window or a number of tokens. A number is kept for every model, and may be more than this one has.
+pub fn compact_at(window: i64, at: Option<f64>) -> i64 {
+    match at {
+        Some(share) if share <= 1.0 => return (window as f64 * share) as i64,
+        Some(tokens) => return (tokens as i64).min(compact_at(window, None)),
+        None => {}
     }
     let free = ((window as f64 * FREE_SHARE) as i64)
         .max(FREE_AT_LEAST)

@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use dae_extend::Compaction;
 use protocore::contracts::types::{
     ContentBlock, Message, MessageRole, TextBlock, ToolResultBlock, ToolUseBlock,
 };
@@ -105,6 +106,10 @@ pub enum Record {
         model: String,
         effort: Option<String>,
     },
+    /// When the conversation is to be summed up by itself, or `None` for the configuration's word.
+    Compaction {
+        chosen: Option<Compaction>,
+    },
     Spent(Spent),
     /// How long a turn took.
     Worked {
@@ -140,6 +145,7 @@ pub struct Transcript {
     pub title: String,
     pub model: String,
     pub effort: Option<String>,
+    pub compaction: Option<Compaction>,
     pub usage: Usage,
     /// Messages ever added: names them on the screen.
     count: u64,
@@ -200,6 +206,7 @@ impl Transcript {
                 self.model.clone_from(model);
                 self.effort.clone_from(effort);
             }
+            Record::Compaction { chosen } => self.compaction.clone_from(chosen),
             Record::Spent(spent) => self.usage.add(spent),
             Record::Worked { ms } => self.usage.duration_ms += ms,
             Record::Todos { items } => self.todos.clone_from(items),
