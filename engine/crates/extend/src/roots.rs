@@ -197,6 +197,16 @@ impl Reader {
         Self { fence }
     }
 
+    /// The reader for what turns up while the agent works: it may have written the file itself a
+    /// moment ago, and an import in it must not reach what the agent has to ask for. So the project
+    /// has a fence here even when it is trusted, and only a text is imported.
+    pub(crate) fn while_working(&self, project_root: &Path) -> Self {
+        match self.fence {
+            Some(_) => self.clone(),
+            None => Self::new(project_root, false),
+        }
+    }
+
     /// The text of a file and its real path, which is what tells one file under two names.
     pub(crate) fn read(&self, path: &Path, scope: Scope) -> Result<(String, PathBuf), Unread> {
         let real = path.canonicalize().map_err(|_| Unread::Missing)?;
@@ -205,7 +215,9 @@ impl Reader {
             && !real.starts_with(fence)
         {
             return Err(Unread::Refused(
-                "lies outside this folder, which is not trusted: not read".to_owned(),
+                "lies outside this folder: it is not read when the folder is not trusted, nor when \
+                 it turns up in the middle of a session"
+                    .to_owned(),
             ));
         }
         let facts = real

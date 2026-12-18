@@ -104,7 +104,11 @@ impl WebFetch {
             true => format!("Read {url}, an address inside your own network"),
             false => format!("Read {url}"),
         };
-        call.permit(&*self.host, "WebFetch", input, !inside, title)
+        // The rules about hosts are held against the address that will be asked for. What the model
+        // wrote may leave out the scheme or bend it, and another parser reads another host in it.
+        let mut input = input.clone();
+        input.insert("url".to_owned(), Value::String(url.to_string()));
+        call.permit(&*self.host, "WebFetch", &input, !inside, title)
             .await
             .map_err(Stop::Refused)?;
         let page = match self.kept(&url) {

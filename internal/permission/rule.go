@@ -219,8 +219,7 @@ func (r Rule) matchesInput(tool string, input map[string]any) bool {
 		return ""
 	}
 	if domain, ok := strings.CutPrefix(r.spec, "domain:"); ok && class(tool) == "WebFetch" {
-		u, err := url.Parse(text("url"))
-		return err == nil && wildcard(strings.ToLower(domain)).MatchString(strings.ToLower(u.Hostname()))
+		return wildcard(strings.ToLower(domain)).MatchString(hostOf(text("url")))
 	}
 	if name, value, ok := strings.Cut(r.spec, ":"); ok {
 		if s, has := input[name].(string); has {
@@ -361,5 +360,6 @@ func hostOf(raw string) string {
 	if err != nil {
 		return ""
 	}
-	return strings.ToLower(u.Hostname())
+	// With a dot at its end it is the same host.
+	return strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 }
