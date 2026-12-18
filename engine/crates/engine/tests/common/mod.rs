@@ -70,8 +70,15 @@ impl Client {
 
     fn begin(dir: &Path, arguments: &[&OsStr], config: &Value, credentials: &Value) -> Self {
         std::fs::write(dir.join("config.json"), config.to_string()).unwrap();
+        // The hooks, skills and keys of whoever runs the tests stay out of them.
+        let home = dir.join("home");
+        std::fs::create_dir_all(&home).unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_dae-engine"))
             .args(arguments)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", home)
+            .env("SHELL", "/bin/sh")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()

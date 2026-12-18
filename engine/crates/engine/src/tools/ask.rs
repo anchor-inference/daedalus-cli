@@ -58,11 +58,12 @@ impl Hand for AskUser {
             question.entry("multi").or_insert_with(|| json!(false));
         }
         let params = json!({
-            "session_id": call.session.id,
+            "session_id": call.agent.session.id,
             "call_id": call.id,
             "questions": questions,
         });
         match call
+            .agent
             .session
             .engine
             .peer

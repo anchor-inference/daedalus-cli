@@ -31,6 +31,7 @@ use crate::compact;
 use crate::host;
 use crate::models::{self, Counted, Model, Opened};
 use crate::protocol::{Problem, now_ms};
+use crate::tools::dispatch;
 use crate::tools::{self, Call, Hand, Outcome, call_tool, form};
 use crate::trace::Trace;
 use crate::transcript::{INTERRUPTED, interrupted, result_message, unanswered};
@@ -53,6 +54,8 @@ pub enum Cut {
     Summary(String),
     /// No further request may be made.
     Limit,
+    /// A hook ended the turn.
+    Halt,
     Fault(LlmError),
 }
 
@@ -110,10 +113,13 @@ impl Leg {
     }
 
     fn gate(&self, request: &LLMRequest) -> Option<Cut> {
+        if self.agent.halted.get().is_some() {
+            return Some(Cut::Halt);
+        }
         if let Some(cut) = self.agent.stage.waiting() {
             return Some(cut);
         }
-        if self.agent.stage.choice() != self.choice {
+        if self.agent.choice() != self.choice {
             return Some(Cut::Place);
         }
         let memory = self.agent.memory.lock().unwrap();
@@ -123,8 +129,11 @@ impl Leg {
             .filter(|m| m.role != MessageRole::System);
         let history: Vec<_> = history.cloned().collect();
         let used = weight::used(&memory, &self.agent.system, &request.tools, &history);
+        if !self.agent.session.makes_room() {
+            return None;
+        }
         let window = self.model.context_window;
-        let full = used > tuning::compact_at(window);
+        let full = used > self.agent.session.compact_at(window);
         let half = used > (window as f64 * tuning::EVICT_ABOVE_SHARE) as i64;
         let room = full || half && compact::evictable(&history, window).is_some();
         (room && !memory.roomy).then_some(Cut::Room)
@@ -323,8 +332,7 @@ fn engine(leg: &Arc<Leg>, opened: Opened, choice: &Choice) -> Result<QueryEngine
         inner: opened.llm,
         leg: Arc::clone(leg),
     });
-    let hooks = agent.session.extensions.hooks();
-    let ports = host::ports(meter, registry.clone(), hooks);
+    let ports = host::ports(meter, registry.clone());
     let mut config = QueryEngineConfig::new(
         &agent.run_id,
         "local",
@@ -348,7 +356,7 @@ fn engine(leg: &Arc<Leg>, opened: Opened, choice: &Choice) -> Result<QueryEngine
     });
     let (scope, _events) = NativeDrive::open();
     let cx = engine.call_cx(scope, DriveId::next());
-    for hand in agent.toolbox.offered(models::family(&opened.model.id)) {
+    for hand in agent.toolbox.offered(&opened.model) {
         let tool = LegTool {
             hand: Arc::clone(hand),
             leg: Arc::clone(leg),
@@ -367,38 +375,63 @@ struct LegTool {
 }
 
 impl LegTool {
-    async fn run(&self, call: Call, agent: &Agent) -> Outcome {
+    /// Run `hand` with the hooks around it. Gives back the arguments as they were run.
+    async fn run(&self, hand: &Arc<dyn Hand>, mut call: Call) -> (Outcome, Map<String, Value>) {
+        let agent = Arc::clone(&self.leg.agent);
+        let halt = &self.leg.halt;
+        let stopped = || Outcome::error(*self.leg.halted.get().unwrap_or(&INTERRUPTED));
         if agent.stage.closing() {
-            return Outcome::error("Not run: the limit is reached and only your answer is wanted.");
+            let text = "Not run: the limit is reached and only your answer is wanted.";
+            return (Outcome::error(text), call.input);
         }
-        let (id, limit) = (call.id.clone(), self.hand.ceiling());
-        let input = Value::Object(call.input.clone());
-        let repeats = agent
-            .memory
-            .lock()
-            .unwrap()
-            .repeats(format!("{} {input}", self.hand.definition().name));
-        let mut outcome = tokio::select! {
+        let (id, limit) = (call.id.clone(), hand.ceiling());
+        let repeats = agent.memory.lock().unwrap().repeats(format!(
+            "{} {}",
+            hand.definition().name,
+            Value::Object(call.input.clone())
+        ));
+        let before = tokio::select! {
             biased;
-            () = self.leg.halt.cancelled() => {
-                Outcome::error(*self.leg.halted.get().unwrap_or(&INTERRUPTED))
-            }
-            outcome = self.hand.call(call) => outcome,
+            () = halt.cancelled() => Err(Box::new(stopped())),
+            before = dispatch::before(hand, &mut call) => before,
         };
+        let ended = dispatch::Ended::of(&call);
+        let mut notes = match before {
+            Ok(notes) => notes,
+            Err(refused) => return (*refused, call.input),
+        };
+        let began = Instant::now();
+        let (mut outcome, whole) = tokio::select! {
+            biased;
+            () = halt.cancelled() => (stopped(), false),
+            outcome = hand.call(call) => (outcome, true),
+        };
+        let input = Value::Object(ended.input().clone());
         agent
             .check
             .lock()
             .unwrap()
             .observe(&input, outcome.meta.as_ref());
+        if whole {
+            let took = began.elapsed().as_millis() as u64;
+            // What the tool did is done, whatever becomes of the hooks that are told of it.
+            let mut told = outcome.clone();
+            tokio::select! {
+                biased;
+                () = halt.cancelled() => {}
+                () = dispatch::after(hand, &ended, &mut told, took, &mut notes) => outcome = told,
+            }
+        }
         let dir = agent.session.outputs();
         outcome.text = tools::cut(outcome.text, limit, dir.as_deref(), &id);
         if tuning::REPEAT_REMINDERS.contains(&repeats) {
             let nth = if repeats == 3 { "rd" } else { "th" };
-            outcome.text.push_str(&format!(
-                "\n\n<note>This is the same call for the {repeats}{nth} time in a row. If the result is not what you need, do something else.</note>"
+            notes.push(format!(
+                "This is the same call for the {repeats}{nth} time in a row. If the result is not what you need, do something else."
             ));
         }
-        outcome
+        dispatch::noted(&mut outcome, &notes);
+        (outcome, ended.input().clone())
     }
 }
 
@@ -451,18 +484,32 @@ impl Tool for LegTool {
             leg.sync();
             let _running = Running::new(&leg.running);
             let definition = self.hand.definition();
-            let corrected = form::correct(&definition.parameters.properties, &mut input);
-            let (name, shown) = call_tool::shown(&definition.name, &input);
+            let mut corrected = form::correct(&definition.parameters.properties, &mut input);
+            let (mut name, shown) = call_tool::shown(&definition.name, &input);
             let began = Instant::now();
-            let call = Call {
-                id: id.clone(),
-                input,
-                session: Arc::clone(&agent.session),
-                parent: agent.stage.parent().map(str::to_owned),
-                cx,
-                context,
+            let reached = match definition.name.as_str() {
+                call_tool::NAME => call_tool::reach(agent, &mut input),
+                _ => Ok(Arc::clone(&self.hand)),
             };
-            let outcome = self.run(call, agent).await;
+            let (outcome, shown) = match reached {
+                Err(answer) => (*answer, shown),
+                Ok(hand) => {
+                    name.clone_from(&hand.definition().name);
+                    let call = Call {
+                        id: id.clone(),
+                        input,
+                        agent: Arc::clone(agent),
+                        cx,
+                        context,
+                        hook: None,
+                        granted: Vec::new(),
+                    };
+                    let (outcome, input) = self.run(&hand, call).await;
+                    let ran = Value::Object(input);
+                    corrected |= ran != shown;
+                    (outcome, ran)
+                }
+            };
             agent.stage.finished(Finished {
                 id: &id,
                 name: &name,

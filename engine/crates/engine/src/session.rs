@@ -2,23 +2,26 @@
 //! session file, and the events the client draws from.
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, Once, OnceLock, Weak};
 use std::time::Instant;
 
 use async_trait::async_trait;
+use dae_extend::{Expand, Extensions, Fork, HookEvent, Skill};
 use protocore::contracts::types::{IMAGE_REFS_METADATA_KEY, ImageRefBlock, Message, MessageRole};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
-use crate::agent::{Agent, Choice, End, Finished, Memory, Stage};
+use crate::agent::{Agent, Brought, Choice, End, Finished, Memory, Stage};
 use crate::check::Check;
 use crate::compact;
-use crate::extensions::Extensions;
 use crate::journal::Journal;
 use crate::leg::Cut;
+use crate::lender::Lender;
 use crate::limits::Limits;
+use crate::models::Catalogue;
 use crate::prompt::{self, SystemPrompt};
 use crate::protocol::{
     Attachment, Event, Image, OpenParams, Problem, Reason, SendMode, SendParams, SessionInfo, Todo,
@@ -28,7 +31,7 @@ use crate::server::Engine;
 use crate::side;
 use crate::tools::ask::AskUser;
 use crate::tools::call_tool::CallTool;
-use crate::tools::task::Task;
+use crate::tools::task::{self, Task};
 use crate::tools::todo::{self, TodoWrite};
 use crate::tools::{ExtensionTool, Hand, Toolbox};
 use crate::transcript::{
@@ -41,7 +44,7 @@ use crate::weight;
 use crate::{host, models};
 
 /// A message of the person on its way to the model.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 struct Queued {
     id: String,
     client_id: String,
@@ -50,12 +53,26 @@ struct Queued {
     images: Vec<Image>,
     context: Vec<Attachment>,
     mode: SendMode,
+    /// What it was expanded from.
+    skill: Option<Skill>,
+    /// The hooks were asked about it: it may go into the conversation.
+    heard: bool,
+    /// What they added to it.
+    added: Vec<String>,
+}
+
+/// What a prompt was made of when the person typed a command.
+pub struct Typed {
+    pub line: String,
+    pub skill: Option<Skill>,
 }
 
 /// A fact for the model that nobody typed, and the event that says it was told.
 struct Note {
     text: String,
     event: Option<(&'static str, Value)>,
+    /// Worth a turn of its own when nothing runs.
+    wakes: bool,
 }
 
 /// The reply that is being written.
@@ -74,6 +91,10 @@ struct State {
     first: Option<Queued>,
     queue: VecDeque<Queued>,
     notes: Vec<Note>,
+    /// The prompt that was read last.
+    prompt_id: Option<String>,
+    /// What the skills in use bring to the running turn.
+    brought: Arc<Mutex<Brought>>,
     live: Option<Live>,
     /// Replies thrown away, so that the next attempt has a name of its own.
     discarded: usize,
@@ -97,24 +118,42 @@ pub struct Session {
     pub id: String,
     pub cwd: String,
     pub engine: Arc<Engine>,
-    pub extensions: Arc<dyn Extensions>,
+    /// The models of this session: the folder's configuration may name providers of its own.
+    pub catalogue: Arc<dyn Catalogue>,
+    pub extensions: Arc<Extensions>,
+    /// The tools of the extensions, those of MCP servers among them.
+    offered: Arc<dae_extend::Toolbox>,
+    pub lender: Arc<Lender>,
     pub environment: String,
     asked: OpenParams,
     headless: bool,
     ephemeral: bool,
     system: SystemPrompt,
-    toolbox: Toolbox,
+    /// The client's tools and the engine's own: the list without the extensions'.
+    hands: Vec<Arc<dyn Hand>>,
+    toolbox: Mutex<Toolbox>,
+    /// The list is settled before the first request and holds still from then on.
+    settled: Once,
     memory: Arc<Mutex<Memory>>,
     state: Mutex<State>,
     seq: Mutex<u64>,
     closed: CancellationToken,
+    /// The hooks of the beginning have run: what they say belongs before the first prompt.
+    begun: CancellationToken,
+    /// The hooks of the end have run.
+    left: AtomicBool,
     /// A background helper came to its end.
     returned: Notify,
     me: Weak<Session>,
 }
 
 impl Session {
-    pub async fn open(engine: Arc<Engine>, params: OpenParams) -> Result<Arc<Self>, Problem> {
+    /// `cleared` says that it takes the place of one the person put away.
+    pub async fn open(
+        engine: Arc<Engine>,
+        params: OpenParams,
+        cleared: bool,
+    ) -> Result<Arc<Self>, Problem> {
         let from = match (&params.resume, params.continue_last) {
             (Some(id), _) => Some(id.clone()),
             (None, true) => {
@@ -131,9 +170,26 @@ impl Session {
             }
             from => from,
         };
-        let extensions = engine.extensions(&params).await;
-        let hands = Toolbox::client(params.tools.clone())?;
-        let toolbox = toolbox(hands, extensions.as_ref(), params.headless)?;
+        let extensions = engine.extensions(&params);
+        let config = extensions.config();
+        let catalogue = engine.catalogue_for(&config.providers);
+        let lender = Arc::<Lender>::default();
+        let offered = extensions.toolbox(lender.clone());
+        let mut hands = Toolbox::client(params.tools.clone())?;
+        hands.push(Arc::new(TodoWrite::new()));
+        if !params.headless {
+            hands.push(Arc::new(AskUser::new()));
+        }
+        hands.push(Arc::new(Task::new(&extensions.agents())));
+        let reaches = !extensions.mcp().list().is_empty() || engine.has_scripted_tools();
+        if reaches {
+            hands.push(Arc::new(CallTool::new()));
+        }
+        let source = match (&from, cleared) {
+            (_, true) => "clear",
+            (Some(_), _) => "resume",
+            (None, _) => "startup",
+        };
 
         let (journal, transcript) = match from {
             Some(id) => Journal::resume(&engine.data_dir, &id)?,
@@ -155,25 +211,23 @@ impl Session {
         let header = transcript.header.clone().expect("a session has a header");
         let find = || {
             let before = Some(transcript.model.as_str()).filter(|id| !id.is_empty());
-            let before = before.and_then(|id| engine.catalogue.model(id));
-            match params.model.as_ref().or(engine.config.model.as_ref()) {
+            let before = before.and_then(|id| catalogue.model(id));
+            match params.model.as_ref().or(config.model.as_ref()) {
                 Some(id) if params.model.is_some() || before.is_none() => {
-                    engine.catalogue.model(id).ok_or_else(|| {
+                    catalogue.model(id).ok_or_else(|| {
                         let message = format!("there is no model {id}");
                         Problem::new(Reason::UnknownModel, message)
                     })
                 }
-                _ => before
-                    .or_else(|| engine.catalogue.default_model())
-                    .ok_or_else(|| {
-                        Problem::new(Reason::Unauthorized, "no model provider is configured yet")
-                    }),
+                _ => before.or_else(|| catalogue.default_model()).ok_or_else(|| {
+                    Problem::new(Reason::Unauthorized, "no model provider is configured yet")
+                }),
             }
         };
         let mut described = find();
         if described.is_err() {
             // It may be one only the provider itself knows of, a local server above all.
-            models::refresh(&engine.catalogue).await;
+            models::refresh(&catalogue).await;
             described = find();
         }
         let described = described?;
@@ -184,8 +238,7 @@ impl Session {
         });
         let effort = effort
             .or_else(|| {
-                engine
-                    .config
+                config
                     .effort
                     .clone()
                     .filter(|e| described.efforts.contains(e))
@@ -195,9 +248,10 @@ impl Session {
         let append = params.append_system_prompt.as_deref();
         let system = SystemPrompt::main(
             &header.environment,
-            extensions.as_ref(),
+            &extensions,
             append,
             params.headless,
+            reaches,
         );
         let said = transcript.history.iter();
         let said = said.filter(|message| message.role == MessageRole::User);
@@ -212,13 +266,18 @@ impl Session {
         let session = Arc::new_cyclic(|me| Self {
             id: header.id.clone(),
             cwd: header.cwd.clone(),
+            catalogue,
             extensions,
+            offered,
+            lender,
             environment: header.environment.clone(),
             headless: params.headless,
             ephemeral: params.ephemeral,
             asked: params.clone(),
             system,
-            toolbox,
+            hands,
+            toolbox: Mutex::default(),
+            settled: Once::new(),
             memory: Arc::default(),
             state: Mutex::new(State {
                 transcript,
@@ -227,6 +286,8 @@ impl Session {
                 first: None,
                 queue: VecDeque::new(),
                 notes: Vec::new(),
+                prompt_id: None,
+                brought: Arc::default(),
                 live: None,
                 discarded: 0,
                 finished: HashSet::new(),
@@ -243,10 +304,14 @@ impl Session {
             }),
             seq: Mutex::default(),
             closed: CancellationToken::new(),
+            begun: CancellationToken::new(),
+            left: AtomicBool::new(false),
             returned: Notify::new(),
             me: me.clone(),
             engine,
         });
+        session.lender.belongs_to(session.me.clone());
+        *session.toolbox.lock().unwrap() = session.list_tools();
         {
             let mut state = session.state.lock().unwrap();
             if changed {
@@ -263,7 +328,54 @@ impl Session {
                 session.keep(&mut state, record);
             }
         }
+        session.set_out(source);
         Ok(session)
+    }
+
+    /// Start what the person and the project configured: nothing waits for it but the first prompt,
+    /// and that only for the hooks.
+    fn set_out(&self, source: &'static str) {
+        let session = self.arc();
+        tokio::spawn(async move {
+            tokio::select! {
+                () = session.began(source) => {}
+                () = session.closed.cancelled() => {}
+            }
+            session.begun.cancel();
+        });
+        let session = self.arc();
+        let mcp = self.extensions.mcp();
+        let mut changes = mcp.changes();
+        mcp.start();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    () = session.closed.cancelled() => return,
+                    changed = changes.changed() => if changed.is_err() { return },
+                }
+                session.emit("mcp.changed", json!({"servers": mcp.list()}));
+            }
+        });
+    }
+
+    /// The model's list as it would be now.
+    fn list_tools(&self) -> Toolbox {
+        let mut hands = self.hands.clone();
+        hands.extend(self.brought_by_extensions(true));
+        Toolbox::new(hands)
+    }
+
+    /// The extensions' tools that are in the model's list, or those that are not.
+    fn brought_by_extensions(&self, listed: bool) -> Vec<Arc<dyn Hand>> {
+        let cx = host::outside();
+        let searches = !self.extensions.searches();
+        let tools = self.offered.tools().into_iter();
+        tools
+            .chain(self.engine.scripted_tools())
+            .filter(|tool| tool.always_load() == listed)
+            .filter_map(|tool| ExtensionTool::new(tool, &cx, searches).ok())
+            .map(|tool| Arc::new(tool) as Arc<dyn Hand>)
+            .collect()
     }
 
     fn arc(&self) -> Arc<Self> {
@@ -380,23 +492,72 @@ impl Session {
 
     /// The tools there are beside the model's list.
     pub fn deferred(&self) -> Vec<Arc<dyn Hand>> {
-        let tools = self.extensions.tools().into_iter();
+        self.brought_by_extensions(false)
+    }
+
+    /// The extensions' tool of this name.
+    pub fn reach(&self, name: &str) -> Option<Arc<dyn Hand>> {
+        let mut scripted = self.engine.scripted_tools();
         let cx = host::outside();
-        tools
-            .filter(|tool| !tool.always_load())
-            .filter_map(|tool| ExtensionTool::new(tool, &cx).ok())
-            .map(|tool| Arc::new(tool) as Arc<dyn Hand>)
-            .collect()
+        let found = self.offered.find(name);
+        let tool = found.or_else(|| {
+            scripted.find(|tool| tool.name(&cx).is_ok_and(|its_name| its_name == name))
+        })?;
+        let tool = ExtensionTool::new(tool, &cx, !self.extensions.searches()).ok()?;
+        Some(Arc::new(tool))
+    }
+
+    /// Whether the conversation is made smaller without being asked.
+    pub fn makes_room(&self) -> bool {
+        self.extensions.config().compaction.auto != Some(false)
+    }
+
+    /// The fill at which that happens.
+    pub fn compact_at(&self, window: i64) -> i64 {
+        tuning::compact_at(window, self.extensions.config().compaction.at)
     }
 
     // What the person does.
 
-    pub fn send(&self, params: SendParams, display: Option<String>) -> Result<bool, Problem> {
+    /// Make a command, a skill or a server's prompt into a message and send it.
+    pub async fn command(&self, name: &str, args: &str, client_id: String) -> Result<(), Problem> {
+        let effort = self.choice_now().effort.unwrap_or_default();
+        let request = Expand {
+            session_id: &self.id,
+            name,
+            args,
+            effort: &effort,
+            host: self.lender.as_ref(),
+        };
+        let expanded = self.extensions.expand(request).await;
+        let expanded = expanded.map_err(Problem::invalid)?;
+        let sent = SendParams {
+            session_id: self.id.clone(),
+            text: expanded.text,
+            images: Vec::new(),
+            client_id,
+            mode: SendMode::Auto,
+            context: Vec::new(),
+        };
+        let line = format!("/{} {args}", name.trim_start_matches('/'));
+        let typed = Typed {
+            line: line.trim_end().to_owned(),
+            skill: expanded.skill,
+        };
+        self.send(sent, Some(typed))?;
+        Ok(())
+    }
+
+    pub fn send(&self, params: SendParams, typed: Option<Typed>) -> Result<bool, Problem> {
         for image in &params.images {
             if !image.mime.starts_with("image/") {
                 return Err(Problem::invalid(format!("{} is not an image", image.mime)));
             }
         }
+        let (display, skill) = match typed {
+            Some(typed) => (Some(typed.line), typed.skill),
+            None => (None, None),
+        };
         let sent = Queued {
             id: new_id(),
             client_id: params.client_id,
@@ -405,6 +566,9 @@ impl Session {
             images: params.images,
             context: params.context,
             mode: params.mode,
+            skill,
+            heard: false,
+            added: Vec::new(),
         };
         let mut state = self.state.lock().unwrap();
         if self.closed.is_cancelled() {
@@ -446,7 +610,7 @@ impl Session {
     }
 
     pub fn set_model(&self, id: &str, effort: Option<String>) -> Result<Choice, Problem> {
-        let model = self.engine.catalogue.model(id);
+        let model = self.catalogue.model(id);
         let model = model
             .ok_or_else(|| Problem::new(Reason::UnknownModel, format!("there is no model {id}")))?;
         let choice = Choice {
@@ -496,15 +660,15 @@ impl Session {
         if state.transcript.history.len() < 2 {
             return Err(Problem::invalid("there is nothing to summarise yet"));
         }
-        let model = self.engine.catalogue.model(&state.choice.model);
+        let model = self.catalogue.model(&state.choice.model);
         let model = model.ok_or_else(|| {
             Problem::new(Reason::UnknownModel, "the model of this session is gone")
         })?;
         let cancel = self.closed.child_token();
         state.running = Some(cancel.clone());
         let session = self.arc();
-        let agent = session.agent(new_id(), cancel);
         tokio::spawn(async move {
+            let agent = session.agent(new_id(), cancel);
             // How it went is told as an event.
             let _ = compact::summarise(&agent, &model, &focus, "manual").await;
             session.next_turn(true);
@@ -551,8 +715,14 @@ impl Session {
     /// What was told in messages that are gone must be told again.
     fn history_changed(&self, state: &mut State, cause: &'static str) {
         state.guard_told.clear();
-        state.announced.clear();
+        self.forget_told(state);
         self.memory.lock().unwrap().changed(cause);
+    }
+
+    fn forget_told(&self, state: &mut State) {
+        state.announced.clear();
+        self.extensions.forget_touched();
+        self.offered.forget_instructions();
     }
 
     /// Answer a question from the conversation without adding to it.
@@ -568,8 +738,7 @@ impl Session {
             history.truncate(asked.unwrap_or(0));
         }
         let agent = self.arc().agent(new_id(), self.closed.child_token());
-        let engine = self.engine.catalogue.as_ref();
-        let opened = models::open(engine, &choice.model, &self.id, None)?;
+        let opened = models::open(self.catalogue.as_ref(), &choice.model, &self.id, None)?;
         let mut request = compact::beside(&agent, &opened, &history);
         let question = format!("{}{text}", prompt::SIDE);
         request.messages.push(Arc::new(user_message(question)));
@@ -608,10 +777,23 @@ impl Session {
         self.tell(text, Some(("jobs.changed", event)));
     }
 
+    /// Tell the model something at its next request, whenever that is.
+    pub fn note(&self, text: String) {
+        self.state.lock().unwrap().notes.push(Note {
+            text,
+            event: None,
+            wakes: false,
+        });
+    }
+
     /// Tell the model something at its next request, or now when nothing is running.
     pub fn tell(&self, text: String, event: Option<(&'static str, Value)>) {
         let mut state = self.state.lock().unwrap();
-        state.notes.push(Note { text, event });
+        state.notes.push(Note {
+            text,
+            event,
+            wakes: true,
+        });
         if state.running.is_none() && !self.closed.is_cancelled() {
             self.start(&mut state, None);
         }
@@ -634,9 +816,62 @@ impl Session {
         // The turn writes down how it was interrupted before the file is let go.
         for _ in 0..100 {
             if self.state.lock().unwrap().running.is_none() {
-                return;
+                break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let reason = if self.headless {
+            "other"
+        } else {
+            "prompt_input_exit"
+        };
+        self.leave(reason).await;
+        self.extensions.mcp().stop().await;
+    }
+
+    /// The hooks of the end, once.
+    pub async fn leave(&self, reason: &str) {
+        if !self.left.swap(true, Ordering::Relaxed) {
+            let what = HookEvent::SessionEnd {
+                reason: reason.to_owned(),
+            };
+            self.hook(&self.extensions.hooks(), None, what).await;
+        }
+    }
+
+    pub fn choice_now(&self) -> Choice {
+        self.state.lock().unwrap().choice.clone()
+    }
+
+    /// What a hook is told of the session: the guard, the prompt, the model and the file.
+    pub fn at_the_moment(&self) -> (String, Option<String>, Choice, PathBuf) {
+        let state = self.state.lock().unwrap();
+        let path = match self.ephemeral {
+            true => PathBuf::new(),
+            false => state.journal.path().to_owned(),
+        };
+        let guard = state.guard.clone();
+        (guard, state.prompt_id.clone(), state.choice.clone(), path)
+    }
+
+    /// The model and effort somebody else wants in place of `current`, written as people write them.
+    /// What does not exist here changes nothing: most of these files were written for other models.
+    pub fn choice_of(&self, current: &Choice, model: Option<&str>, effort: Option<&str>) -> Choice {
+        let named = model.and_then(|name| {
+            let small = || self.small_model(&current.model);
+            models::named(self.catalogue.as_ref(), name, &current.model, small)
+        });
+        let model = named.unwrap_or_else(|| current.model.clone());
+        let described = self.catalogue.model(&model);
+        let takes = |effort: &str| {
+            let mut efforts = described.iter().flat_map(|model| &model.efforts);
+            efforts.any(|one| one == effort)
+        };
+        let own = (model == current.model).then(|| current.effort.clone());
+        let effort = effort.filter(|effort| takes(effort)).map(str::to_owned);
+        Choice {
+            effort: effort.or(own.flatten()),
+            model,
         }
     }
 
@@ -648,29 +883,53 @@ impl Session {
         state.running = Some(cancel.clone());
         state.first = first;
         state.turn = Usage::default();
+        state.brought = Arc::default();
         state.closing = None;
         state.discarded = 0;
         self.emit("turn.started", json!({"run_id": run_id, "at": now_ms()}));
         let session = self.arc();
         tokio::spawn(async move {
             let began = Instant::now();
+            tokio::select! {
+                () = session.begun.cancelled() => {}
+                () = cancel.cancelled() => {}
+            }
             let agent = session.agent(run_id.clone(), cancel);
             let end = agent.run().await;
             session.ended(&run_id, end, began);
         });
     }
 
+    /// The main agent outside a turn: for what a command needs before there is one.
+    pub fn bystander(self: &Arc<Self>) -> Arc<Agent> {
+        self.agent(new_id(), self.closed.child_token())
+    }
+
     fn agent(self: &Arc<Self>, run_id: String, cancel: CancellationToken) -> Arc<Agent> {
+        self.settled.call_once(|| {
+            let model = self.catalogue.model(&self.choice_now().model);
+            let window = model.map_or(0, |model| model.context_window);
+            self.offered.begin(window.max(0) as u64);
+            *self.toolbox.lock().unwrap() = self.list_tools();
+        });
         Arc::new(Agent {
             session: Arc::clone(self),
             stage: Arc::clone(self) as Arc<dyn Stage>,
             system: self.system.text(),
-            toolbox: self.toolbox.clone(),
+            toolbox: self.toolbox(),
             memory: Arc::clone(&self.memory),
-            check: Mutex::new(Check::new(self.engine.config.finish_check.unwrap_or(true))),
+            check: Mutex::new(Check::new(
+                self.extensions.config().finish_check.unwrap_or(true),
+            )),
             cancel,
             run_id,
             session_key: self.id.clone(),
+            hooks: self.extensions.hooks(),
+            who: None,
+            definition: None,
+            brought: Arc::clone(&self.state.lock().unwrap().brought),
+            halted: OnceLock::new(),
+            stopped: AtomicUsize::new(0),
         })
     }
 
@@ -717,7 +976,7 @@ impl Session {
         if let Some(next) = state.queue.pop_front() {
             self.start(&mut state, Some(next));
             self.emit("queue.changed", json!({"items": queue_of(&state)}));
-        } else if !state.notes.is_empty() {
+        } else if state.notes.iter().any(|note| note.wakes) {
             self.start(&mut state, None);
         }
     }
@@ -739,16 +998,8 @@ impl Session {
             .into_iter()
             .filter(|tool| state.announced.insert(tool.definition().name.clone()))
             .collect();
-        if !new.is_empty() {
-            let mut text = "More tools can be reached through CallTool:".to_owned();
-            for tool in &new {
-                let definition = tool.definition();
-                let about = definition.description.lines().next().unwrap_or_default();
-                let about: String = about.chars().take(120).collect();
-                text.push_str(&format!("\n- {}: {about}", definition.name));
-            }
-            facts.push(text);
-        }
+        facts.extend(task::announced(&new));
+        facts.extend(self.offered.take_instructions());
         for note in std::mem::take(&mut state.notes) {
             facts.push(note.text);
             if let Some((kind, payload)) = note.event {
@@ -776,8 +1027,18 @@ impl Session {
         facts
     }
 
-    fn place_prompt(&self, state: &mut State, queued: Queued, facts: &[String]) {
+    fn place_prompt(&self, state: &mut State, queued: Queued, mut facts: Vec<String>) {
         self.begin_file(state);
+        facts.extend(queued.added);
+        if let Some(skill) = queued.skill {
+            state.brought.lock().unwrap().add(Brought {
+                granted: skill.allowed_tools,
+                refused: skill.disallowed_tools,
+                model: skill.model,
+                effort: skill.effort,
+            });
+        }
+        state.prompt_id = Some(queued.id.clone());
         let mut text = String::new();
         if !facts.is_empty() {
             text.push_str(&prompt::note(&facts.join("\n\n")));
@@ -792,9 +1053,9 @@ impl Session {
         }
         text.push_str(&queued.text);
         let mut message = user_message(text);
-        message
-            .metadata
-            .insert(compact::WORDS.into(), json!(queued.text));
+        // Of a command its line: the text it stands for is not what the person said.
+        let words = queued.display.as_ref().unwrap_or(&queued.text);
+        message.metadata.insert(compact::WORDS.into(), json!(words));
         if !queued.images.is_empty() {
             let images = queued.images.iter().map(|image| ImageRefBlock {
                 blob_ref: format!("data:{};base64,{}", image.mime, image.data_b64),
@@ -865,8 +1126,8 @@ impl Session {
 
     /// The cheap model for work beside `model`, when there is another one than that.
     pub fn small_model(&self, model: &str) -> Option<String> {
-        let catalogue = &self.engine.catalogue;
-        let set = self.engine.config.small_model.as_ref();
+        let catalogue = &self.catalogue;
+        let set = self.extensions.config().small_model.as_ref();
         let set = set.and_then(|id| catalogue.model(id));
         let small = set.or_else(|| catalogue.small_model(model))?;
         (small.id != model).then_some(small.id)
@@ -874,7 +1135,7 @@ impl Session {
 
     async fn make_title(&self, small: &str, prompt: &str) -> Option<String> {
         let key = format!("{}-title", self.id);
-        let opened = models::open(self.engine.catalogue.as_ref(), small, &key, None).ok()?;
+        let opened = models::open(self.catalogue.as_ref(), small, &key, None).ok()?;
         let system = Message::text_message(MessageRole::System, prompt::TITLE.trim());
         let messages = vec![system, user_message(prompt)];
         let name = models::wire_name(&opened.model.id);
@@ -911,12 +1172,11 @@ impl Session {
             let state = self.state.lock().unwrap();
             (state.transcript.history.clone(), state.choice.clone())
         };
-        let window = self
-            .engine
-            .catalogue
-            .model(&choice.model)
-            .map_or(0, |m| m.context_window);
-        let offered = compact::definitions(&self.toolbox, &choice.model);
+        let model = self.catalogue.model(&choice.model);
+        let window = model.as_ref().map_or(0, |model| model.context_window);
+        let toolbox = self.toolbox();
+        let offered = model.map(|model| compact::definitions(&toolbox, &model));
+        let offered = offered.unwrap_or_default();
         let memory = self.memory.lock().unwrap();
         (
             weight::used(&memory, &self.system.text(), &offered, &history),
@@ -926,9 +1186,17 @@ impl Session {
 
     pub fn context(&self) -> Value {
         let (used, window) = self.fill();
-        let model = self.state.lock().unwrap().choice.model.clone();
-        let offered = compact::definitions(&self.toolbox, &model);
-        let compact_at = tuning::compact_at(window);
+        let model = self.catalogue.model(&self.choice_now().model);
+        let offered = model.map(|model| compact::definitions(&self.toolbox(), &model));
+        let (servers, offered): (Vec<_>, Vec<_>) = offered
+            .unwrap_or_default()
+            .into_iter()
+            .partition(|tool| tool.name.starts_with("mcp__"));
+        let servers = weight::tools(&servers);
+        let compact_at = match self.makes_room() {
+            true => self.compact_at(window),
+            false => window,
+        };
         let agents: String = self
             .extensions
             .agents()
@@ -939,7 +1207,7 @@ impl Session {
         let tools = (weight::tools(&offered) - agents).max(0);
         let instructions = weight::text(&self.system.instructions);
         let skills = weight::text(&self.system.skills);
-        let messages = (used - core - tools - agents - instructions - skills).max(0);
+        let messages = (used - core - tools - servers - agents - instructions - skills).max(0);
         let reserved = window - compact_at;
         let part = |name: &str, label: &str, tokens: i64| json!({"name": name, "label": label, "tokens": tokens});
         json!({
@@ -949,8 +1217,8 @@ impl Session {
             "parts": [
                 part("system", "System prompt", core),
                 part("tools", "Tools", tools),
-                // Their schemas are told on request, as messages.
-                part("mcp", "MCP tools", 0),
+                // Those in the list; the schemas of the others are told on request, as messages.
+                part("mcp", "MCP tools", servers),
                 part("instructions", "Instructions", instructions),
                 part("skills", "Skills", skills),
                 part("agents", "Agents", agents),
@@ -961,8 +1229,62 @@ impl Session {
         })
     }
 
-    pub fn toolbox(&self) -> &Toolbox {
-        &self.toolbox
+    pub fn toolbox(&self) -> Toolbox {
+        self.toolbox.lock().unwrap().clone()
+    }
+
+    pub fn entitle_by_hook(&self, title: String) {
+        let mut state = self.state.lock().unwrap();
+        if state.transcript.title.is_empty() {
+            self.keep(&mut state, Record::Title { title });
+            self.updated(&state);
+        }
+    }
+
+    /// The next message on its way to the model that no hook was asked about.
+    fn unheard(&self) -> Option<Queued> {
+        let state = self.state.lock().unwrap();
+        let steering = state.queue.iter().filter(|it| it.mode == SendMode::Auto);
+        let mut waiting = state.first.iter().chain(steering);
+        waiting.find(|it| !it.heard).cloned()
+    }
+
+    /// Change the waiting message `id`, or take it away.
+    fn rewrite(&self, id: &str, change: impl FnOnce(Queued) -> Option<Queued>) {
+        let mut state = self.state.lock().unwrap();
+        if state.first.as_ref().is_some_and(|first| first.id == id) {
+            state.first = state.first.take().and_then(change);
+            return;
+        }
+        let Some(at) = state.queue.iter().position(|queued| queued.id == id) else {
+            return;
+        };
+        let queued = state.queue.remove(at).expect("the place was just found");
+        match change(queued) {
+            Some(queued) => state.queue.insert(at, queued),
+            None => self.emit("queue.changed", json!({"items": queue_of(&state)})),
+        }
+    }
+
+    /// A skill the person started that works in a conversation of its own: the report takes the
+    /// place of its text.
+    async fn forked(&self, agent: &Arc<Agent>, prompt: &Queued) -> Option<String> {
+        let skill = prompt.skill.as_ref()?;
+        let fork = Fork {
+            session_id: self.id.clone(),
+            call_id: prompt.id.clone(),
+            agent: skill.fork.clone()?,
+            description: skill.name.clone(),
+            prompt: prompt.text.clone(),
+            model: skill.model.clone(),
+            effort: skill.effort.clone(),
+            allowed_tools: skill.allowed_tools.clone(),
+        };
+        let outcome = task::fork(agent, fork).await;
+        Some(format!(
+            "The person started the skill {}. A helper agent has carried it out; they have not seen its report, so tell them what matters in it.\n\n{}",
+            skill.name, outcome.text
+        ))
     }
 
     /// Keep what the screen shows of a helper.
@@ -1004,7 +1326,7 @@ impl Stage for Session {
         if gone {
             state.summary_wanted = None;
             state.guard_told.clear();
-            state.announced.clear();
+            self.forget_told(&mut state);
         }
     }
 
@@ -1144,14 +1466,69 @@ impl Stage for Session {
             .queue
             .iter()
             .any(|queued| queued.mode == SendMode::Auto);
-        steered || !state.notes.is_empty()
+        steered || state.notes.iter().any(|note| note.wakes)
+    }
+
+    /// Nothing the person wrote goes to a model before the hooks have seen it. A refused message goes
+    /// nowhere, and the person is told why.
+    async fn prepare(&self, agent: &Arc<Agent>) {
+        while let Some(prompt) = self.unheard() {
+            let asked = HookEvent::UserPromptSubmit {
+                prompt: prompt.text.clone(),
+            };
+            let said = agent.hook(asked).await;
+            if let Some(title) = said.session_title {
+                self.entitle_by_hook(title);
+            }
+            if let Some(why) = said.blocked.or(said.halt) {
+                let text = format!("A hook refused the message: {why}");
+                self.rewrite(&prompt.id, |_| None);
+                self.emit("notice", json!({"level": "warning", "text": text}));
+                continue;
+            }
+            let report = self.forked(agent, &prompt).await;
+            self.rewrite(&prompt.id, |mut queued| {
+                queued.heard = true;
+                queued.added = said.context;
+                if let Some(report) = report {
+                    queued.text = report;
+                    // Its rights were the helper's.
+                    queued.skill = None;
+                }
+                Some(queued)
+            });
+        }
+    }
+
+    fn note(&self, text: String) {
+        Session::note(self, text);
+    }
+
+    fn touched(&self, path: &Path) {
+        if let Some(text) = self.extensions.touched(path) {
+            Session::note(self, text);
+        }
+        for notice in self.extensions.notices() {
+            let notice = json!({"level": "warning", "text": notice.to_string()});
+            self.emit("notice", notice);
+        }
     }
 
     fn place(&self) {
         let mut state = self.open_turn();
-        let first = state.first.take();
+        let mut first = state.first.take();
+        let asks = self
+            .extensions
+            .hooks()
+            .any(dae_extend::Event::UserPromptSubmit);
+        if first.take_if(|first| asks && !first.heard).is_some() {
+            // Kept, it would go to the model with the next message, and no hook would have seen it.
+            let text = "Interrupted while a hook looked at the message: it was not sent.";
+            self.emit("notice", json!({"level": "warning", "text": text}));
+        }
         let begins = first.is_some();
-        let steering = |queued: &Queued| queued.mode == SendMode::Auto;
+        // One that came after the hooks were asked waits for the next round.
+        let steering = |queued: &Queued| queued.mode == SendMode::Auto && queued.heard;
         let mut prompts: Vec<Queued> = first.into_iter().collect();
         let waiting = std::mem::take(&mut state.queue);
         let (now, later): (VecDeque<_>, VecDeque<_>) = waiting.into_iter().partition(steering);
@@ -1160,7 +1537,7 @@ impl Stage for Session {
         prompts.extend(now);
         let mut facts = self.facts(&mut state, begins);
         for prompt in prompts {
-            self.place_prompt(&mut state, prompt, &std::mem::take(&mut facts));
+            self.place_prompt(&mut state, prompt, std::mem::take(&mut facts));
         }
         if steered {
             self.emit("queue.changed", json!({"items": queue_of(&state)}));
@@ -1191,7 +1568,7 @@ impl Stage for Session {
             returned.as_mut().enable();
             {
                 let state = self.open_turn();
-                if !state.notes.is_empty() {
+                if state.notes.iter().any(|note| note.wakes) {
                     return true;
                 }
                 // In a terminal the helper's end starts a turn of its own.
@@ -1250,32 +1627,6 @@ fn model_record(choice: &Choice) -> Record {
         model: choice.model.clone(),
         effort: choice.effort.clone(),
     }
-}
-
-/// The model's list: the client's hands, the engine's own, and those of the extensions that are
-/// always there.
-fn toolbox(
-    mut hands: Vec<Arc<dyn Hand>>,
-    extensions: &dyn Extensions,
-    headless: bool,
-) -> Result<Toolbox, Problem> {
-    hands.push(Arc::new(TodoWrite::new()));
-    if !headless {
-        hands.push(Arc::new(AskUser::new()));
-    }
-    hands.push(Arc::new(Task::new(&extensions.agents())));
-    let cx = host::outside();
-    for tool in extensions
-        .tools()
-        .into_iter()
-        .filter(|tool| tool.always_load())
-    {
-        let tool = ExtensionTool::new(tool, &cx);
-        let tool = tool.map_err(|error| Problem::internal(error.to_string()))?;
-        hands.push(Arc::new(tool));
-    }
-    hands.push(Arc::new(CallTool::new()));
-    Ok(Toolbox::new(hands))
 }
 
 pub fn new_id() -> String {

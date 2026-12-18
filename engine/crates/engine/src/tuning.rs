@@ -36,6 +36,20 @@ pub const RESULT_CHARS: usize = 40_000;
 /// The same for the client's tools, which cut their own results where the meaning is known.
 pub const CLIENT_RESULT_CHARS: usize = 160_000;
 
+/// The list of skills in the system prompt. Descriptions are shortened to fit, names go last.
+pub const SKILL_INDEX_CHARS: usize = 8_000;
+/// The description of one agent in the list of them.
+pub const AGENT_CHARS: usize = 400;
+/// Tools outside the list are announced with a line on what each does, up to this many; more of them
+/// by name alone, because `ToolSearch` finds them by what they do.
+pub const DESCRIBED_TOOLS: usize = 30;
+/// The most names an answer lists when a tool was not found.
+pub const NAMED_TOOLS: usize = 40;
+
+/// A `Stop` hook that wants more work is heard this many times in a row. One that never looks at
+/// `stop_hook_active` would keep the turn going, and paid for, for ever.
+pub const STOP_HOOK_ROUNDS: usize = 8;
+
 /// Remind the model at these counts of the same call in a row.
 pub const REPEAT_REMINDERS: [usize; 3] = [3, 5, 8];
 
@@ -57,8 +71,11 @@ pub const CHILD_OUTPUT_CHARS: usize = 4_000;
 /// A cached prefix shorter than this is not worth reporting as lost: providers do not cache it.
 pub const CACHE_FLOOR_TOKENS: i64 = 2_048;
 
-/// The fill at which the conversation is made smaller.
-pub fn compact_at(window: i64) -> i64 {
+/// The fill at which the conversation is made smaller; `share` is the person's own choice.
+pub fn compact_at(window: i64, share: Option<f64>) -> i64 {
+    if let Some(share) = share {
+        return (window as f64 * share) as i64;
+    }
     let free = ((window as f64 * FREE_SHARE) as i64)
         .max(FREE_AT_LEAST)
         .min((window as f64 * FREE_AT_MOST_SHARE) as i64);

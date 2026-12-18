@@ -1,20 +1,20 @@
 //! The methods of `docs/engine-protocol.md`, each answered by whoever owns it.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use dae_extend::{CommandLine, Config, Env, Extensions, Roots};
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
+use protocore::ports::tools::Tool;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
-use crate::config::Config;
-use crate::extensions::{Bare, Extensions};
 use crate::journal::{self, Journal};
 use crate::models::{self, Catalogue};
-use crate::protocol::{OpenParams, PROTOCOL, Problem, Reason, SendMode, SendParams, params};
+use crate::protocol::{OpenParams, PROTOCOL, Problem, Reason, SendParams, params};
 use crate::rpc::{Answer, Peer, Service};
 use crate::script::Scripted;
 use crate::session::Session;
@@ -24,17 +24,61 @@ use crate::transcript::Record;
 pub struct Engine {
     pub peer: Arc<Peer>,
     pub catalogue: Arc<dyn Catalogue>,
+    /// The person's own configuration, for what is asked without a session.
     pub config: Config,
     pub data_dir: PathBuf,
+    config_dir: PathBuf,
+    credentials: Mutex<BTreeMap<String, String>>,
     script: Option<Arc<Scripted>>,
 }
 
 impl Engine {
-    pub async fn extensions(&self, _: &OpenParams) -> Arc<dyn Extensions> {
-        match &self.script {
-            Some(script) => Arc::clone(script) as Arc<dyn Extensions>,
-            None => Arc::new(Bare),
+    /// Everything the person and the project add for the folder of a session.
+    pub fn extensions(&self, asked: &OpenParams) -> Arc<Extensions> {
+        let roots = Roots {
+            cwd: PathBuf::from(&asked.cwd),
+            command_line: CommandLine {
+                settings: asked.settings.clone(),
+                mcp_servers: asked.mcp_servers.clone(),
+            },
+            credentials: self.credentials.lock().unwrap().clone(),
+            ..roots(&self.config_dir, &self.data_dir)
+        };
+        Extensions::load(roots, asked.trusted)
+    }
+
+    /// The models of a session: the shared ones, unless its folder configures other providers.
+    pub fn catalogue_for(&self, providers: &Map<String, Value>) -> Arc<dyn Catalogue> {
+        if self.script.is_some() || *providers == self.config.providers {
+            return Arc::clone(&self.catalogue);
         }
+        let credentials = self.credentials.lock().unwrap().clone();
+        let own = dae_providers::Catalogue::new(providers, credentials, &self.data_dir);
+        Arc::new(own)
+    }
+
+    pub fn scripted_tools(&self) -> impl Iterator<Item = Arc<dyn Tool>> {
+        self.script.iter().flat_map(|script| script.tools())
+    }
+
+    pub fn has_scripted_tools(&self) -> bool {
+        self.script
+            .as_ref()
+            .is_some_and(|script| script.has_tools())
+    }
+}
+
+/// Where things lie on this machine. Read when a session opens: the variables of the process do not
+/// change, but the person's files do.
+fn roots(config_dir: &Path, data_dir: &Path) -> Roots {
+    Roots {
+        cwd: config_dir.to_owned(),
+        config_dir: config_dir.to_owned(),
+        data_dir: data_dir.to_owned(),
+        home: std::env::home_dir(),
+        env: Env::of_process(),
+        credentials: BTreeMap::new(),
+        command_line: CommandLine::default(),
     }
 }
 
@@ -117,12 +161,12 @@ impl Server {
         if let Some(path) = &asked.log_file {
             log_to(path);
         }
-        let config = Config::read(&asked.config_dir)?;
+        let config = Config::personal(&roots(&asked.config_dir, &asked.data_dir));
         let catalogue: Arc<dyn Catalogue> = match &self.script {
             Some(script) => script.clone(),
             None => Arc::new(dae_providers::Catalogue::new(
                 &config.providers,
-                asked.credentials,
+                asked.credentials.clone(),
                 &asked.data_dir,
             )),
         };
@@ -135,6 +179,8 @@ impl Server {
             catalogue,
             config,
             data_dir: asked.data_dir,
+            config_dir: asked.config_dir,
+            credentials: Mutex::new(asked.credentials),
             script: self.script.clone(),
         };
         if self.engine.set(Arc::new(engine)).is_err() {
@@ -155,14 +201,16 @@ impl Server {
         })
     }
 
-    async fn open(&self, asked: OpenParams) -> Answer {
+    async fn open(&self, asked: OpenParams, cleared: bool) -> Answer {
         if asked.cwd.is_empty() {
             return Err(Problem::invalid("a session needs a `cwd`"));
         }
-        let session = Session::open(Arc::clone(self.engine()?), asked).await?;
+        let session = Session::open(Arc::clone(self.engine()?), asked, cleared).await?;
         let mut opened = session.opened();
-        let notices = self.engine()?.catalogue.warnings().iter();
-        let notices = notices
+        let wrong = session.extensions.notices().into_iter();
+        let wrong = wrong.map(|notice| notice.to_string());
+        let notices = wrong
+            .chain(session.catalogue.warnings().iter().cloned())
             .map(|text| json!({"kind": "notice", "payload": {"level": "warning", "text": text}}));
         if let Some(history) = opened["history"].as_array_mut() {
             history.extend(notices);
@@ -174,12 +222,19 @@ impl Server {
         Ok(opened)
     }
 
-    async fn models(&self) -> Answer {
+    /// The models of a session's folder, or of the person's own configuration.
+    async fn models(&self, asked: &Value) -> Answer {
         let engine = self.engine()?;
-        let catalogue = &engine.catalogue;
+        let session = match asked["session_id"].as_str() {
+            Some(id) => Some(self.session(id)?),
+            None => None,
+        };
+        let (catalogue, config) = match &session {
+            Some(session) => (&session.catalogue, session.extensions.config()),
+            None => (&engine.catalogue, &engine.config),
+        };
         models::refresh(catalogue).await;
         let id = |model: models::Model| model.id;
-        let config = &engine.config;
         let default = config.model.clone();
         let default = default.or_else(|| catalogue.default_model().map(id));
         let small = config.small_model.clone();
@@ -195,6 +250,20 @@ impl Server {
         Ok(json!({"sessions": journal::list(&engine.data_dir, cwd, query, limit)}))
     }
 
+    fn set_credential(&self, engine: &Engine, provider: &str, key: Option<String>) {
+        {
+            let mut credentials = engine.credentials.lock().unwrap();
+            match &key {
+                Some(key) => credentials.insert(provider.to_owned(), key.clone()),
+                None => credentials.remove(provider),
+            };
+        }
+        engine.catalogue.set_credential(provider, key.clone());
+        for session in self.sessions.lock().unwrap().values() {
+            session.catalogue.set_credential(provider, key.clone());
+        }
+    }
+
     /// What can be answered without waiting: done in the order it was asked.
     fn at_once(&self, method: &str, value: &Value) -> Option<Answer> {
         let answer = match method {
@@ -205,7 +274,7 @@ impl Server {
             "credentials.set" => self.engine().map(|engine| {
                 let key = value["key"].as_str().map(str::to_owned);
                 let provider = value["provider"].as_str().unwrap_or_default();
-                engine.catalogue.set_credential(provider, key);
+                self.set_credential(engine, provider, key);
                 json!({})
             }),
             "session.list" => self.list(value),
@@ -268,8 +337,8 @@ impl Server {
 
     async fn later(&self, method: &str, value: Value) -> Answer {
         match method {
-            "models.list" => self.models().await,
-            "session.open" => self.open(params(value)?).await,
+            "models.list" => self.models(&value).await,
+            "session.open" => self.open(params(value)?, false).await,
             "session.history" => {
                 let asked: Named = params(value)?;
                 let found = Journal::look(&self.engine()?.data_dir, &asked.session_id)?;
@@ -285,7 +354,10 @@ impl Server {
             "session.clear" => {
                 let asked: Named = params(value)?;
                 let session = self.session(&asked.session_id)?;
-                let cleared = self.open(session.another()).await?;
+                // Its last hooks before the first ones of the next: what the one leaves the other may
+                // read.
+                session.leave("clear").await;
+                let cleared = self.open(session.another(), true).await?;
                 session.close().await;
                 self.sessions.lock().unwrap().remove(&asked.session_id);
                 Ok(json!({"session": cleared["session"], "history": []}))
@@ -314,28 +386,24 @@ impl Server {
             "command.run" => {
                 let asked: Named = params(value)?;
                 let session = self.session(&asked.session_id)?;
-                let text = session.extensions.expand(&asked.name, &asked.args).await?;
-                let display = format!("/{} {}", asked.name, asked.args)
-                    .trim_end()
-                    .to_owned();
-                let sent = SendParams {
-                    session_id: asked.session_id,
-                    text,
-                    images: Vec::new(),
-                    client_id: asked.client_id,
-                    mode: SendMode::Auto,
-                    context: Vec::new(),
-                };
-                session.send(sent, Some(display))?;
+                session
+                    .command(&asked.name, &asked.args, asked.client_id)
+                    .await?;
                 Ok(json!({}))
             }
             "commands.list" | "agents.list" | "hooks.list" | "memory.files" | "mcp.list"
             | "mcp.restart" | "mcp.set_enabled" | "mcp.login" => {
                 let asked: Named = params(value.clone())?;
-                self.session(&asked.session_id)?
-                    .extensions
-                    .call(method, value)
-                    .await
+                let session = self.session(&asked.session_id)?;
+                let answer = session.extensions.call(method, &value).await;
+                let answer = answer.expect("every method listed here is the extensions'");
+                answer.map_err(Problem::invalid)
+            }
+            "hook.run" => {
+                let asked: Named = params(value.clone())?;
+                let session = self.session(&asked.session_id)?;
+                let answer = session.hook_of_client(&value).await;
+                answer.map_err(Problem::invalid)
             }
             "shutdown" => {
                 self.close_all().await;
@@ -371,7 +439,7 @@ impl Service for Server {
     }
 }
 
-fn log_to(path: &std::path::Path) {
+fn log_to(path: &Path) {
     if let Some(dir) = path.parent() {
         let _ = journal::private_dir(dir);
     }

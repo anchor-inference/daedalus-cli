@@ -61,6 +61,10 @@ impl Journal {
             .map_err(|error| failed(&self.path, &error))
     }
 
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// Open the file of session `id` and read it through.
     pub fn resume(data_dir: &Path, id: &str) -> Result<(Self, Transcript), Problem> {
         let path = find(data_dir, id)?;
