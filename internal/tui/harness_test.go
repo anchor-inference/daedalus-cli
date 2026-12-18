@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,10 +20,23 @@ import (
 var update = flag.Bool("update", false, "rewrite the golden frames")
 
 // testClock is a clock tests move by hand, so elapsed times in frames are exact.
-type testClock struct{ at time.Time }
+// The fake reads it from goroutines of its own.
+type testClock struct {
+	mu sync.Mutex
+	at time.Time
+}
 
-func (c *testClock) now() time.Time          { return c.at }
-func (c *testClock) advance(d time.Duration) { c.at = c.at.Add(d) }
+func (c *testClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.at
+}
+
+func (c *testClock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.at = c.at.Add(d)
+}
 
 var testEpoch = time.Date(2026, 11, 2, 14, 30, 0, 0, time.UTC)
 
