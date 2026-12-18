@@ -1,0 +1,412 @@
+//! Models that say what a file tells them to, for trying the engine without a network.
+//!
+//! `docs/engine-testing.md` describes the file.
+
+use std::collections::{HashMap, VecDeque};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use protocore::contracts::llm::{
+    FinishReason, LLMRequest, LLMResponse, LlmError, LlmErrorKind, ProviderDelta,
+    ProviderDeltaKind, ProviderFailure, ProviderFailureReason,
+};
+use protocore::contracts::types::{Message, MessageRole, StopReason};
+use protocore::ports::drive::{CallCx, PortStream};
+use protocore::ports::llm::{LlmProvider, ProviderStream, StreamItem};
+use protocore::ports::{PortError, PortFuture, Raised, native};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+
+use crate::host::error;
+use crate::models::{Catalogue, Opened};
+use crate::protocol::{Model, Price, Problem, ProviderInfo, Reason};
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Script {
+    models: Option<Vec<Model>>,
+    /// Replies by purpose: `main`, `task`, `compact`, `side`, `title`.
+    replies: HashMap<String, VecDeque<Reply>>,
+    /// A file every request is added to, as one line of JSON.
+    record: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Reply {
+    thinking: String,
+    text: String,
+    tools: Vec<ToolCall>,
+    /// Before the first word, and between two pieces of text.
+    delay_ms: u64,
+    pause_ms: u64,
+    error: Option<Failure>,
+    usage: Option<Map<String, Value>>,
+    /// Text the last message must contain; the engine's own mistake otherwise.
+    expect: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ToolCall {
+    name: String,
+    #[serde(default)]
+    input: Value,
+    id: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Failure {
+    reason: ProviderFailureReason,
+    message: String,
+    retry_after_seconds: Option<f64>,
+    /// Fail after the text instead of before it.
+    #[serde(default)]
+    after_text: bool,
+}
+
+impl Failure {
+    fn raise(&self) -> PortError {
+        use ProviderFailureReason as R;
+        let kind = match self.reason {
+            R::RateLimit => LlmErrorKind::RateLimit,
+            R::Timeout => LlmErrorKind::Timeout,
+            R::ContextOverflow => LlmErrorKind::ContextWindowExceeded,
+            _ => LlmErrorKind::Provider,
+        };
+        let again = [
+            R::RateLimit,
+            R::Timeout,
+            R::Overloaded,
+            R::ServerError,
+            R::Connection,
+        ];
+        let mut verdict =
+            ProviderFailure::new(self.reason, again.contains(&self.reason), &self.message);
+        verdict.retry_after_seconds = self.retry_after_seconds;
+        let failure = LlmError::new(kind, &self.message, None, Some(verdict));
+        let raised = Raised::new(kind.class_chain(), self.message.clone());
+        PortError::Exception(raised.with_native(Arc::new(failure)))
+    }
+}
+
+pub struct Scripted {
+    models: Vec<Model>,
+    shared: Arc<Shared>,
+}
+
+struct Shared {
+    replies: Mutex<HashMap<String, VecDeque<Reply>>>,
+    record: Option<Mutex<std::fs::File>>,
+    calls: Mutex<u64>,
+    /// What each conversation sent last: what begins with it again is read from the cache.
+    seen: Mutex<HashMap<String, Vec<String>>>,
+}
+
+impl Scripted {
+    pub fn read(path: &Path) -> Result<Self, Problem> {
+        let failed = |error: String| Problem::invalid(format!("{}: {error}", path.display()));
+        let text = std::fs::read_to_string(path).map_err(|error| failed(error.to_string()))?;
+        let script: Script =
+            serde_json::from_str(&text).map_err(|error| failed(error.to_string()))?;
+        let record = script.record.map(|record| {
+            let mut options = std::fs::OpenOptions::new();
+            options.create(true).append(true).open(&record)
+        });
+        let record = record
+            .transpose()
+            .map_err(|error| failed(error.to_string()))?;
+        Ok(Self {
+            models: script.models.unwrap_or_else(models),
+            shared: Arc::new(Shared {
+                replies: Mutex::new(script.replies),
+                record: record.map(Mutex::new),
+                calls: Mutex::default(),
+                seen: Mutex::default(),
+            }),
+        })
+    }
+}
+
+/// Two models of different families and prices.
+fn models() -> Vec<Model> {
+    let model = |id: &str, label: &str, window: i64, price: f64| Model {
+        id: id.into(),
+        label: label.into(),
+        provider: "script".into(),
+        context_window: window,
+        max_output_tokens: window / 10,
+        efforts: vec!["low".into(), "medium".into(), "high".into()],
+        default_effort: Some("medium".into()),
+        images: true,
+        price: Some(Price {
+            input: price,
+            output: 5.0 * price,
+            cache_read: 0.1 * price,
+            cache_write: 1.25 * price,
+        }),
+    };
+    vec![
+        model("script/claude-scripted", "Scripted", 200_000, 3.0),
+        model("script/gpt-scripted", "Scripted too", 100_000, 1.0),
+    ]
+}
+
+#[async_trait]
+impl Catalogue for Scripted {
+    fn models(&self) -> Vec<Model> {
+        self.models.clone()
+    }
+    fn model(&self, id: &str) -> Option<Model> {
+        self.models.iter().find(|model| model.id == id).cloned()
+    }
+    fn open(&self, id: &str, session_key: &str) -> Result<Opened, Problem> {
+        let model = self
+            .model(id)
+            .ok_or_else(|| Problem::new(Reason::UnknownModel, format!("there is no model {id}")))?;
+        let llm = Voice {
+            shared: Arc::clone(&self.shared),
+            key: session_key.to_owned(),
+        };
+        Ok(Opened {
+            llm: Arc::new(llm),
+            model,
+        })
+    }
+    fn providers(&self) -> Vec<ProviderInfo> {
+        vec![ProviderInfo {
+            id: "script".into(),
+            label: "Script".into(),
+            wire: "chat".into(),
+            configured: true,
+            env: None,
+            key_url: None,
+        }]
+    }
+    async fn check(&self, _: &str, _: Option<String>) -> Result<Vec<Model>, Problem> {
+        Ok(self.models())
+    }
+    fn set_credential(&self, _: &str, _: Option<String>) {}
+}
+
+struct Voice {
+    shared: Arc<Shared>,
+    key: String,
+}
+
+impl Voice {
+    fn purpose(&self, request: &LLMRequest) -> String {
+        let about = request
+            .observability
+            .as_ref()
+            .and_then(|about| about.call_purpose.clone());
+        match about.as_deref() {
+            Some(purpose @ ("compact" | "side" | "title")) => purpose.to_owned(),
+            // A helper's key is its session's with one more id behind it.
+            _ if self.key.len() > 40 => "task".to_owned(),
+            _ => "main".to_owned(),
+        }
+    }
+
+    fn write(&self, purpose: &str, request: &LLMRequest) {
+        let Some(file) = &self.shared.record else {
+            return;
+        };
+        let mut line = serde_json::to_value(request).unwrap_or_default();
+        line["purpose"] = json!(purpose);
+        line["session_key"] = json!(self.key);
+        let line = format!("{line}\n");
+        let _ = std::io::Write::write_all(&mut *file.lock().unwrap(), line.as_bytes());
+    }
+
+    /// Tokens counted as a provider with a cache would: four characters each.
+    fn count(&self, purpose: &str, request: &LLMRequest, reply: &Reply) -> Map<String, Value> {
+        let mut parts = vec![format!(
+            "{}{}",
+            request.model,
+            serde_json::to_string(&request.tools).unwrap_or_default()
+        )];
+        let digest = protocore::runtime::request_budget::message_json_without_created_at;
+        parts.extend(request.messages.iter().map(|message| digest(message)));
+        let tokens = |parts: &[String]| parts.iter().map(String::len).sum::<usize>() as i64 / 4;
+        let mut seen = self.shared.seen.lock().unwrap();
+        let before = seen.get(&self.key).cloned().unwrap_or_default();
+        let same = before
+            .iter()
+            .zip(&parts)
+            .take_while(|(a, b)| a == b)
+            .count();
+        let (read, all) = (tokens(&parts[..same]), tokens(&parts));
+        if purpose == "main" || purpose == "task" {
+            seen.insert(self.key.clone(), parts);
+        }
+        let said = reply.text.len() + reply.thinking.len();
+        let called: usize = reply
+            .tools
+            .iter()
+            .map(|call| call.input.to_string().len())
+            .sum();
+        let usage = json!({
+            "input_tokens": all,
+            "output_tokens": (said + called) as i64 / 4 + 1,
+            "cache_read_input_tokens": read,
+            "cache_creation_input_tokens": all - read,
+        });
+        usage.as_object().cloned().unwrap_or_default()
+    }
+
+    async fn reply(&self, request: LLMRequest) -> Result<Vec<Piece>, PortError> {
+        let purpose = self.purpose(&request);
+        self.write(&purpose, &request);
+        let next = {
+            let mut replies = self.shared.replies.lock().unwrap();
+            replies.get_mut(&purpose).and_then(VecDeque::pop_front)
+        };
+        let reply = next.unwrap_or_else(|| Reply {
+            text: "(the script has no more replies)".into(),
+            ..Reply::default()
+        });
+        if let Some(expected) = &reply.expect {
+            let last = request
+                .messages
+                .last()
+                .map(|m| serde_json::to_string(m).unwrap_or_default());
+            let last = last.unwrap_or_default();
+            if !last.contains(expected) {
+                return Err(error(format!("the script expected {expected:?} in {last}")));
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(reply.delay_ms)).await;
+        let failure = reply.error.as_ref();
+        if let Some(failure) = failure.filter(|failure| !failure.after_text) {
+            return Err(failure.raise());
+        }
+        let counted = self.count(&purpose, &request, &reply);
+        let mut pieces = Vec::new();
+        for (kind, text) in [
+            (ProviderDeltaKind::Thinking, &reply.thinking),
+            (ProviderDeltaKind::Text, &reply.text),
+        ] {
+            for word in text.split_inclusive(' ') {
+                let mut delta = ProviderDelta::new(kind);
+                delta.content = Some(word.to_owned());
+                pieces.push(Piece::Say(Box::new(delta), reply.pause_ms));
+            }
+        }
+        if let Some(failure) = failure {
+            pieces.push(Piece::Fail(failure.raise()));
+            return Ok(pieces);
+        }
+        for call in &reply.tools {
+            let id = call.id.clone().unwrap_or_else(|| {
+                let mut calls = self.shared.calls.lock().unwrap();
+                *calls += 1;
+                format!("call_{calls}")
+            });
+            let input = if call.input.is_null() {
+                json!({})
+            } else {
+                call.input.clone()
+            };
+            let mut start = ProviderDelta::new(ProviderDeltaKind::ToolUseStart);
+            start.tool_call_id = Some(id.clone());
+            start.tool_name = Some(call.name.clone());
+            let mut written = ProviderDelta::new(ProviderDeltaKind::ToolUseInput);
+            written.tool_call_id = Some(id.clone());
+            written.tool_input_delta = Some(input.to_string());
+            let mut stop = ProviderDelta::new(ProviderDeltaKind::ToolUseStop);
+            stop.tool_call_id = Some(id);
+            stop.tool_input_final = input.as_object().cloned();
+            pieces.extend([start, written, stop].map(|delta| Piece::Say(Box::new(delta), 0)));
+        }
+        let mut usage = ProviderDelta::new(ProviderDeltaKind::Usage);
+        usage.usage = Some(reply.usage.clone().unwrap_or(counted));
+        let mut finish = ProviderDelta::new(ProviderDeltaKind::Finish);
+        let calls = !reply.tools.is_empty();
+        finish.finish_reason = Some(if calls {
+            FinishReason::ToolUse
+        } else {
+            FinishReason::Stop
+        });
+        pieces.extend([usage, finish].map(|delta| Piece::Say(Box::new(delta), 0)));
+        Ok(pieces)
+    }
+}
+
+enum Piece {
+    Say(Box<ProviderDelta>, u64),
+    Fail(PortError),
+}
+
+struct Speech(VecDeque<Piece>);
+
+impl PortStream<StreamItem> for Speech {
+    fn next<'a>(&'a mut self, _: &CallCx) -> PortFuture<'a, Option<StreamItem>> {
+        native(async move {
+            match self.0.pop_front() {
+                None => Ok(None),
+                Some(Piece::Fail(error)) => Err(error),
+                Some(Piece::Say(delta, pause)) => {
+                    if pause > 0 {
+                        tokio::time::sleep(Duration::from_millis(pause)).await;
+                    }
+                    Ok(Some(StreamItem::Delta(*delta)))
+                }
+            }
+        })
+    }
+    fn aclose<'a>(&'a mut self, _: &CallCx) -> PortFuture<'a, ()> {
+        self.0.clear();
+        protocore::ports::ready(Ok(()))
+    }
+}
+
+impl LlmProvider for Voice {
+    fn stream_with_tools<'a>(
+        &'a self,
+        _: &CallCx,
+        request: LLMRequest,
+    ) -> PortFuture<'a, ProviderStream> {
+        native(async move {
+            let pieces = self.reply(request).await?;
+            Ok(Box::new(Speech(pieces.into())) as ProviderStream)
+        })
+    }
+
+    fn complete_structured<'a>(
+        &'a self,
+        cx: &CallCx,
+        request: LLMRequest,
+        _: Map<String, Value>,
+    ) -> PortFuture<'a, LLMResponse> {
+        self.complete_text(cx, request)
+    }
+
+    fn complete_text<'a>(&'a self, _: &CallCx, request: LLMRequest) -> PortFuture<'a, LLMResponse> {
+        native(async move {
+            let pieces = self.reply(request).await?;
+            let mut text = String::new();
+            for piece in pieces {
+                match piece {
+                    Piece::Fail(error) => return Err(error),
+                    Piece::Say(delta, _) if delta.kind == ProviderDeltaKind::Text => {
+                        text.push_str(&delta.content.unwrap_or_default());
+                    }
+                    Piece::Say(..) => {}
+                }
+            }
+            Ok(LLMResponse {
+                message: Message::text_message(MessageRole::Assistant, text),
+                stop_reason: StopReason::EndTurn,
+                usage: Default::default(),
+            })
+        })
+    }
+
+    fn count_tokens(&self, _: &CallCx, text: &str, _: Option<&str>) -> Result<i64, PortError> {
+        Ok(text.len() as i64 / 4)
+    }
+}
