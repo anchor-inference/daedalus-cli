@@ -46,8 +46,8 @@ type Palette struct {
 	Success    color.Color
 	Error      color.Color
 	Warning    color.Color
-	// DiffAdd and DiffRemove, nil where there is no colour quiet enough, tint whole changed rows; the Word variants mark the changed words in
-	// them; the Dim variants tint the line-number gutter beside them.
+	// DiffAdd and DiffRemove tint whole changed rows, and are nil where no colour is quiet enough; the
+	// Word variants mark the changed words in them; the Dim variants tint the line-number gutter beside them.
 	DiffAdd        color.Color
 	DiffRemove     color.Color
 	DiffAddWord    color.Color

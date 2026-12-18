@@ -138,15 +138,17 @@ func (m *Model) usageRows() []string {
 		out = append(out, "")
 	}
 	row := func(style lipgloss.Style, cells ...string) string {
-		name := max(m.width-4-5*10, 12)
+		column := 10
+		name := max(m.width-4-5*column, 12)
 		if m.width < 70 {
 			// A narrow window keeps what matters most: in, out and the cost.
-			name = max(m.width-4-3*10, 10)
+			column = min(column, max((m.width-4-10)/3, 6))
+			name = max(m.width-4-3*column, 6)
 			cells = []string{cells[0], cells[1], cells[2], cells[5]}
 		}
 		line := padRight(ansi.Truncate(cells[0], name-1, t.Glyphs.Ellipsis), name)
 		for _, c := range cells[1:] {
-			line += strings.Repeat(" ", max(10-ansi.StringWidth(c), 0)) + c
+			line += strings.Repeat(" ", max(column-ansi.StringWidth(c), 0)) + c
 		}
 		return style.Render(line)
 	}
@@ -388,6 +390,8 @@ func contextRows(ctx renderContext, u ContextUsage) []string {
 	for _, p := range u.Parts {
 		labels = max(labels, ansi.StringWidth(p.Label))
 	}
+	// A count cut off at the window's edge reads as a smaller one; a name does not mislead.
+	labels = min(labels, max(ctx.width-15, 6))
 	for i, p := range u.Parts {
 		mark, shade := g.Cell, partShade(t, p.Name, i)
 		switch p.Name {
@@ -397,7 +401,7 @@ func contextRows(ctx renderContext, u ContextUsage) []string {
 			mark, shade = g.CellHeld, t.Palette.Secondary
 		}
 		count := formatTokens(p.Tokens)
-		legend = append(legend, t.Fg(shade).Render(mark)+" "+t.Fg(t.Palette.Text).Render(padRight(p.Label, labels))+t.Dim().Render(strings.Repeat(" ", max(7-len(count), 1))+count+"  "+percent(p.Tokens)))
+		legend = append(legend, t.Fg(shade).Render(mark)+" "+t.Fg(t.Palette.Text).Render(padRight(ansi.Truncate(p.Label, labels, g.Ellipsis), labels))+t.Dim().Render(strings.Repeat(" ", max(7-len(count), 1))+count+"  "+percent(p.Tokens)))
 	}
 	if u.CompactAt > 0 {
 		legend = append(legend, "", t.Dim().Render("Summarised by itself at "+formatTokens(u.CompactAt)))
