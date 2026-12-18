@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -183,6 +184,7 @@ func names(t *testing.T, dir string) string {
 	for _, e := range entries {
 		all = append(all, strings.TrimSuffix(e.Name(), ".exe"))
 	}
+	slices.Sort(all)
 	return strings.Join(all, " ")
 }
 
