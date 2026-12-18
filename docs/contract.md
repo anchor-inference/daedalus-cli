@@ -617,7 +617,8 @@ It has **no** row in `cli_device_sessions`: that table is a device's reach over 
 and what binds the server's tools to a device. A mirrored session is in neither `/resume` list nor scope;
 its device reaches it only through the messages and the two file routes below, and only the device that
 created it. `remote` in the session view has its usual shape plus `"mirror": true`, and the view has
-`mirror` (`{state, model, effort, todos, usage, models}`).
+`mirror`: `{state, resume, model, model_label, effort, todos, usage}`. `state` is `online`, `reconnecting`
+(the link dropped less than 45 seconds ago) or `offline`, and `resume` is what `dae --resume` takes.
 
 ### Opening
 
@@ -631,7 +632,7 @@ On this connection the device also sends requests, and the server answers them:
 ```
 mirror.open {"client_session": "<dae's session id>", "stream": "<fresh id>", "title": "…",
              "cwd": "/home/you/project", "created_at": "…", "running": true,
-             "segments": ["<key>", …]}
+             "segments": ["<key>", …], "session_id": "…"}
         →   {"session_id": "…", "path": "/app/agents/…", "keep": 12}        a fresh start from segment 12
         →   {"session_id": "…", "path": "/app/agents/…", "after": 841}      the same stream goes on after 841
 mirror.close {"session_id": "…"} → {}
@@ -639,8 +640,11 @@ mirror.close {"session_id": "…"} → {}
 
 The first open of a `client_session` creates the conversation; every later one, from this process or the
 next, finds it. A conversation the operator deleted in the app is created again only by a new
-`/remote-control`, not by a reconnect (`1001`, "deleted in the app"). Only one connection carries a mirror:
+`/remote-control`, not by a reconnect: a client that has been in a conversation names it in `session_id`,
+and is refused with `1001` when that one is gone. Only one connection carries a mirror:
 a second open takes it over, and the first is told `mirror.closed {"session_id", "reason": "replaced"}`.
+When the terminal turns to another session (`/clear`, `/resume`), the device closes this one and opens that
+one on the same connection.
 
 ### Records
 
@@ -650,7 +654,9 @@ What the transcript is made of travels as `mirror.records`, a notification:
 {"session_id": "…", "stream": "…", "first": 842, "past": false, "records": [ … ]}
 ```
 
-`first` is the number of the first record; numbers run without gaps within a stream. `past` marks records
+`first` is the number of the first record; numbers run without gaps within a stream. A batch that would
+leave one is not taken: the server closes the connection with `4400`, and the client opens again and is
+told where to go on from. `past` marks records
 of turns that ended before the open: they are written to the transcript without being announced as they
 come, so two hundred old turns are neither two hundred runs nor two hundred notifications.
 
@@ -666,7 +672,9 @@ come, so two hundred old turns are neither two hundred runs nor two hundred noti
 | `mark` | `key`: the segment's key as it stands here |
 
 `parent` names the subagent a call belongs to. Its calls are not steps of the conversation and are not
-drawn as such: the app shows the parent call, and its result.
+drawn as such: the app shows the parent call, and its result. A reply that is taken back after the app has
+seen some of it is a `text` record without words, which puts nothing in its place. The agent's plan is a
+`text` record and an approval of the tool `Plan`.
 
 The server answers each batch it has taken with `mirror.ack {"session_id", "stream", "seq"}`. The device
 keeps at most 8 batches unacknowledged, so a slow link fills neither side's memory and the rest of the
@@ -685,7 +693,7 @@ when any of it changes, at most every 100 ms, and after every open:
 ```
 mirror.state {"session_id": "…",
   "title": "…", "model": "…", "model_label": "…", "effort": "…",
-  "usage": {"input", "output", "context", "window", "cost_usd"},
+  "usage": {"input", "output", "cached", "context", "window", "cost_usd"},
   "todos": [{"text", "status": "pending" | "active" | "done"}],
   "queue": [{"id", "text"}],
   "pending": [{"id", "kind": "approval", "tool", "text", "similar", "diff", "elevated", "at"},
@@ -694,7 +702,7 @@ mirror.state {"session_id": "…",
 ```
 
 A request that is in `pending` is open and one that is not is closed; `answered` says how the latest ones
-closed and where.
+closed and where. `input` is all that was read, `cached` the part of it that came from the prompt cache.
 
 ### Catching up
 
@@ -709,7 +717,8 @@ Its key is computed by the device from what it holds: the person's words, the an
 tool call's name and whether it failed; not the times, the reasoning or the outputs, which a history
 read back from disk may hold differently. The device puts a `mark` at the end of every turn and of every
 segment, and the server keeps it with the segment's place in the transcript; a segment cut off in the
-middle has no key and never matches. The server keeps the longest run of equal segments from the
+middle has no key and never matches. Notices before the first message have none either: they are said anew
+at every start. The server keeps the longest run of equal segments from the
 start, cuts the transcript after it, answers `keep`, and the device sends the rest as a new stream. A
 rewind, a `/clear` into the same session and a history the engine replaced take the same road: a new
 `stream` and a new open on the same connection.
@@ -741,10 +750,10 @@ rules.
 
 | Method | Params → result |
 |---|---|
-| `mirror.send` | `{text, id, queue, files: [{id, name, mime, size}]}` → `{}`. Steers the running turn, or waits for its end with `queue`. `id` is the client message id: a repeat is not a second message |
-| `mirror.withdraw` | `{id}` → `{text}`; `1001` when the agent has read it |
+| `mirror.send` | `{text, id, queue, files: [{id, name, mime, size}]}` → `{}`, or `{command: true}` for one of the session's commands, of which no message need come. Steers the running turn, or waits for its end with `queue`. `id` is the client message id: a repeat is not a second message |
+| `mirror.withdraw` | `{id}` → `{text, files}`; `1001` when the agent has read it |
 | `mirror.interrupt` | `{}` → `{}`; nothing running is not an error |
-| `mirror.decide` | `{id, decision: "allow" \| "similar" \| "deny", feedback}` → `{}` |
+| `mirror.decide` | `{id, decision: "allow" \| "similar" \| "deny", feedback}` → `{}`. A `deny` with `feedback` lets the turn go on, and the agent reads why; one without it stops the turn. A plan that is allowed here starts under the guard that asks about every edit |
 | `mirror.answer` | `{id, answers: [{selected: [labels], custom}]}` → `{}` |
 | `mirror.models` | `{}` → `{models: [{id, label, efforts, default, context_window}], model, effort}`: the device's own list, with its own keys |
 | `mirror.model` | `{model, effort}` → `{}` |
@@ -752,7 +761,7 @@ rules.
 | `mirror.rename` | `{title}` → `{}` |
 
 A `mirror.send` whose text is one of the session's own commands (`/compact`, `/review`, a skill) runs it,
-as it would at the terminal. `!` is no command there: a shell line typed in the app is words for the agent.
+as it would at the terminal. A command of the terminal itself (`/theme`, `/resume`) is refused. `!` is no command there: a shell line typed in the app is words for the agent.
 
 Every one carries `session_id` and is answered within 20 seconds. **The first answer wins.** The device
 decides it, since the request is the device's: an approval or a question already answered at the terminal
