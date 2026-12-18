@@ -73,6 +73,7 @@ Then say what you want done. A few things worth knowing from the start:
 dae "why does the build fail?"         # open with a first message
 dae -c                                 # go on with the latest conversation here
 dae -r                                 # choose one to go on with, also one of another agent
+dae agents                             # every conversation of this machine on one screen
 dae -p "which tests are slow?"         # one answer on stdout, for scripts
 git diff | dae -p "review this"
 ```
@@ -111,6 +112,10 @@ conversation, each fact in a file you can read and change. [Memory](docs/memory.
 **It works when no terminal is open.** A development server it started stays up, "every weekday at nine, run
 the tests" does that, and a loop repeats a prompt while you watch. One small process does this, and one switch
 ends it. [In the background](docs/background.md)
+
+**Several agents at once.** `dae --bg "find out why the tests are slow"` starts one without a terminal, if you
+like in a git worktree of its own. `dae agents` shows all of them on one screen: who works, who is done and who
+needs an answer, which you give right there. [Several agents](docs/agents.md)
 
 **Subagents** work side by side, each with a context of its own, on parts of a task or in the background.
 
@@ -178,7 +183,7 @@ What you install is downloaded from where it is published.
 - [What the agent may do](docs/permissions.md): modes, rules, settings files
 - [Components](docs/components.md): what can be switched off or installed
 - [Goals](docs/goal.md), [questions that can wait](docs/questions.md), [memory](docs/memory.md)
-- [In the background](docs/background.md): programs that stay, schedules, loops
+- [Several agents at once](docs/agents.md), [in the background](docs/background.md): programs that stay, schedules, loops
 - [The web](docs/web.md), [the browser](docs/browser.md), [voice](docs/voice.md)
 - [Skills](docs/skills.md), [packages](docs/packages.md), [secrets](docs/secrets.md)
 - [Going on with a conversation of another agent](docs/import.md)

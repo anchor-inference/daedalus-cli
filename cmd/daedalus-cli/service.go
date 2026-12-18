@@ -13,6 +13,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/anchor-inference/daedalus-cli/internal/agents"
 	"github.com/anchor-inference/daedalus-cli/internal/config"
 	"github.com/anchor-inference/daedalus-cli/internal/permission"
 	"github.com/anchor-inference/daedalus-cli/internal/programs"
@@ -21,7 +22,7 @@ import (
 )
 
 const serviceUsage = `The background service: one small process of yours that stays when the last terminal is closed.
-It keeps programs running and runs what is scheduled. Any dae that needs it starts it.
+It keeps programs running, runs what is scheduled and has the agents in the background. Any dae that needs it starts it.
 
   %[1]s service [status]     whether it runs, what it has, and how it starts
   %[1]s service start        start it now
@@ -137,7 +138,7 @@ func cmdService(args []string, stdout, stderr io.Writer) int {
 			return fail(stderr, err)
 		}
 		if action == "disable" {
-			fmt.Fprintln(stdout, "The background service is switched off. No schedule runs, and no program is kept running.")
+			fmt.Fprintln(stdout, "The background service is switched off. No schedule runs, no program is kept running, and no agent works in the background.")
 			return 0
 		}
 		text, err := serviceState(ctx, c)
@@ -185,7 +186,7 @@ func runService(c *service.Client) error {
 		return err
 	}
 	return service.Run(ctx, service.Options{Place: c.Place, Version: version, Exe: c.Exe, Autostart: c.KeepAutostart,
-		Parts: []service.Part{programs.NewKeeper(o.Secrets), schedules.NewKeeper(o.DataDir)}})
+		Parts: []service.Part{programs.NewKeeper(o.Secrets), schedules.NewKeeper(o.DataDir), agents.NewKeeper(o.ConfigDir, discardTree)}})
 }
 
 // serviceState is what `dae service` says.

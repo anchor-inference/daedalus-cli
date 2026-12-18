@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/anchor-inference/daedalus-cli/internal/agents"
 	"github.com/anchor-inference/daedalus-cli/internal/feature"
 	"github.com/anchor-inference/daedalus-cli/internal/local"
 	"github.com/anchor-inference/daedalus-cli/internal/permission"
@@ -26,6 +27,8 @@ type background struct {
 	client    *service.Client
 	schedules *schedules.Feature
 	local     *local.Backend
+	// station lets other terminals look into the conversation, nil where it could not be opened.
+	station *agents.Station
 }
 
 // newBackground finds the parts the conversation was opened with.
@@ -50,7 +53,11 @@ func (bg *background) attach(ctx context.Context) {
 		return
 	}
 	log := logger()
-	bg.client.Attach(ctx, service.Terminal{News: bg.news, Take: bg.take}, func(err error) {
+	here := service.Terminal{News: bg.news, Take: bg.take}
+	if bg.station != nil {
+		here.Joined = bg.station.Report
+	}
+	bg.client.Attach(ctx, here, func(err error) {
 		// The conversation works without it, and whatever needs it says what is wrong.
 		log.Warn("no background service", "err", err)
 	})
@@ -64,7 +71,12 @@ func (bg *background) news(all []service.News) {
 	case 0:
 		return
 	case 1:
-		bg.local.Notify(all[0].Title+" "+all[0].Text+more, all[0].Bad)
+		n := all[0]
+		if n.See == agentsCommand {
+			bg.local.Call(strings.TrimSpace(n.Title+" "+n.Text)+" · "+n.See, n.Bad)
+			return
+		}
+		bg.local.Notify(n.Title+" "+n.Text+more, n.Bad)
 		return
 	}
 	// The latest of each name: a schedule of every ten minutes has a night full of them.

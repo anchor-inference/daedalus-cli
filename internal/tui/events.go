@@ -127,7 +127,7 @@ func (m *Model) applyEvent(event Event, replay bool) tea.Cmd {
 			return ok && p.request.ID == e.ID
 		})
 		if closed && e.Via != "" && e.Via != "cli" {
-			m.flash("Answered in the " + e.Via)
+			m.flash("Answered in " + elsewhere(e.Via))
 		}
 	case RemoteChanged:
 		m.remoteChanged(e.Status)
@@ -143,7 +143,7 @@ func (m *Model) applyEvent(event Event, replay bool) tea.Cmd {
 			return ok && q.question.ID == e.ID
 		})
 		if open && e.Via != "" && e.Via != "cli" {
-			m.flash("Answered in the " + e.Via)
+			m.flash("Answered in " + elsewhere(e.Via))
 		}
 	case PlanProposed:
 		if replay {
@@ -206,6 +206,12 @@ func (m *Model) applyEvent(event Event, replay bool) tea.Cmd {
 		return m.endTurn(e)
 	case Notice:
 		m.addNotice(e.Level, e.Text)
+		if m.agents != nil && !replay {
+			m.flash(e.Text)
+		}
+		if e.Call && !replay {
+			return m.notify(e.Text)
+		}
 	case CompactionChanged:
 		m.compacting = e.Running
 		if e.Running {
@@ -254,6 +260,14 @@ func (m *Model) applyEvent(event Event, replay bool) tea.Cmd {
 		}
 	}
 	return nil
+}
+
+// elsewhere names the place a question was answered in, if not here.
+func elsewhere(via string) string {
+	if via == "terminal" {
+		return "another terminal"
+	}
+	return "the " + via
 }
 
 func effortSuffix(effort string) string {
@@ -526,7 +540,7 @@ func (m *Model) connectionChanged(e ConnectionChanged) tea.Cmd {
 // tmux passes it through only wrapped, and drops it unless the person has allowed that, so there the
 // bell rings as well; Apple's terminal has the bell alone.
 func (m *Model) notify(text string) tea.Cmd {
-	if m.focus || !m.prefs.NotifyOn() {
+	if m.focus || m.looking || !m.prefs.NotifyOn() {
 		return nil
 	}
 	seq := "\x1b]9;" + m.options.AgentName + ": " + printableLine(text) + "\x07"

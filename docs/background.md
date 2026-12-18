@@ -1,7 +1,8 @@
 # In the background
 
 When the last terminal is closed, one small process of `dae` stays: the background service. It keeps programs
-running that the agent started, and runs what you have scheduled. Nobody has to start it. The first `dae` that
+running that the agent started, runs what you have scheduled, and has your
+[agents in the background](agents.md). Nobody has to start it. The first `dae` that
 opens does, without waiting for it, and it starts again when you log in.
 
 ```bash

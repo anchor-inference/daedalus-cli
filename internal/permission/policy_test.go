@@ -71,6 +71,7 @@ func TestCommandsByMode(t *testing.T) {
 		{"/usr/local/bin/daedalus-cli skills --yes add ./x", "ask", "ask", "ask", "ask"},
 		{"dae mcp add x npx server", "ask", "ask", "ask", "ask"},
 		{"dae schedule add 'in 5m' 'look'", "ask", "ask", "ask", "ask"},
+		{"dae -w x --bg 'look'", "ask", "ask", "ask", "ask"},
 		{"dae schedule show x", "allow", "ask", "ask", "ask"},
 		{"echo x > " + o + "/new", "ask", "ask", "ask", "deny"},
 		{"cp a.go " + o + "/", "ask", "ask", "ask", "deny"},

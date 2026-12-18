@@ -644,12 +644,19 @@ func (m *Model) openInEditor(path string, done func(text string, err error) tea.
 		return nil
 	}
 	cmd := exec.Command(parts[0], append(parts[1:], path)...)
+	// The program gets the answer, and passes it on to a conversation inside the screen of /agents.
+	answer := func(text string, err error) tea.Msg {
+		if m.visiting {
+			return nestedMsg{m, done(text, err)}
+		}
+		return done(text, err)
+	}
 	return m.releasePointer(tea.ExecProcess(cmd, func(err error) tea.Msg {
 		if err != nil {
-			return done("", err)
+			return answer("", err)
 		}
 		data, err := os.ReadFile(path)
-		return done(string(data), err)
+		return answer(string(data), err)
 	}))
 }
 

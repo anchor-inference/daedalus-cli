@@ -1,0 +1,24 @@
+ Agents on this machine                                             1 at work
+
+ Waits for you
+❯ ? Prepare the release                                             $0.31  3m
+    May it? Bash git push origin v1.2.0                               project
+  ? the schedule nightly-tests                                             1m
+    Which of the two failing tests first?                  schedule · project
+
+ At work
+  ◢ Move the API to the new router                                 $1.42  12m
+    Running go test ./...                           goal · project · worktree
+
+ Stopped
+  ⏸ Update the dependencies                                               26h
+    Interrupted at: Running npm update                                   site
+
+ Done
+  ✔ Write the guide                                                 $0.20  2h
+    The guide is in docs/first-steps.md. …                 2 questions · site
+
+
+
+ enter open · n new · i interrupt · x stop · / search · f by folder
+ d definitions · esc back

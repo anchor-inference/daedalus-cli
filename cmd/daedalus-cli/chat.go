@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/anchor-inference/daedalus-cli/internal/agents"
 	"github.com/anchor-inference/daedalus-cli/internal/app"
 	"github.com/anchor-inference/daedalus-cli/internal/config"
 	"github.com/anchor-inference/daedalus-cli/internal/tui"
@@ -31,8 +32,11 @@ type chat struct {
 	maxCost                                                         float64
 	remote, worktree                                                optional
 	scripted                                                        bool
-	// display is what the prompt of a schedule is shown as.
-	display string
+	// called names the run of a schedule, and display is what its prompt is shown as.
+	called, display string
+	// behind is --bg, host the agent in the background this process is to be.
+	behind bool
+	host   string
 }
 
 // list is a flag that may be given more than once.
@@ -77,6 +81,10 @@ func (c *chat) register(fs *flag.FlagSet) {
 	fs.Var(&c.worktree, "w", "")
 	// Not in the help: the scripted agent of the tests, for trying the interface without a model.
 	fs.BoolVar(&c.scripted, "fake-backend", false, "")
+	// Nor this one: it is how the background service starts an agent.
+	fs.StringVar(&c.host, "agent-host", "", "")
+	fs.BoolVar(&c.behind, "bg", false, "")
+	fs.BoolVar(&c.behind, "background", false, "")
 	fs.DurationVar(&c.timeout, "timeout", 0, "")
 	fs.StringVar(&c.model, "model", "", "")
 	fs.StringVar(&c.effort, "effort", "", "")
@@ -186,14 +194,14 @@ func cmdMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	var notes []tui.ContextNote
 	if c.goal = strings.TrimSpace(c.goal); c.goal != "" {
-		if !c.print || messages {
-			return wrong(errors.New("--goal goes with -p; on the screen it is /goal"))
+		if !c.print && !c.behind || messages {
+			return wrong(errors.New("--goal goes with -p or --bg; on the screen it is /goal"))
 		}
 		if prompt != "" {
 			return wrong(errors.New("with --goal the goal is the prompt: write it all there"))
 		}
 	}
-	if c.print && !messages && !isTerminal(stdin) {
+	if (c.print || c.behind) && !messages && !isTerminal(stdin) {
 		// Piped input is the prompt, or context for it, as `cat log | dae -p "why?"`.
 		wait := time.Duration(0)
 		if strings.TrimSpace(prompt+c.goal) != "" {
@@ -248,6 +256,18 @@ func cmdMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err != nil {
 		return wrong(err)
 	}
+	if c.behind {
+		if server {
+			return wrong(errors.New("--bg is for the agent on this machine, and this conversation is on a server"))
+		}
+		for _, note := range notes {
+			prompt += "\n\n" + note.Title + ":\n" + note.Text
+		}
+		if err := c.sendOff(ctx, fs, prompt, stdout); err != nil {
+			return fail(stderr, err)
+		}
+		return 0
+	}
 	var s *session
 	if server {
 		var local []string
@@ -277,6 +297,17 @@ func cmdMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	defer func() {
 		// After the engine and the commands: until then something may still be written there.
 		s.Close()
+		if c.host != "" {
+			return // the worktree stays as long as the agent is in the list
+		}
+		if s.behind != nil {
+			args, _, _ := c.passedOn(fs)
+			if err := s.handOver(args, stdout); err == nil {
+				return
+			} else {
+				fmt.Fprintf(stderr, "%s: it does not go on in the background: %v\n", name(), err)
+			}
+		}
 		s.farewell(c.print, stdout, stderr)
 	}()
 
@@ -286,6 +317,15 @@ func cmdMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if request.Resume, err = s.find(ctx, c.resume, stdin, stdout); err != nil {
 			return fail(stderr, err)
 		}
+	}
+	if c.host != "" {
+		if err := s.live(ctx, c.host, request, stdin); err != nil {
+			return fail(stderr, err)
+		}
+		return 0
+	}
+	if c.print && c.called != "" && !server {
+		s.follow(ctx, agents.Scheduled, c.called)
 	}
 	if c.print {
 		stdout := stdout
@@ -297,6 +337,20 @@ func cmdMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return h.RunStream(ctx, stdin)
 		}
 		return h.Run(ctx, prompt)
+	}
+	if r, ok := s.held(ctx, request); ok {
+		if !isTerminal(stdin) || !isTerminalWriter(stdout) || c.plain {
+			return fail(stderr, fmt.Errorf("an agent in the background has this conversation; `%s agents` in a terminal opens it", name()))
+		}
+		if prompt != "" {
+			if err := with(ctx, r, func(f *agents.Far, _ tui.Session) error { return f.Send(ctx, tui.Prompt{Text: prompt}) }); err != nil {
+				return fail(stderr, err)
+			}
+		}
+		if err := showAgents(ctx, s.background.client, r.ID); err != nil {
+			return fail(stderr, err)
+		}
+		return 0
 	}
 	request.Prompt = prompt
 	s.remote, s.globals = c.remote.value, c.globals

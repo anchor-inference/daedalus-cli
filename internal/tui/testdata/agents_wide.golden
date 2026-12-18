@@ -1,0 +1,34 @@
+ Agents on this machine                   1 at work │ Prepare the release                                        tab to take part
+                                                    │ /work/project
+ Waits for you                                      │╭─ Daedalus ───────────────────────────────────────────────────────────────╮
+❯ ? Prepare the release                   $0.31  3m ││                                                                          │
+    May it? Bash git push origin v1.2.0     project ││   ▚▖ ▟▙ ▗▞   Sonnet · medium · http://127.0.0.1:8765                     │
+  ? the schedule nightly-tests                   1m ││   ▝▜▛▘▝▜▛▘   /work/project                                               │
+    Which of the two failing t…  schedule · project ││     ▜▄▄▛     / commands  @ files  ! shell  ? shortcuts                   │
+                                                    ││                                                                          │
+ At work                                            │╰──────────────────────────────────────────────────────────────────────────╯
+  ◢ Move the API to the new router       $1.42  12m │
+    Running go test ./.…  goal · project · worktree │
+                                                    │
+ Stopped                                            │
+  ⏸ Update the dependencies                     26h │
+    Interrupted at: Running npm update         site │
+                                                    │
+ Done                                               │
+  ✔ Write the guide                       $0.20  2h │
+    The guide is in docs/first…  2 questions · site │
+                                                    │
+ Open                                               │
+  ● Design the settings page                     1m │
+    Nothing to do yet            this one · project │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │                                                          ◑ medium · /effort
+                                                    │─────────────────────────────────────────────────────────────────────────────
+                                                    │❯ Try "explain what this project does"
+ enter open · n new · i interrupt · x stop          │─────────────────────────────────────────────────────────────────────────────
+ / search · f by folder · d definitions · esc back  │  ⏸ manual mode on · ? for shortcuts       Sonnet · medium · ▰▰▰▰▰▱ 91% left

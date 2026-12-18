@@ -63,6 +63,14 @@ type Options struct {
 	Background Background
 	// Voice is voice input on this machine, nil without it.
 	Voice Voice
+	// Agents are the conversations of this machine, nil where the agent runs elsewhere. With AgentsOnly
+	// the program shows them and nothing else; OpenAgent is one of them to open at once.
+	Agents     Agents
+	AgentsOnly bool
+	OpenAgent  string
+	// Leave lets the conversation go on in the background, with a prompt or without one. It is called
+	// when the screen has closed. Nil where that cannot be.
+	Leave func(prompt string)
 }
 
 // Run shows the interface until the person exits.
@@ -184,7 +192,11 @@ type Model struct {
 	asked int
 	pager *pager
 	voice talking
-	sel   *selection
+	// agents is the screen of /agents, over everything else. A conversation inside such a screen is
+	// visiting, and looking while it is only shown beside the list.
+	agents            *agentsScreen
+	visiting, looking bool
+	sel               *selection
 	// clicked is the last mouse press.
 	clicked click
 	hover   hover
@@ -323,6 +335,9 @@ func (m *Model) now() time.Time { return m.options.Now() }
 // Init starts the session and the event reader.
 func (m *Model) Init() tea.Cmd {
 	cmds := []tea.Cmd{m.startSession(m.options.Start), m.readEvents(), m.detectBranch(), m.loadCommands(), m.loadModels(), m.startRemote(), m.lookAtVoice(nil)}
+	if m.options.AgentsOnly {
+		cmds = []tea.Cmd{m.readEvents(), m.openAgentsScreen()}
+	}
 	if m.options.Dark == nil {
 		cmds = append(cmds, tea.RequestBackgroundColor)
 	}
@@ -475,6 +490,11 @@ func (m *Model) hasLiveTool() bool {
 
 // Update is the one place state changes.
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.agents != nil {
+		if cmd, done := m.agents.update(m, msg); done {
+			return m, cmd
+		}
+	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
@@ -660,6 +680,10 @@ func (m *Model) started_(msg startedMsg) tea.Cmd {
 		// An agent on this machine has no connection to speak of and never reports one.
 		m.conn = Online
 	}
+	if m.visiting {
+		// It has its mode, and the one kept here is for conversations begun here.
+		return tea.Batch(m.tickIfNeeded(), m.refreshStatus())
+	}
 	return tea.Batch(m.commit(), m.tickIfNeeded(), m.refreshStatus(), m.call("guard", func(ctx context.Context) error {
 		return m.backend.SetGuard(ctx, m.guard)
 	}))
@@ -684,7 +708,11 @@ func (m *Model) loadSession(session Session) {
 	m.goal, m.lateGoalNotes = session.Goal, nil
 	m.touchHeader()
 	if session.Running {
-		m.beginTurn(m.now())
+		began := session.Began
+		if began.IsZero() {
+			began = m.now()
+		}
+		m.beginTurn(began)
 	}
 	for _, event := range session.Pending {
 		m.applyEvent(event, false)
@@ -782,7 +810,7 @@ func (m *Model) appendBlock(b *block) {
 
 func (m *Model) screenReader() bool { return m.prefs.ScreenReader }
 
-func (m *Model) inline() bool { return m.prefs.Inline || m.prefs.ScreenReader }
+func (m *Model) inline() bool { return !m.visiting && (m.prefs.Inline || m.prefs.ScreenReader) }
 
 func (m *Model) quit() tea.Cmd {
 	m.quitting = true

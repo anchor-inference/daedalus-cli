@@ -234,3 +234,12 @@ func (b *Backend) Notify(text string, bad bool) {
 	}
 	b.emit(tui.Notice{Level: level, Text: text})
 }
+
+// Call is a line like Notify's that also calls a person who looks at another window.
+func (b *Backend) Call(text string, bad bool) {
+	level := tui.NoticeInfo
+	if bad {
+		level = tui.NoticeWarning
+	}
+	b.emit(tui.Notice{Level: level, Text: text, Call: true})
+}

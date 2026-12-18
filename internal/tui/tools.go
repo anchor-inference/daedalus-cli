@@ -257,6 +257,11 @@ func doing(name string, input map[string]any, cwd string) string {
 	return strings.TrimSpace(display + " " + arg)
 }
 
+// Doing is the same for who lists conversations without drawing them.
+func Doing(name string, input map[string]any, cwd string) string {
+	return oneLine(doing(name, input, cwd))
+}
+
 // gerund puts the first word of an instruction into its -ing form: "List the files" is what was asked
 // for, "Listing the files" is what is going on. A word that does not look like an English verb is
 // left as it is.

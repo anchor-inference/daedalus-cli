@@ -43,7 +43,7 @@ func (c *Client) On() bool { return c.config.On(ID, true) }
 
 // Call asks the service something and starts it first when it is not there.
 func (c *Client) Call(ctx context.Context, method string, params, result any) error {
-	conn, _, err := c.connect(ctx, true, false, silent{})
+	conn, _, err := c.connect(ctx, true, Hello{}, silent{})
 	if err != nil {
 		return err
 	}
@@ -53,7 +53,7 @@ func (c *Client) Call(ctx context.Context, method string, params, result any) er
 
 // Ask asks a service that runs, and starts none.
 func (c *Client) Ask(ctx context.Context, method string, params, result any) error {
-	conn, _, err := c.connect(ctx, false, false, silent{})
+	conn, _, err := c.connect(ctx, false, Hello{}, silent{})
 	if err != nil {
 		return err
 	}
@@ -63,7 +63,7 @@ func (c *Client) Ask(ctx context.Context, method string, params, result any) err
 
 // Start starts the service when it is not there, and gives what is running then.
 func (c *Client) Start(ctx context.Context) (Running, error) {
-	conn, w, err := c.connect(ctx, true, false, silent{})
+	conn, w, err := c.connect(ctx, true, Hello{}, silent{})
 	if err != nil {
 		return Running{}, err
 	}
@@ -73,7 +73,7 @@ func (c *Client) Start(ctx context.Context) (Running, error) {
 
 // Stop stops it and waits until it has gone.
 func (c *Client) Stop(ctx context.Context) error {
-	conn, _, err := c.connect(ctx, false, false, silent{})
+	conn, _, err := c.connect(ctx, false, Hello{}, silent{})
 	if err != nil {
 		return err
 	}
@@ -115,7 +115,7 @@ func (silent) Request(context.Context, string, json.RawMessage) (any, error) {
 const patience = 10 * time.Second
 
 // connect is a greeted connection. With start the service is started when there is none.
-func (c *Client) connect(ctx context.Context, start, terminal bool, handler engine.Handler) (*connection, Welcome, error) {
+func (c *Client) connect(ctx context.Context, start bool, as Hello, handler engine.Handler) (*connection, Welcome, error) {
 	if start && !c.On() {
 		return nil, Welcome{}, ErrOff
 	}
@@ -123,7 +123,7 @@ func (c *Client) connect(ctx context.Context, start, terminal bool, handler engi
 	defer cancel()
 	var child detached.Process
 	for {
-		conn, w, err := c.dial(ctx, terminal, handler)
+		conn, w, err := c.dial(ctx, as, handler)
 		switch {
 		case err == nil && !w.Replacing:
 			return conn, w, nil
@@ -142,7 +142,7 @@ func (c *Client) connect(ctx context.Context, start, terminal bool, handler engi
 		case child.Pid != 0 && !child.Alive():
 			// It ended at once: another one was faster and answers in a moment, or something is wrong.
 			time.Sleep(200 * time.Millisecond)
-			if conn, w, err := c.dial(ctx, terminal, handler); err == nil && !w.Replacing {
+			if conn, w, err := c.dial(ctx, as, handler); err == nil && !w.Replacing {
 				return conn, w, nil
 			}
 			return nil, w, fmt.Errorf("the background service does not start%s", c.lastWords())
@@ -157,7 +157,7 @@ func (c *Client) connect(ctx context.Context, start, terminal bool, handler engi
 
 func (c *Client) leaving() bool { return Running{}.leaving(c.Place) }
 
-func (c *Client) dial(ctx context.Context, terminal bool, handler engine.Handler) (*connection, Welcome, error) {
+func (c *Client) dial(ctx context.Context, as Hello, handler engine.Handler) (*connection, Welcome, error) {
 	var w Welcome
 	r, err := c.Place.running()
 	if err != nil || r.Socket == "" {
@@ -168,7 +168,8 @@ func (c *Client) dial(ctx context.Context, terminal bool, handler engine.Handler
 		return nil, w, ErrNotRunning
 	}
 	conn := &connection{net: n, rpc: engine.NewConn(n, n, handler)}
-	if err := conn.rpc.Call(ctx, "hello", Hello{Protocol: Protocol, Version: c.version, Exe: c.Exe, Terminal: terminal}, &w); err != nil {
+	as.Protocol, as.Version, as.Exe = Protocol, c.version, c.Exe
+	if err := conn.rpc.Call(ctx, "hello", as, &w); err != nil {
 		conn.close()
 		return nil, w, err
 	}
@@ -201,7 +202,15 @@ type Terminal struct {
 	News func([]News)
 	// Take is offered something, such as the prompt of a schedule, and says whether it took it.
 	Take func(method string, params json.RawMessage) bool
+	// Hosted is a conversation that runs in the background: it gets no news.
+	Hosted bool
+	// Joined is called on its own each time the conversation is known to a service, with the way to ask
+	// that one something; gone ends with the connection.
+	Joined func(gone context.Context, ask Asker)
 }
+
+// Asker asks the service something over a connection that stays.
+type Asker func(ctx context.Context, method string, params, result any) error
 
 type terminalHandler struct {
 	t        Terminal
@@ -239,7 +248,8 @@ func (c *Client) Attach(ctx context.Context, t Terminal, failed func(error)) {
 		start := true
 		for wait := time.Second; ; wait = min(2*wait, time.Minute) {
 			h := &terminalHandler{t: t}
-			conn, _, err := c.connect(ctx, start, true, h)
+			as := Hello{Terminal: !t.Hosted, Hosted: t.Hosted}
+			conn, _, err := c.connect(ctx, start, as, h)
 			for err != nil {
 				if start && ctx.Err() == nil && !errors.Is(err, ErrOff) {
 					failed(err)
@@ -250,13 +260,18 @@ func (c *Client) Attach(ctx context.Context, t Terminal, failed func(error)) {
 				case <-ctx.Done():
 					return
 				}
-				conn, _, err = c.connect(ctx, start, true, h)
+				conn, _, err = c.connect(ctx, start, as, h)
 			}
 			began := time.Now()
+			here, gone := context.WithCancel(ctx)
+			if t.Joined != nil {
+				go t.Joined(here, conn.call)
+			}
 			select {
 			case <-conn.rpc.Done():
 			case <-ctx.Done():
 			}
+			gone()
 			conn.close()
 			h.mu.Lock()
 			stopping := h.stopping
@@ -275,6 +290,32 @@ func (c *Client) Attach(ctx context.Context, t Terminal, failed func(error)) {
 			}
 		}
 	}()
+}
+
+// Listen asks a running service for something that goes on, and gives heard whatever comes of it, until
+// ctx or the service ends. heard must not block.
+func (c *Client) Listen(ctx context.Context, method string, params any, heard func(method string, params json.RawMessage)) error {
+	conn, _, err := c.connect(ctx, false, Hello{}, listener(heard))
+	if err != nil {
+		return err
+	}
+	defer conn.close()
+	if err := conn.call(ctx, method, params, nil); err != nil {
+		return err
+	}
+	select {
+	case <-conn.rpc.Done():
+		return ErrNotRunning
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+type listener func(method string, params json.RawMessage)
+
+func (l listener) Notify(method string, params json.RawMessage) { l(method, params) }
+func (listener) Request(context.Context, string, json.RawMessage) (any, error) {
+	return nil, errors.New("nobody is here")
 }
 
 // LastLog is the end of what the service says of itself.

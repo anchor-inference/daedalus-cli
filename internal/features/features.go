@@ -3,6 +3,7 @@
 package features
 
 import (
+	"github.com/anchor-inference/daedalus-cli/internal/agents"
 	"github.com/anchor-inference/daedalus-cli/internal/auth"
 	"github.com/anchor-inference/daedalus-cli/internal/browser"
 	"github.com/anchor-inference/daedalus-cli/internal/feature"
@@ -31,6 +32,7 @@ func All(p Places) []feature.Feature {
 		service.New(background),
 		programs.New(background, p.ConfigDir),
 		schedules.New(background, p.ConfigDir),
+		agents.NewFeature(background, p.ConfigDir),
 		memory.Feature{Config: feature.Config{Dir: p.ConfigDir}},
 		browser.Feature{Config: feature.Config{Dir: p.ConfigDir}, DataDir: p.DataDir},
 		Secrets{Keeper: p.Secrets},

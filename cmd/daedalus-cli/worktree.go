@@ -148,6 +148,11 @@ func (w *worktree) changes() (string, error) {
 func (w *worktree) leave(say io.Writer) (kept bool) {
 	// On Windows the folder a program is in cannot be removed.
 	_ = os.Chdir(w.origin)
+	return w.remove(say)
+}
+
+// remove does it from outside the folder.
+func (w *worktree) remove(say io.Writer) (kept bool) {
 	changes, err := w.changes()
 	if err != nil {
 		fmt.Fprintf(say, "dae: the worktree %s was kept: %v\n", w.root, err)

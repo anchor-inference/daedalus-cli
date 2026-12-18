@@ -1,0 +1,34 @@
+ Agents on this machine                   1 at work │ Write the guide
+                                                    │
+ Waits for you                                      │ State     done
+  ? Prepare the release                   $0.31  3m │ Folder    /work/site
+    May it? Bash git push origin v1.2.0     project │ Cost      $0.20
+  ? the schedule nightly-tests                   1m │
+    Which of the two failing t…  schedule · project │ What it was asked
+                                                    │  Write a guide for people who install it for the first time
+ At work                                            │
+  ◢ Move the API to the new router       $1.42  12m │ What it said last
+    Running go test ./.…  goal · project · worktree │  The guide is in docs/first-steps.md.
+                                                    │  It has five parts.
+ Stopped                                            │
+  ⏸ Update the dependencies                     26h │
+    Interrupted at: Running npm update         site │
+                                                    │
+ Done                                               │
+❯ ✔ Write the guide                       $0.20  2h │
+    The guide is in docs/first…  2 questions · site │
+                                                    │
+ Open                                               │
+  ● Design the settings page                     1m │
+    Nothing to do yet            this one · project │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+ enter open · n new · x delete · / search           │
+ f by folder · d definitions · esc back             │
