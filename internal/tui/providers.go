@@ -29,3 +29,18 @@ type ProviderInfo struct {
 	// KeyURL is the page where a person gets a key.
 	KeyURL string
 }
+
+// State says where its key comes from, or that it needs none.
+func (p ProviderInfo) State() string {
+	switch {
+	case p.Variable != "":
+		return "uses " + p.Variable + " from the environment"
+	case p.Stored:
+		return "its key is stored"
+	case p.Ready:
+		return "runs on this machine"
+	case !p.NeedsKey:
+		return "does not answer on this machine"
+	}
+	return ""
+}

@@ -1183,6 +1183,37 @@ func SaveLogin(store auth.Store, cfg *config.File, profile, server string, appro
 	return cfg.Save()
 }
 
+// ForgetLogin takes a pairing back: the token, and the device in the profile. The server keeps the device
+// in its list until it is revoked there.
+func ForgetLogin(store auth.Store, cfg *config.File, profile string) error {
+	if err := store.Delete(profile); err != nil && !errors.Is(err, auth.ErrNotFound) {
+		return err
+	}
+	p, known := cfg.Profiles[profile]
+	if !known {
+		return nil
+	}
+	p.DeviceID, p.DeviceName = "", ""
+	cfg.Profiles[profile] = p
+	return cfg.Save()
+}
+
+// PairedWith is the server of this conversation, while this machine keeps a token for it.
+func (b *Backend) PairedWith() string {
+	if b.opt.Store == nil || b.opt.Config == nil {
+		return ""
+	}
+	if _, err := b.opt.Store.Get(b.opt.Profile); err != nil {
+		return ""
+	}
+	return b.opt.Client.Base()
+}
+
+// Unpair forgets the token. The connection that is open goes on to the end of this conversation.
+func (b *Backend) Unpair(context.Context) error {
+	return ForgetLogin(b.opt.Store, b.opt.Config, b.opt.Profile)
+}
+
 // FinalAnswer is the turn's answer as the transcript has it: the streamed deltas are live only, and a
 // drop part way would leave a streamed copy short.
 func (b *Backend) FinalAnswer(ctx context.Context, sid, run string) string {

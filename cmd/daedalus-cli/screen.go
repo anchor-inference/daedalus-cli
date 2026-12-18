@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/anchor-inference/daedalus-cli/internal/app"
@@ -91,21 +92,43 @@ func remoteControl(inner tui.Backend, g globals) (remote.Controller, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The screen and the connection both come here.
+	var mu sync.Mutex
+	token := func(server string) string {
+		// The stored token belongs to the server the profile was paired with, and is told to no other.
+		if server == "" || server != cfg.Profiles[sel.Name].Server {
+			return ""
+		}
+		token, _, err := auth.Token(store, sel.Name)
+		if err != nil || !client.IsDeviceToken(token) {
+			return ""
+		}
+		return token
+	}
 	return remote.Wrap(inner, remote.Options{
 		Version: version, Server: sel.Profile.Server, Log: logger(),
 		Token: func(server string) string {
-			// The stored token belongs to the server the profile was paired with, and is told to no other.
-			if server != cfg.Profiles[sel.Name].Server {
-				return ""
+			mu.Lock()
+			defer mu.Unlock()
+			return token(server)
+		},
+		Paired: func() string {
+			mu.Lock()
+			defer mu.Unlock()
+			if _, err := store.Get(sel.Name); err != nil {
+				return "" // one from the environment is not ours to forget
 			}
-			token, _, err := auth.Token(store, sel.Name)
-			if err != nil || !client.IsDeviceToken(token) {
-				return ""
-			}
-			return token
+			return cfg.Profiles[sel.Name].Server
 		},
 		Save: func(server string, approved auth.Approved) error {
+			mu.Lock()
+			defer mu.Unlock()
 			return app.SaveLogin(store, cfg, sel.Name, server, approved)
+		},
+		Forget: func() error {
+			mu.Lock()
+			defer mu.Unlock()
+			return app.ForgetLogin(store, cfg, sel.Name)
 		},
 	}), nil
 }

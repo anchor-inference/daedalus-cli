@@ -388,6 +388,49 @@ func TestLoginOfALocalAgentNeverShowsTheKey(t *testing.T) {
 	}
 }
 
+// paired is an agent on this machine that is paired with a server as well.
+type paired struct {
+	*FakeLocal
+	server string
+}
+
+func (p *paired) PairedWith() string { return p.server }
+
+func (p *paired) Unpair(context.Context) error { p.server = ""; return nil }
+
+func TestLogoutForgetsAKeyOrThePairing(t *testing.T) {
+	h := newHarness(t, 100, 30)
+	k := &paired{NewFakeLocal("/work/project"), "http://127.0.0.1:8765"}
+	h.m.backend = k
+	h.typeText("/logout")
+	h.key("enter")
+	h.golden("logout")
+	h.key("down", "enter")
+	h.contains("no longer paired with http://127.0.0.1:8765")
+	if k.server != "" || !k.stored["openai"] {
+		t.Fatalf("%+v %v", k.server, k.stored)
+	}
+	h.typeText("/logout anthropic")
+	h.key("enter")
+	h.contains("stored are: openai")
+	h.typeText("/logout OpenAI")
+	h.key("enter")
+	h.contains("It still works until you revoke it")
+	if k.stored["openai"] {
+		t.Fatal("the key was kept")
+	}
+	h.typeText("/logout")
+	h.key("enter")
+	h.contains("No key and no pairing is stored")
+}
+
+func TestDoctorSaysWhatIsWrong(t *testing.T) {
+	h := newHarness(t, 100, 30)
+	h.typeText("/doctor")
+	h.key("enter")
+	h.golden("doctor")
+}
+
 func TestALateAnswerDoesNotLandInAnotherDialog(t *testing.T) {
 	h := newHarness(t, 100, 30)
 	asked := h.m.openMCP()

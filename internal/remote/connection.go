@@ -40,6 +40,9 @@ type Options struct {
 	Server string
 	// Token is the stored device token for an address, empty when this machine is not paired with it.
 	Token func(server string) string
+	// Paired is the address this machine is paired with, empty without a pairing. Forget ends that.
+	Paired func() string
+	Forget func() error
 	// Save keeps the outcome of a pairing.
 	Save func(server string, approved auth.Approved) error
 	Log  *slog.Logger
@@ -156,6 +159,25 @@ func (b *Bridge) token(server string) string {
 		return ""
 	}
 	return b.opt.Token(server)
+}
+
+// PairedWith is the server /logout offers to forget.
+func (b *Bridge) PairedWith() string {
+	if b.opt.Paired == nil {
+		return ""
+	}
+	return b.opt.Paired()
+}
+
+// Unpair ends remote control, which lives on the pairing, and forgets its token.
+func (b *Bridge) Unpair(ctx context.Context) error {
+	if b.opt.Forget == nil {
+		return errors.New("this terminal keeps no pairing")
+	}
+	if err := b.DisconnectRemote(ctx); err != nil {
+		return err
+	}
+	return b.opt.Forget()
 }
 
 // ConnectRemote turns remote control on. With it on already, it takes the name and leaves the rest.

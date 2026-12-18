@@ -85,6 +85,16 @@ func (f *Fake) startJob(command, description string) string {
 	return id
 }
 
+func (f *Fake) Checkup(ctx context.Context) ([]Check, error) {
+	return []Check{
+		{Label: "version", OK: true, Text: "dae 0.1.0-dev (linux/amd64)"},
+		{Label: "settings", OK: true, Text: "4 permission rules"},
+		{Label: "engine", OK: true, Text: "0.1.0 (process 4211)"},
+		{Label: "anthropic", OK: true, Text: "answers; the key is in the keychain"},
+		{Label: "openai", Text: "The provider did not accept this key (401). Add another with /login."},
+	}, nil
+}
+
 // FakeLocal is the fake as an agent on this machine, which keeps the person's own keys in place of a
 // pairing.
 type FakeLocal struct {

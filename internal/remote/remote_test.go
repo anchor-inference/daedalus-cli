@@ -433,6 +433,9 @@ func TestNothingOfTheBackendIsHidden(t *testing.T) {
 	if _, ok := Wrap(tui.NewFakeLocal("/work"), Options{}).(tui.ProviderKeeper); !ok {
 		t.Fatal("the keys of an agent on this machine are hidden under the bridge")
 	}
+	if _, ok := b.(tui.Doctor); !ok {
+		t.Fatal("/doctor is gone")
+	}
 	if _, ok := Wrap(struct{ tui.Backend }{tui.NewFake("/work")}, Options{}).(tui.JobKeeper); ok {
 		t.Fatal("a backend without jobs got them under the bridge")
 	}

@@ -93,6 +93,7 @@ const (
 type Controller interface {
 	tui.Backend
 	tui.RemoteController
+	tui.Unpairer
 	// Close says goodbye to the server, so the app shows at once that the terminal is gone. The wrapped
 	// backend is its owner's to close.
 	Close()
@@ -112,6 +113,7 @@ type full struct {
 	tui.MemoryLister
 	tui.RuleKeeper
 	tui.GuardLister
+	tui.Doctor
 	sessions
 	plans
 }
@@ -146,7 +148,7 @@ func Wrap(inner tui.Backend, opt Options) Controller {
 		return b
 	}
 	f := full{Bridge: b, ContextSource: all, SideAsker: all, JobKeeper: all, MCPKeeper: all, AgentLister: all, HookLister: all,
-		MemoryLister: all, RuleKeeper: all, GuardLister: all, sessions: sessions{all, b}, plans: plans{all, b}}
+		MemoryLister: all, RuleKeeper: all, GuardLister: all, Doctor: all, sessions: sessions{all, b}, plans: plans{all, b}}
 	if keeper, ok := inner.(tui.ProviderKeeper); ok {
 		// An agent that keeps the person's own keys. Without this /login would offer to pair with a server
 		// that this session does not run on.

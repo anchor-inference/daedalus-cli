@@ -26,6 +26,27 @@ type Everything interface {
 	PlanReviewer
 	SessionKeeper
 	GuardLister
+	Doctor
+}
+
+// Doctor answers /doctor: whether what a conversation needs is there, each part with what is wrong.
+type Doctor interface {
+	Checkup(ctx context.Context) ([]Check, error)
+}
+
+// Check is one part that was looked at. Text is what was found, or what is wrong when OK is false.
+type Check struct {
+	Label string
+	OK    bool
+	Text  string
+}
+
+// Unpairer forgets the pairing of this machine with a Daedalus server, which /logout offers beside the
+// keys of a ProviderKeeper.
+type Unpairer interface {
+	// PairedWith is the server's address, empty when there is no pairing.
+	PairedWith() string
+	Unpair(ctx context.Context) error
 }
 
 // ContextSource answers /context: what fills the window, by part.
