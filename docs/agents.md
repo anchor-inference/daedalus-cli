@@ -13,6 +13,10 @@ In a conversation, `/agents` opens the same screen, and `/background` lets the c
 without you: the terminal is free, and the agent takes up what it was doing. A command that runs at that moment
 is stopped, and the agent is told so. `/background run all the tests` gives it something to do as well.
 
+It goes on with what the conversation has at that moment: the model, the permission mode, the folders and rules you
+added or took back. The same holds whenever it is started again later. `dae -r` gives them back too, unless the
+command line says what the agent may do.
+
 ## The screen
 
 It lists what lives on this machine now: the conversations open in terminals, the agents in the background and
@@ -65,7 +69,9 @@ starts it again.
 - In a folder you have not trusted yet, an agent in the background leaves out the project's own settings, hooks
   and MCP servers, since nobody is asked. Start `dae` there once.
 - A worktree stays as long as its agent is in the list. When you delete the agent and nothing was changed, the
-  worktree goes too; otherwise it is kept, and the screen says where.
+  worktree goes too; otherwise it is kept, and the screen says where. Files that git ignores count as changes.
+- `/loop` works in the background as well, and keeps the agent's process. A loop of your terminal ends with
+  `/background`, and has to be begun again there.
 - Deleting an agent does not delete its conversation: `dae sessions` still has it.
 - The agent asks you before it starts another one this way, in every permission mode but bypass.
 - It needs the [background service](background.md). `dae service disable` stops all of them.

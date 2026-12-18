@@ -21,6 +21,7 @@ import (
 	"github.com/anchor-inference/daedalus-cli/internal/config"
 	"github.com/anchor-inference/daedalus-cli/internal/local"
 	"github.com/anchor-inference/daedalus-cli/internal/service"
+	"github.com/anchor-inference/daedalus-cli/internal/settings"
 	"github.com/anchor-inference/daedalus-cli/internal/tui"
 	"github.com/anchor-inference/daedalus-cli/internal/voice"
 )
@@ -61,11 +62,23 @@ func (f followed) SetGuard(ctx context.Context, g tui.Guard) error {
 	defer f.hub.Look()
 	return f.Backend.SetGuard(ctx, g)
 }
+func (f followed) AddRule(ctx context.Context, r tui.PermissionRule) error {
+	defer f.hub.Look()
+	return f.Backend.AddRule(ctx, r)
+}
+func (f followed) RemoveRule(ctx context.Context, r tui.PermissionRule) error {
+	defer f.hub.Look()
+	return f.Backend.RemoveRule(ctx, r)
+}
+func (f followed) AddFolder(ctx context.Context, path string) error {
+	defer f.hub.Look()
+	return f.Backend.AddFolder(ctx, path)
+}
 
 // follow lets other terminals look into the conversation, until ctx ends. It comes before the
 // conversation is opened.
 func (s *session) follow(ctx context.Context, kind tui.AgentKind, title string) {
-	s.hub = agents.NewHub(s.local, s.local.GuardName, true)
+	s.hub = agents.NewHub(s.local, s.local.Grants, true)
 	s.Backend = followed{s.local, s.hub}
 	if os.Getenv("CI") != "" && kind == agents.Terminal {
 		return
@@ -108,21 +121,26 @@ const forgotten = 30 * time.Minute
 func (s *session) live(ctx context.Context, id string, request tui.StartRequest, in io.Reader) error {
 	ctx, leave := context.WithCancel(ctx)
 	defer leave()
-	var task agents.Task
-	if err := json.NewDecoder(in).Decode(&task); err != nil && !errors.Is(err, io.EOF) {
+	var errand agents.Errand
+	if err := json.NewDecoder(in).Decode(&errand); err != nil && !errors.Is(err, io.EOF) {
 		return err
+	}
+	if errand.Grants != nil {
+		if err := s.local.Regrant(*errand.Grants); err != nil {
+			return err
+		}
 	}
 	control, err := remoteControl(s.Backend, s.globals)
 	if err != nil {
 		return err
 	}
 	defer control.Close()
-	s.hub = agents.NewHub(control, s.local.GuardName, false)
+	s.hub = agents.NewHub(control, s.local.Grants, false)
 	opened, err := s.hub.Start(ctx, request)
 	if err != nil {
 		return err
 	}
-	if err := task.Begin(ctx, control, opened); err != nil {
+	if err := errand.Task.Begin(ctx, control, opened); err != nil {
 		return err
 	}
 	station, err := s.station(agents.StationOptions{ID: id, Kind: agents.Background})
@@ -140,13 +158,19 @@ func (s *session) live(ctx context.Context, id string, request tui.StartRequest,
 			return nil
 		case <-time.After(forgotten / 60):
 		}
-		if !s.hub.Quiet() {
+		if !s.quiet() {
 			quiet = time.Now()
 		}
 		if time.Since(quiet) > forgotten {
 			return nil
 		}
 	}
+}
+
+// quiet reports a conversation that nothing more comes of by itself. Between two passes of a loop it only
+// looks so, and a loop ends with the process.
+func (s *session) quiet() bool {
+	return s.hub.Quiet() && !s.background.loops()
 }
 
 // notBehind are the flags that mean a run with somebody or something waiting for it.
@@ -258,7 +282,7 @@ func (s *session) handOver(args []string, out io.Writer) error {
 	b := s.behind
 	n := agents.New{Args: args, Session: b.row.Session, Title: b.row.Title, Folder: s.cwd, Task: agents.Task{Prompt: b.prompt, GoOn: b.cut}, Last: b.row}
 	if s.tree != nil {
-		n.Folder = s.tree.origin
+		n.Folder, n.Last.Branch, n.Last.Origin = s.tree.origin, s.tree.branch, s.tree.origin
 		n.Args = append(n.Args, "--worktree="+s.tree.name)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -273,12 +297,16 @@ func (s *session) handOver(args []string, out io.Writer) error {
 
 // discardTree removes the worktree of an agent that was deleted, if nothing is in it that is nowhere else.
 func discardTree(r agents.Row) string {
-	root, err := git(r.Folder, "rev-parse", "--show-toplevel")
+	root, err := runGit(r.Folder, false, "rev-parse", "--show-toplevel")
 	if err != nil || r.Origin == "" {
 		return ""
 	}
+	dir, err := config.Dir()
+	if err != nil {
+		return ""
+	}
 	var said bytes.Buffer
-	w := &worktree{origin: r.Origin, root: filepath.FromSlash(root), branch: r.Branch}
+	w := &worktree{origin: r.Origin, root: filepath.FromSlash(root), branch: r.Branch, trusted: settings.LoadState(dir).Trusts(r.Origin)}
 	w.remove(&said)
 	return strings.Join(strings.Fields(said.String()), " ")
 }
@@ -337,7 +365,7 @@ func (a *allAgents) Begin(ctx context.Context, n tui.NewAgent) (tui.AgentRow, er
 		args = append(args, "--permission-mode="+n.Mode)
 	}
 	if n.Worktree {
-		if _, err := git(folder, "rev-parse", "--verify", "HEAD^{commit}"); err != nil {
+		if _, err := runGit(folder, false, "rev-parse", "--verify", "HEAD^{commit}"); err != nil {
 			return none, fmt.Errorf("a worktree needs a git repository with a commit, and %s has none", n.Folder)
 		}
 		args = append(args, "--worktree="+treeName(n.Prompt))
@@ -475,8 +503,8 @@ func cmdAgents(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// held finds the agent in the background that has the conversation somebody wants to go on with: that
-// one is opened where it is, since only one process can have it.
+// held finds the agent in the background whose conversation somebody wants to go on with. One that has a
+// process is opened where it is, since only one can have the conversation.
 func (s *session) held(ctx context.Context, request tui.StartRequest) (agents.Row, bool) {
 	if s.local == nil || request.Fork || request.Resume == "" && !request.Continue {
 		return agents.Row{}, false

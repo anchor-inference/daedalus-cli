@@ -30,10 +30,10 @@ func (v *FakeAgentView) Close() { v.Closed = true }
 func NewFakeAgents(now time.Time) *FakeAgents {
 	ago := func(d time.Duration) time.Time { return now.Add(-d) }
 	return &FakeAgents{Rows: []AgentRow{
-		{ID: "own", Kind: AgentInTerminal, Title: "Design the settings page", Folder: "/work/project", Model: "anthropic/claude-sonnet-5", Mode: "auto", State: AgentIdle, Since: ago(time.Minute), Address: "own"},
+		{ID: "own", Kind: AgentInTerminal, Title: "Design the settings page", Folder: "/work/project", Model: "anthropic/claude-sonnet-5", AgentGrants: AgentGrants{Mode: "auto"}, State: AgentIdle, Since: ago(time.Minute), Address: "own"},
 		{ID: "api", Kind: AgentInBackground, Session: "s-api", Title: "Move the API to the new router", Folder: "/work/trees/api", Origin: "/work/project", Branch: "worktree-api", Model: "anthropic/claude-sonnet-5",
-			Mode: "auto", State: AgentWorks, Doing: "Running go test ./...", Since: ago(12 * time.Minute), CostUSD: 1.42, Goal: "All tests pass on the new router", Address: "api"},
-		{ID: "push", Kind: AgentInBackground, Session: "s-push", Title: "Prepare the release", Folder: "/work/project", Mode: "ask", State: AgentPermission, Doing: "Bash git push origin v1.2.0", Since: ago(3 * time.Minute), CostUSD: 0.31, Address: "push"},
+			AgentGrants: AgentGrants{Mode: "auto"}, State: AgentWorks, Doing: "Running go test ./...", Since: ago(12 * time.Minute), CostUSD: 1.42, Goal: "All tests pass on the new router", Address: "api"},
+		{ID: "push", Kind: AgentInBackground, Session: "s-push", Title: "Prepare the release", Folder: "/work/project", AgentGrants: AgentGrants{Mode: "ask"}, State: AgentPermission, Doing: "Bash git push origin v1.2.0", Since: ago(3 * time.Minute), CostUSD: 0.31, Address: "push"},
 		{ID: "docs", Kind: AgentInBackground, Session: "s-docs", Title: "Write the guide", Folder: "/work/site", State: AgentDone, Prompt: "Write a guide for people who install it for the first time",
 			Said: "The guide is in docs/first-steps.md.\nIt has five parts.", Since: ago(2 * time.Hour), CostUSD: 0.2, Asides: 2},
 		{ID: "cut", Kind: AgentInBackground, Session: "s-cut", Title: "Update the dependencies", Folder: "/work/site", State: AgentInterrupted, Doing: "Interrupted at: Running npm update", Since: ago(26 * time.Hour)},

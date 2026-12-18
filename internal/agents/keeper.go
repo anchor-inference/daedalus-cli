@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -240,7 +241,17 @@ func (k *Keeper) start(a *Agent, task Task) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	raw, _ := json.Marshal(task)
+	argv := append([]string{k.d.Exe(), "--agent-host=" + a.ID}, a.Args...)
+	errand := Errand{Task: task}
+	if a.Session == "" {
+		argv = append(argv, a.First...)
+	} else {
+		// What was changed in the conversation counts, not what it began with. It has a name of its own by
+		// now, too.
+		argv = append(argv, "--resume="+a.Session, "--model="+a.Model, "--effort="+a.Effort, "--name=")
+		errand.Grants = &a.AgentGrants
+	}
+	raw, _ := json.Marshal(errand)
 	if err := os.WriteFile(path+".task", raw, 0o600); err != nil {
 		return err
 	}
@@ -254,18 +265,6 @@ func (k *Keeper) start(a *Agent, task Task) error {
 		return err
 	}
 	defer out.Close()
-	argv := append([]string{k.d.Exe(), "--agent-host=" + a.ID}, a.Args...)
-	if a.Session == "" {
-		argv = append(argv, a.First...)
-	} else {
-		argv = append(argv, "--resume="+a.Session)
-		// What was changed in the conversation counts, not what it began with.
-		for _, f := range [][2]string{{"model", a.Model}, {"effort", a.Effort}, {"permission-mode", a.Mode}} {
-			if f[1] != "" {
-				argv = append(argv, "--"+f[0]+"="+f[1])
-			}
-		}
-	}
 	env := a.env
 	if env == nil {
 		if env = os.Environ(); a.Path != "" {
@@ -276,10 +275,10 @@ func (k *Keeper) start(a *Agent, task Task) error {
 	return err
 }
 
-// folder is where an agent is started: for one with a worktree the folder that was made from, since the
-// name of the worktree is among its flags and finds it again.
+// folder is where an agent is started: the folder its worktree was made from if the name of that is among
+// its flags, which finds it again. One that was opened in its worktree in between has no such flag any more.
 func (a *Agent) folder() string {
-	if a.Origin != "" {
+	if a.Origin != "" && slices.ContainsFunc(a.Args, func(arg string) bool { return strings.HasPrefix(arg, "--worktree=") }) {
 		return a.Origin
 	}
 	return a.Folder
@@ -455,7 +454,11 @@ func (k *Keeper) begin(ctx context.Context, n New) (Row, error) {
 		a.Title = cut(n.Task.Prompt, 80)
 	}
 	if l := n.Last; l.Session != "" {
-		a.Model, a.Effort, a.Mode, a.Prompt, a.Said, a.CostUSD, a.CostUnknown, a.Goal = l.Model, l.Effort, l.Mode, l.Prompt, l.Said, l.CostUSD, l.CostUnknown, l.Goal
+		a.Model, a.Effort, a.AgentGrants, a.Prompt, a.Said, a.CostUSD, a.CostUnknown, a.Goal = l.Model, l.Effort, l.AgentGrants, l.Prompt, l.Said, l.CostUSD, l.CostUnknown, l.Goal
+		a.Branch, a.Origin = l.Branch, l.Origin
+		if l.Folder != "" {
+			a.Folder = l.Folder
+		}
 		if l.State != Works && !l.State.Waits() {
 			a.State = l.State
 		}
@@ -463,7 +466,16 @@ func (k *Keeper) begin(ctx context.Context, n New) (Row, error) {
 	k.mu.Lock()
 	if n.Session != "" {
 		// It was in the background before, and went to a terminal from there.
-		k.agents = slices.DeleteFunc(slices.Clone(k.agents), func(old *Agent) bool { return old.Session == n.Session && old.Run.Pid == 0 })
+		k.agents = slices.DeleteFunc(slices.Clone(k.agents), func(old *Agent) bool {
+			if old.Session != n.Session || old.Run.Pid != 0 {
+				return false
+			}
+			if a.Origin == "" {
+				// The worktree is still its own, and goes when it is deleted.
+				a.Branch, a.Origin = old.Branch, old.Origin
+			}
+			return true
+		})
 	}
 	k.agents = append(k.agents, a)
 	if n.Task.Empty() {
@@ -596,6 +608,9 @@ func (k *Keeper) report(r Row, peer *service.Peer) bool {
 	if r.Title == "" {
 		r.Title = before.Title
 	}
+	if r.Origin == "" {
+		r.Branch, r.Origin = before.Branch, before.Origin
+	}
 	if r.Prompt == "" {
 		r.Prompt = before.Prompt
 	}
@@ -611,7 +626,7 @@ func (k *Keeper) report(r Row, peer *service.Peer) bool {
 		}
 		k.next()
 	}
-	if r.State != before.State || r.Session != before.Session || r.Title != before.Title || r.Address != before.Address || r.Mode != before.Mode || r.Folder != before.Folder {
+	if r.State != before.State || r.Session != before.Session || r.Title != before.Title || r.Address != before.Address || !reflect.DeepEqual(r.AgentGrants, before.AgentGrants) || r.Folder != before.Folder {
 		k.save()
 	} else {
 		k.tell()

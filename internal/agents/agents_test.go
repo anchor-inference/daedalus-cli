@@ -39,8 +39,8 @@ func host(id string, flags []string) error {
 	if slices.Contains(flags, "--refuse") {
 		return errors.New("no model is set up")
 	}
-	var task Task
-	if err := json.NewDecoder(os.Stdin).Decode(&task); err != nil {
+	var errand Errand
+	if err := json.NewDecoder(os.Stdin).Decode(&errand); err != nil {
 		return err
 	}
 	p := newPuppet()
@@ -50,12 +50,12 @@ func host(id string, flags []string) error {
 			p.info.ID = session
 		}
 	}
-	h := NewHub(p, func() string { return "auto" }, false)
+	h := NewHub(p, func() tui.AgentGrants { return tui.AgentGrants{Mode: "auto"} }, false)
 	s, err := h.Start(ctx, tui.StartRequest{})
 	if err != nil {
 		return err
 	}
-	if err := task.Begin(ctx, p, s); err != nil {
+	if err := errand.Task.Begin(ctx, p, s); err != nil {
 		return err
 	}
 	client := service.NewClient(os.Getenv("AGENTS_TEST_DIR"), os.Getenv("AGENTS_TEST_DIR"), "1.0.0")
@@ -163,7 +163,7 @@ func next[T tui.Event](t *testing.T, f interface{ Events() <-chan tui.Event }) T
 // answer counts once.
 func TestSeveralTerminalsInOneConversation(t *testing.T) {
 	p := newPuppet()
-	h := NewHub(p, func() string { return "ask" }, true)
+	h := NewHub(p, func() tui.AgentGrants { return tui.AgentGrants{Mode: "ask"} }, true)
 	if _, err := h.Start(t.Context(), tui.StartRequest{}); err != nil {
 		t.Fatal(err)
 	}
@@ -421,7 +421,7 @@ func TestAListThatIsOpen(t *testing.T) {
 	sees(func(rows []Row) bool { return len(rows) == 0 })
 
 	p := newPuppet()
-	h := NewHub(p, func() string { return "auto" }, true)
+	h := NewHub(p, func() tui.AgentGrants { return tui.AgentGrants{Mode: "auto"} }, true)
 	_, _ = h.Start(t.Context(), tui.StartRequest{})
 	station, err := Open(StationOptions{Place: s.client.Place, Hub: h, Kind: Terminal})
 	if err != nil {

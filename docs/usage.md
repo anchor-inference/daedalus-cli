@@ -20,7 +20,9 @@ The agent searches the web without a key. `/websearch` adds services, puts them 
 
 In a folder you have not used before it asks whether you trust the project. Until you do, the project's
 own settings can only narrow what is allowed: its allow rules, hooks, variables and MCP servers are left
-out. `-p` never asks; it goes on without them and says so.
+out. `-p` never asks; it goes on without them and says so. The git commands `dae` runs by itself, such as
+those for `-w`, start nothing the repository names either: no hooks, no file monitor, no filters, so files kept
+by Git LFS stay pointers. What the agent runs with git is git as you know it.
 
 `/skills` lists the [skills](skills.md), switches one off or on, and installs others. `/packages` does so for
 [packages](packages.md), which bring skills, commands, agents, hooks and MCP servers, such as the plugins
@@ -63,7 +65,8 @@ Several conversations can work at once, also without a terminal: [agents in the 
 
 `dae -w [name]` works in a git worktree: the last commit once more in a folder of its own, under the
 program's data, on the branch `worktree-<name>`. What is not committed here is not in it. On leaving, a
-worktree without changes is removed, and one with files changed or commits of its own is kept and named;
+worktree without changes is removed, and one with files changed or commits of its own is kept and named. Files
+that git ignores count too, such as a build or results. Another `dae` in the same worktree keeps it as well;
 `dae -w` with the same name goes on in it.
 
 A conversation you began with Claude Code, Codex, Grok or pi can be gone on with here: `dae import`, or the

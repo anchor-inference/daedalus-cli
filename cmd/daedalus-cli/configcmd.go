@@ -81,7 +81,7 @@ func cmdConfig(args []string, stdout, stderr io.Writer) int {
 				value = parsed
 			}
 			if fs.Arg(1) == "permissions.default_mode" {
-				if _, bad := permission.ParseMode(fs.Arg(2)); bad != nil {
+				if _, bad := permission.ParseMode(fs.Arg(2), false); bad != nil {
 					return fail(stderr, usageError{bad})
 				}
 			}

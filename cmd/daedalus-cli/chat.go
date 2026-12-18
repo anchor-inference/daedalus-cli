@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -339,7 +340,8 @@ func cmdMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return h.Run(ctx, prompt)
 	}
-	if r, ok := s.held(ctx, request); ok {
+	r, held := s.held(ctx, request)
+	if held && r.Address != "" {
 		if !isTerminal(stdin) || !isTerminalWriter(stdout) || c.plain {
 			return fail(stderr, fmt.Errorf("an agent in the background has this conversation; `%s agents` in a terminal opens it", name()))
 		}
@@ -353,12 +355,27 @@ func cmdMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return 0
 	}
+	if held && !c.grants(fs) {
+		// It comes back from the background, and may do here what it might there.
+		if err := s.local.Regrant(r.AgentGrants); err != nil {
+			return fail(stderr, err)
+		}
+		s.guard = s.local.GuardName()
+	}
 	request.Prompt = prompt
 	s.remote, s.globals = c.remote.value, c.globals
 	if err := s.show(ctx, request, c.plain || !isTerminal(stdin) || !isTerminalWriter(stdout), stdin, stdout); err != nil {
 		return fail(stderr, err)
 	}
 	return 0
+}
+
+// grants reports whether the command line says what the agent may do.
+func (c *chat) grants(fs *flag.FlagSet) (said bool) {
+	fs.Visit(func(f *flag.Flag) {
+		said = said || slices.Contains([]string{"guard", "permission-mode", "dangerously-skip-permissions", "add-dir", "allowedTools", "allowed-tools", "disallowedTools", "disallowed-tools"}, f.Name)
+	})
+	return said
 }
 
 // looksLikeCommand catches a command mistyped, which would otherwise be sent to a model as a prompt.

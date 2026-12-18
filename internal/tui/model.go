@@ -19,6 +19,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/anchor-inference/daedalus-cli/internal/git"
 	"github.com/anchor-inference/daedalus-cli/internal/tui/files"
 	"github.com/anchor-inference/daedalus-cli/internal/tui/markdown"
 	"github.com/anchor-inference/daedalus-cli/internal/tui/textedit"
@@ -29,6 +30,8 @@ import (
 type Options struct {
 	// Cwd is the working folder the session is bound to.
 	Cwd string
+	// Trusted is whether the person has vouched for it. Without that git starts no program of its.
+	Trusted bool
 	// AgentName is what the interface calls the agent ("Daedalus").
 	AgentName string
 	Version   string
@@ -430,11 +433,11 @@ func (m *Model) detectBranch() tea.Cmd {
 		if cwd == "" {
 			return nil
 		}
-		out, err := files.Git(m.ctx, cwd, "rev-parse", "--abbrev-ref", "HEAD").Output()
+		out, err := git.Look(m.ctx, cwd, false, "rev-parse", "--abbrev-ref", "HEAD")
 		if err != nil {
 			return nil
 		}
-		return branchMsg{strings.TrimSpace(string(out))}
+		return branchMsg{strings.TrimSpace(out)}
 	}
 }
 

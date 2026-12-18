@@ -149,6 +149,13 @@ type Task struct {
 	Goal bool `json:"goal,omitempty"`
 }
 
+// Errand is what the process of an agent is given on its input.
+type Errand struct {
+	Task Task `json:"task"`
+	// Grants are those of a conversation that goes on, nil for a new one: its flags say them.
+	Grants *tui.AgentGrants `json:"grants,omitempty"`
+}
+
 // Begin gives a conversation its task. s is how it was opened.
 func (t Task) Begin(ctx context.Context, b tui.Backend, s tui.Session) error {
 	keeper, _ := b.(tui.GoalKeeper)

@@ -63,8 +63,7 @@ type AgentRow struct {
 	Origin string `json:"origin,omitempty"`
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`
-	// Mode is the permission mode, by the name Options.Guard takes.
-	Mode  string     `json:"mode,omitempty"`
+	AgentGrants
 	State AgentState `json:"state"`
 	// Doing is the last step in words, or what is asked of the person.
 	Doing string `json:"doing,omitempty"`
@@ -84,6 +83,20 @@ type AgentRow struct {
 	// Address is where it is followed, empty while no process has it.
 	Address string `json:"address,omitempty"`
 	Pid     int    `json:"pid,omitempty"`
+}
+
+// AgentGrants is what a conversation may do by now, as far as no settings say it. It is in no history
+// either, so a process that goes on with the conversation has to be told: what the person has changed
+// counts, and not what the conversation was started with.
+type AgentGrants struct {
+	// Mode is the permission mode, by the name Options.Guard takes.
+	Mode string `json:"mode,omitempty"`
+	// Bypass is whether the person may switch to working without any question.
+	Bypass bool `json:"bypass,omitempty"`
+	// Folders are those added to the working one.
+	Folders []string `json:"folders,omitempty"`
+	// Rules are those of this conversation alone.
+	Rules []PermissionRule `json:"rules,omitempty"`
 }
 
 // Name is what a row is called: its title, or its first words.

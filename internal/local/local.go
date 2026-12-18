@@ -178,17 +178,18 @@ func New(opt Options) (*Backend, error) {
 
 	mode := permission.Auto
 	if b.settings.Mode != "" {
-		m, err := permission.ParseMode(b.settings.Mode)
+		m, err := permission.ParseMode(b.settings.Mode, false)
 		if err != nil {
 			b.settings.Notices = append(b.settings.Notices, "default_mode in the settings: "+err.Error())
 		}
 		mode = m
 	}
-	if opt.Mode != nil {
-		mode = *opt.Mode
-	}
 	if opt.Bypass {
 		mode = permission.Bypass
+	}
+	if opt.Mode != nil {
+		// Also over the flag, which allows bypass: whoever names both wants to begin with less.
+		mode = *opt.Mode
 	}
 	rules := b.settings.Rules
 	for kind, texts := range map[permission.Kind][]string{permission.KindAllow: opt.Allow, permission.KindDeny: opt.Deny} {
@@ -227,7 +228,7 @@ func New(opt Options) (*Backend, error) {
 	}
 	b.foreign = foreign.New(home)
 	b.policy = permission.New(permission.Config{
-		Cwd: opt.Cwd, Folders: append(append([]string{b.temp}, b.settings.Folders...), opt.Folders...), Posix: b.hands.Posix(), Mode: mode, Rules: rules, Home: opt.Home,
+		Cwd: opt.Cwd, Folders: append(b.ownFolders(), opt.Folders...), Posix: b.hands.Posix(), Mode: mode, Rules: rules, Home: opt.Home,
 		Readable: []string{outputs, filepath.Join(opt.DataDir, "sessions"), filepath.Join(opt.ConfigDir, "skills"), filepath.Join(opt.DataDir, "skills", "set"), filepath.Join(opt.DataDir, "packages"), filepath.Join(home, ".claude", "skills"), filepath.Join(home, ".agents", "skills")},
 		Sealed:   []string{filepath.Join(opt.ConfigDir, "credentials.json")},
 		Env: func(name string) string {
