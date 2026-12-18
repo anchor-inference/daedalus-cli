@@ -710,7 +710,7 @@ func TestAnAgentThatPlansChangesNothing(t *testing.T) {
 	p, _ = start(t, o, m{"replies": m{"main": []m{says("", task("careful")), says("Done.")}, "task": []m{write("never.txt"), says("No.")}}}, tui.StartRequest{})
 	p.send("go")
 	p.ended()
-	if got := p.read("never.txt"); !strings.Contains(got, "no such file") {
+	if got := p.read("never.txt"); !strings.HasPrefix(got, "(open ") {
 		t.Fatalf("an agent in default mode wrote in a session that plans: %q", got)
 	}
 }
