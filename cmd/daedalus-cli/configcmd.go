@@ -26,7 +26,7 @@ const configUsage = `Settings are JSON files; a later one is laid over the one b
   -s, --scope user|project|local      the file to change (default: user)
 
 A key may go deeper with dots: providers.work.base_url. Keys worth knowing: model, small_model,
-effort, permissions.default_mode, env, hooks, mcp_servers, providers, read_claude_settings, start.
+effort, permissions.default_mode, env, hooks, mcp_servers, providers, read_claude_settings, start, update_check.
 `
 
 func cmdConfig(args []string, stdout, stderr io.Writer) int {
