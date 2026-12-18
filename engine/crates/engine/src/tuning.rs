@@ -1,0 +1,131 @@
+//! Every number that decides what is sent to a model and how often. They are in one place because
+//! they are guesses to be measured, and a measurement needs to find them.
+
+use protocore::contracts::runtime_constants::{LoopConstants, ToolDeferralMode};
+
+use crate::models::Model;
+
+/// The share of the window that stays free for the answer and for the summary request itself.
+const FREE_SHARE: f64 = 0.15;
+const FREE_AT_LEAST: i64 = 16_000;
+/// A small local window cannot spare sixteen thousand tokens.
+const FREE_AT_MOST_SHARE: f64 = 0.4;
+
+/// Old tool results are put out of the conversation above this share of the window…
+pub const EVICT_ABOVE_SHARE: f64 = 0.5;
+/// …at least this many at once, and only when they give back this share of the window: every
+/// eviction makes the provider read the rest of the conversation anew, so it must be rare.
+pub const EVICT_AT_LEAST: usize = 4;
+pub const EVICT_WORTH_SHARE: f64 = 0.1;
+/// The newest results stay: the agent is working with them.
+pub const EVICT_KEEP_RECENT: usize = 6;
+/// A result smaller than this costs less to keep than to mention.
+pub const EVICT_MIN_TOKENS: i64 = 400;
+
+/// What stays word for word after a summary.
+const TAIL_SHARE: f64 = 0.1;
+const TAIL_MIN: i64 = 10_000;
+const TAIL_MAX: i64 = 25_000;
+/// The person's own messages, kept beside the summary.
+pub const KEPT_PROMPTS_CHARS: usize = 24_000;
+pub const KEPT_FILES: usize = 60;
+
+/// The most characters of a tool result a model reads (about ten thousand tokens). It binds what
+/// the engine runs itself, MCP and web above all.
+pub const RESULT_CHARS: usize = 40_000;
+/// The same for the client's tools, which cut their own results where the meaning is known.
+pub const CLIENT_RESULT_CHARS: usize = 160_000;
+
+/// Remind the model at these counts of the same call in a row.
+pub const REPEAT_REMINDERS: [usize; 3] = [3, 5, 8];
+
+/// How often a model request is tried again, and how long to wait at most.
+pub const RETRIES: u32 = 8;
+const RETRY_FIRST_MS: u64 = 1_000;
+const RETRY_MOST_MS: u64 = 60_000;
+
+/// Shares of a limit at which the model is told how much remains.
+pub const LIMIT_NOTICES: [f64; 3] = [0.5, 0.25, 0.1];
+/// Kept back from a deadline for the last answer.
+pub const LAST_ANSWER_MS: i64 = 30_000;
+/// …but never more than this share of the whole time.
+pub const LAST_ANSWER_SHARE: f64 = 0.1;
+
+/// The output of a subagent's tool kept in the session file, for the screen only.
+pub const CHILD_OUTPUT_CHARS: usize = 4_000;
+
+/// A cached prefix shorter than this is not worth reporting as lost: providers do not cache it.
+pub const CACHE_FLOOR_TOKENS: i64 = 2_048;
+
+/// The fill at which the conversation is made smaller.
+pub fn compact_at(window: i64) -> i64 {
+    let free = ((window as f64 * FREE_SHARE) as i64)
+        .max(FREE_AT_LEAST)
+        .min((window as f64 * FREE_AT_MOST_SHARE) as i64);
+    window - free
+}
+
+pub fn tail_tokens(window: i64) -> i64 {
+    ((window as f64 * TAIL_SHARE) as i64)
+        .clamp(TAIL_MIN, TAIL_MAX)
+        .min(window / 4)
+}
+
+/// The pause before attempt `attempt` (the first retry is 1); what the server asked for wins.
+pub fn backoff_ms(attempt: u32, asked: Option<u64>) -> u64 {
+    let own = RETRY_FIRST_MS.saturating_mul(1 << attempt.saturating_sub(1).min(16));
+    own.min(RETRY_MOST_MS)
+        .max(asked.unwrap_or(0).min(10 * RETRY_MOST_MS))
+}
+
+/// The core's settings for an interactive coding agent.
+///
+/// The core was made to finish unattended runs: it caps tool calls, winds a run down, hides tools
+/// and rewrites old messages to save room. Here the person decides when it is enough, and the
+/// conversation must stay the bytes it was, so all of that is off. The engine makes room itself,
+/// between two requests (`compact.rs`), and tries failed requests again itself (`agent.rs`).
+pub fn constants(model: &Model) -> LoopConstants {
+    const NEVER: i64 = 1_000_000_000;
+    let window = model.context_window.max(8_000);
+    let mut rc = LoopConstants::default();
+
+    rc.model_context_window = window;
+    rc.llm_output_max_tokens_ratio =
+        (model.max_output_tokens as f64 / window as f64).clamp(0.001, 1.0);
+    rc.llm_output_min_tokens = rc.llm_output_min_tokens.min(model.max_output_tokens.max(1));
+
+    rc.max_turns_per_run = NEVER;
+    rc.run_max_output_tokens_budget = 0;
+    rc.leader_tool_call_soft_cap = 0;
+    rc.subagent_tool_call_soft_cap = 0;
+    rc.max_tool_calls_per_turn = 0;
+    rc.max_total_tokens_per_tree = 0;
+    rc.max_consecutive_tool_errors = NEVER;
+    rc.tool_dispatch_consecutive_error_cap = NEVER;
+    rc.tool_dispatch_string_type_terminal_cap = NEVER;
+    // A tool may wait for the person, or be a test run of an hour; its own side keeps the clock.
+    rc.tool_timeout_seconds = NEVER;
+
+    rc.soft_stop_enabled = false;
+    rc.agent_finalize_tool_as_terminal = false;
+    rc.finalize_prose_gate_enabled = false;
+    rc.delegated_answer_narration_split_enabled = false;
+    rc.longfile_convergence_enabled = false;
+    rc.loop_guard_enabled = false;
+    rc.background_tasks_enabled = false;
+    rc.rules_discovery_enabled = false;
+    rc.llm_transient_error_retry_max_attempts = 0;
+
+    rc.tool_deferral_mode = ToolDeferralMode::Off;
+    rc.tool_surface_forced_pins = Vec::new();
+    rc.tool_definitions_ratio = 1.0;
+    rc.system_prompt_max_ratio = 1.0;
+
+    rc.compaction_per_iteration_enabled = false;
+    rc.compaction_emergency_proactive_enabled = false;
+    rc.compaction_trigger_ratio = 1.0;
+    rc.compaction_emergency_ratio = 1.0;
+    rc.tool_result_truncation_ratio = 1.0;
+    rc.tool_result_image_keep = None;
+    rc
+}
