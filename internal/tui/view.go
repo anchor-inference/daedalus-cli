@@ -432,7 +432,8 @@ func (m *Model) statusLine() string {
 	line := t.Dim().Render(strings.Join(parts, " "+g.Separator+" "))
 	line += t.Dim().Render(" "+g.Separator+" ") + m.connLabel()
 	if mark := m.remoteMark(); mark != "" {
-		line += t.Dim().Render(" "+g.Separator+" ") + mark
+		// First, since a long folder pushes the end of the line off the screen.
+		line = mark + t.Dim().Render(" "+g.Separator+" ") + line
 	}
 	return ansi.Truncate(line, m.width-2, g.Ellipsis)
 }

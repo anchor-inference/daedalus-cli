@@ -314,8 +314,14 @@ func (o *optional) Set(s string) error {
 
 func (o *optional) IsBoolFlag() bool { return true }
 
+// signalContext ends with the signals that end a program, the closing of its terminal among them: there is
+// something to say goodbye to. Under nohup that one is ignored, and stays so.
 func signalContext() (context.Context, context.CancelFunc) {
-	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) {
+		signals = append(signals, syscall.SIGHUP)
+	}
+	return signal.NotifyContext(context.Background(), signals...)
 }
 
 func cmdMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
