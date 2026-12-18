@@ -516,6 +516,11 @@ impl Server {
                 let answer = answer.expect("every method listed here is the extensions'");
                 answer.map_err(Problem::invalid)
             }
+            // It asks nothing of this machine but the files it names, so it needs no folder either.
+            "extensions.inspect" => {
+                let found = dae_extend::inspect(&value["package"]);
+                found.map_err(Problem::invalid)
+            }
             "extensions.reload" => {
                 let asked: Named = params(value)?;
                 self.session(&asked.session_id)?.reload_extensions();

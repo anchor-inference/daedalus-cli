@@ -20,17 +20,21 @@ dae packages remove hookify
 `/packages` in a conversation does the same: `i` installs, `u` updates, `d` removes, space switches.
 
 Before anything is installed you see what the package brings, and first of all what will run on your machine
-with your account: every hook with its command, every MCP server with its command or address, the tools a
-skill or command may use without asking, and the programs among its files. Then you are asked. `--yes`
-answers for a script. Nothing of a package runs while it is installed, and no dependencies are installed for
-it.
+with your account: every hook with its command or address, also those of a single skill, every MCP server with
+its command or address, the defaults of the settings these are given, the tools a skill or command may use
+without asking, and the programs among its files. The part of `dae` that will use the files reads them for
+this, so nothing can be in use that was not shown. What it cannot read is named and not used. Then you are
+asked. `--yes` answers for a script. Nothing of a package runs while it is installed, and no dependencies are
+installed for it.
 
 **A package can do what you can do.** A hook runs by itself, at the moment it names, without a question.
 Look at the commands, and at the page of whoever publishes it.
 
 The commit is written down, and only `update` fetches another one. When an update brings a new or changed
-hook, server, right or program, it shows them and asks again; other changes are taken over. What turns up in
-the folder of a package after the installation is not used: the engine reads the list you agreed to.
+hook, server, right, default or program, it shows them and asks again. In a package with hooks, servers or
+rights any other file may be what they lead to, so there every new or changed file asks, except Markdown text
+that none of them names. Other changes are taken over. What turns up in the folder of a package after the
+installation is not used: the engine reads the list you agreed to.
 
 A package that is off brings nothing and runs nothing. Removing one deletes its files and whatever it kept.
 
@@ -100,7 +104,7 @@ To publish several from one repository, list them in `.claude-plugin/marketplace
 
 Try it from the folder before you publish it: `dae add ./my-package`, change a file, `dae packages update`.
 Tag your releases, so that `@v1.0.0` can be asked for. Keep programs few and readable: people see a list of
-them and are asked again whenever one changes.
+them and are asked again whenever one changes; with hooks or servers, at every new version.
 
 The whole format is described in
 [Claude Code's plugin reference](https://code.claude.com/docs/en/plugins-reference).

@@ -48,13 +48,14 @@ dae skills remove pdf
 ```
 
 First you see what it brings: its description, its files and which of them are programs, where it is from and
-at which commit, the rights it wants, and its whole `SKILL.md`. Then you are asked. The agent cannot install
+at which commit, the rights it wants, the hooks it runs, and its whole `SKILL.md`. Then you are asked. The agent cannot install
 one without that question in any mode but the one that asks nothing at all. Nothing of a skill is run while it
 is installed. `--yes` answers for a script.
 
 A skill lands in `skills` of your configuration folder and can be used at once in the conversation you
 installed it from; conversations open in other terminals keep what they began with. An update that brings a
-new or changed program, or other rights, asks again. So does one that would undo what you changed, and
+new or changed program, hook or right asks again; when the skill has hooks or rights, so does any other file
+that is not Markdown text. So does one that would undo what you changed, and
 `--yes` leaves such a skill alone.
 
 Links inside a skill, paths that lead out of it, and more than 1000 files or 20 MB are refused. git fetches a

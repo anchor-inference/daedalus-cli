@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -104,6 +105,35 @@ func Difference(before, after []File) (added, changed, removed []File) {
 		}
 	}
 	return added, changed, removed
+}
+
+// Line writes a text of somebody else as one line.
+func Line(text string) string { return strings.Join(strings.Fields(text), " ") }
+
+// MayRun names what is new and what is changed between two states of a folder and may run. runs are the
+// lines about what runs by itself there, or has rights. Without any, only a program can run, and only
+// when the agent starts it. With some, whatever is not Markdown may: a hook gives a file without an
+// ending to a shell, or a program reads its settings from one. Markdown text is meant for the model,
+// except where one of the lines names it.
+func MayRun(before, after []File, runs []string) (added, changed []string) {
+	may := func(f File) bool {
+		if f.Program || len(runs) == 0 {
+			return f.Program
+		}
+		return !strings.EqualFold(path.Ext(f.Path), ".md") ||
+			slices.ContainsFunc(runs, func(line string) bool { return strings.Contains(line, path.Base(f.Path)) })
+	}
+	paths := func(files []File) []string {
+		var out []string
+		for _, f := range files {
+			if may(f) {
+				out = append(out, f.Path)
+			}
+		}
+		return out
+	}
+	new, other, _ := Difference(before, after)
+	return paths(new), paths(other)
 }
 
 type walk struct {
@@ -240,7 +270,12 @@ func Temp(dir, prefix string) (string, error) {
 	}
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
-		if st, err := e.Info(); err == nil && e.IsDir() && strings.HasPrefix(e.Name(), prefix) && time.Since(st.ModTime()) > 24*time.Hour {
+		// The rest of the name is a number here. A folder the person named stays.
+		rest, ours := strings.CutPrefix(e.Name(), prefix)
+		if _, err := strconv.ParseUint(rest, 10, 64); !ours || err != nil {
+			continue
+		}
+		if st, err := e.Info(); err == nil && e.IsDir() && time.Since(st.ModTime()) > 24*time.Hour {
 			_ = os.RemoveAll(filepath.Join(dir, e.Name()))
 		}
 	}
@@ -252,14 +287,22 @@ func Put(dir, place string) error {
 	if err := os.MkdirAll(filepath.Dir(place), 0o700); err != nil {
 		return err
 	}
-	old := place + ".old"
-	_ = os.RemoveAll(old)
+	// The earlier one waits in a new folder: any name next to the place may be a folder of the person. One
+	// level down, so that what a killed program leaves there is not taken for a skill or a package.
+	aside, err := Temp(filepath.Dir(place), ".replaced-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(aside)
+	old := filepath.Join(aside, filepath.Base(place))
 	if err := fetch.Rename(place, old); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if err := fetch.Rename(dir, place); err != nil {
-		_ = fetch.Rename(old, place)
+		if back := fetch.Rename(old, place); back != nil && !errors.Is(back, os.ErrNotExist) {
+			return fmt.Errorf("%w, and what was there before could not be moved back (%v)", err, back)
+		}
 		return err
 	}
-	return os.RemoveAll(old)
+	return nil
 }

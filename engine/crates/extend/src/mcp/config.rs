@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use serde_json::{Map, Value};
 
+use crate::inspect;
 use crate::roots::Scope;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -142,6 +143,48 @@ impl ServerConfig {
                 .unwrap_or_default(),
             missing: Vec::new(),
         }
+    }
+
+    /// All it runs or contacts, as it is written, for who decides whether it may.
+    pub(crate) fn line(&self) -> String {
+        let pairs = |what: &str, pairs: &[(String, String)]| {
+            let pairs: Map<String, Value> = pairs
+                .iter()
+                .map(|(name, value)| (name.clone(), value.as_str().into()))
+                .collect();
+            if pairs.is_empty() {
+                String::new()
+            } else {
+                format!(" {what} {}", Value::Object(pairs))
+            }
+        };
+        let name = &self.name;
+        let line = match &self.transport {
+            Transport::Stdio {
+                command,
+                args,
+                env,
+                cwd,
+            } => {
+                let call = inspect::call(command, args);
+                let folder = cwd.iter().map(|it| format!(" in {it}")).collect::<String>();
+                format!("{name}: {call}{}{folder}", pairs("env", env))
+            }
+            Transport::Http {
+                url,
+                headers,
+                headers_helper,
+                ..
+            } => {
+                let helper = headers_helper
+                    .iter()
+                    .map(|it| format!(", and runs for its headers: {it}"))
+                    .collect::<String>();
+                format!("{name}: {url}{}{helper}", pairs("headers", headers))
+            }
+            Transport::Unusable(why) => format!("{name} cannot be used: it {why}"),
+        };
+        inspect::one_line(&line)
     }
 
     /// Puts variables where `${NAME}` and `${NAME:-default}` stand. One that is not set and has no

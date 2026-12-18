@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/anchor-inference/daedalus-cli/internal/config"
+	"github.com/anchor-inference/daedalus-cli/internal/engine"
 	"github.com/anchor-inference/daedalus-cli/internal/sources"
 )
 
@@ -47,6 +48,9 @@ type Package struct {
 	Agents     []Part                    `json:"agents"`
 	Hooks      map[string][]any          `json:"hooks"`
 	MCPServers map[string]map[string]any `json:"mcp_servers"`
+	// Runs are the lines about what runs by itself on the machine of the person or has rights there: the
+	// hooks, the MCP servers, and the tools and hooks of skills. They are what the person was shown.
+	Runs []string `json:"runs"`
 	// Settings are lines about the variables it wants, Unused what dae has no use for, Needs the
 	// packages it asks for beside itself.
 	Settings []string `json:"settings,omitempty"`
@@ -59,13 +63,14 @@ type Part struct {
 	// Name is without that of the package, Path relative to its root.
 	Name string `json:"name"`
 	Path string `json:"path"`
-	// Tools are those it may use without a question, Hooks whether it brings some.
-	Tools string `json:"tools,omitempty"`
-	Hooks bool   `json:"hooks,omitempty"`
 }
 
 // Store is the packages of one person.
-type Store struct{ DataDir string }
+type Store struct {
+	DataDir string
+	// Engine reads what a package brings, before it is installed.
+	Engine engine.Options
+}
 
 type registry struct {
 	Packages []*Package `json:"packages"`
@@ -147,7 +152,9 @@ type Offer struct {
 	// Was is the installed one it would take the place of, with its files.
 	Was    *Package
 	Before []sources.File
-	temp   string
+	// Problems are what cannot be read in it and is not used.
+	Problems []string
+	temp     string
 }
 
 // Close removes what was not installed.
@@ -184,7 +191,7 @@ func (s Store) Fetch(ctx context.Context, source sources.Source, names []string)
 		if len(names) > 0 {
 			return nil, fmt.Errorf("%s lists no packages to choose from: leave out %s", source, strings.Join(names, ", "))
 		}
-		o, err := s.offer(tree, source.Path, source, nil)
+		o, err := s.offer(ctx, tree, source.Path, source, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -229,19 +236,19 @@ func (s Store) entry(ctx context.Context, tree *sources.Tree, source sources.Sou
 		if source.Path != "" {
 			at = source.Path + "/" + within
 		}
-		return s.offer(tree, at, source, e)
+		return s.offer(ctx, tree, at, source, e)
 	}
 	theirs, err := sources.Get(ctx, *other)
 	if err != nil {
 		return nil, err
 	}
 	defer theirs.Close()
-	return s.offer(theirs, other.Path, source, e)
+	return s.offer(ctx, theirs, other.Path, source, e)
 }
 
 // offer takes the files over into the folder of the packages and reads them there: what was looked at
 // is what will be installed.
-func (s Store) offer(tree *sources.Tree, at string, source sources.Source, e *entry) (*Offer, error) {
+func (s Store) offer(ctx context.Context, tree *sources.Tree, at string, source sources.Source, e *entry) (*Offer, error) {
 	temp, err := sources.Temp(s.Dir(), ".new-")
 	if err != nil {
 		return nil, err
@@ -267,6 +274,12 @@ func (s Store) offer(tree *sources.Tree, at string, source sources.Source, e *en
 	if len(p.Skills)+len(p.Commands)+len(p.Agents)+len(p.Hooks)+len(p.MCPServers) == 0 {
 		return failed(errors.New("there is nothing in it that dae can use: no skills, commands, agents, hooks or MCP servers"))
 	}
+	brought, err := engine.Inspect(ctx, s.Engine, p)
+	if err != nil {
+		return failed(fmt.Errorf("what it brings cannot be told: %w", err))
+	}
+	p.take(brought)
+	o.Problems = brought.Problems
 	p.Source, p.Commit = source, tree.Commit
 	if e != nil {
 		p.Plugin = e.manifest.Name
@@ -291,7 +304,7 @@ func (o *Offer) Same() bool {
 	if o.Was == nil || sources.Digest(o.Files) != sources.Digest(o.Before) {
 		return false
 	}
-	return equal(o.Runs(), o.Was.Runs())
+	return slices.Equal(o.Runs, o.Was.Runs)
 }
 
 // Install puts an offer in its place. The version before stays until the next one, because a

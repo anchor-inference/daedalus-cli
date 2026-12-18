@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -141,15 +140,9 @@ func (f *Feature) Attach(call feature.Call) { f.call = call }
 
 // alone asks an engine that lives for one question: the components can be set up without a conversation.
 func (f *Feature) alone(ctx context.Context, method string, params map[string]any, result any) error {
-	p, err := engine.Start(ctx, engine.Options{Initialize: engine.Initialize{
-		Client: engine.ClientInfo{Name: "dae", Version: f.version}, ConfigDir: f.config.Dir, DataDir: f.dataDir,
-		LogFile: filepath.Join(f.dataDir, "engine.log"), Credentials: f.Keys(),
-	}})
-	if err != nil {
-		return err
-	}
-	defer p.Close()
-	return p.Call(ctx, method, params, result)
+	opt := engine.Alone(f.config.Dir, f.dataDir, f.version)
+	opt.Initialize.Credentials = f.Keys()
+	return engine.Once(ctx, opt, method, params, result)
 }
 
 // account is the name a key has in the credential store, and for the engine.

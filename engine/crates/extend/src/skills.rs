@@ -179,6 +179,7 @@ impl Skills {
         notices: &mut Vec<Notice>,
     ) {
         let level = self.list.len();
+        let trusted = self.trusted || scope < Scope::Project;
         for (kind, alias, path) in found {
             let document = match self.reader.read(&path, scope) {
                 Ok((text, _)) => frontmatter::parse(&text),
@@ -188,7 +189,9 @@ impl Skills {
                     continue;
                 }
             };
-            let Some(mut skill) = self.read(kind, &alias, &path, scope, &document, notices) else {
+            let Some(mut skill) =
+                Self::read(kind, &alias, &path, scope, trusted, &document, notices)
+            else {
                 continue;
             };
             if let Some(origin) = origin {
@@ -246,12 +249,13 @@ impl Skills {
         Ok(())
     }
 
-    fn read(
-        &self,
+    /// One that is not trusted brings no rights and no hooks.
+    pub(crate) fn read(
         kind: Kind,
         alias: &str,
         path: &Path,
         scope: Scope,
+        trusted: bool,
         document: &Document,
         notices: &mut Vec<Notice>,
     ) -> Option<Skill> {
@@ -300,7 +304,6 @@ impl Skills {
             description = format!("{description} - {when}");
         }
         let description = description.split_whitespace().collect::<Vec<_>>().join(" ");
-        let trusted = self.trusted || scope < Scope::Project;
         let list = |name: &str| document.list(name, frontmatter::tools).unwrap_or_default();
         let hooks = match document.field("hooks").filter(|_| trusted) {
             Some(hooks) => {

@@ -6,6 +6,7 @@ import (
 	"github.com/anchor-inference/daedalus-cli/internal/agents"
 	"github.com/anchor-inference/daedalus-cli/internal/auth"
 	"github.com/anchor-inference/daedalus-cli/internal/browser"
+	"github.com/anchor-inference/daedalus-cli/internal/engine"
 	"github.com/anchor-inference/daedalus-cli/internal/feature"
 	"github.com/anchor-inference/daedalus-cli/internal/memory"
 	"github.com/anchor-inference/daedalus-cli/internal/programs"
@@ -36,7 +37,7 @@ func All(p Places) []feature.Feature {
 		memory.Feature{Config: feature.Config{Dir: p.ConfigDir}},
 		browser.Feature{Config: feature.Config{Dir: p.ConfigDir}, DataDir: p.DataDir},
 		Secrets{Keeper: p.Secrets},
-		skills.Feature{Store: skills.Store{ConfigDir: p.ConfigDir, DataDir: p.DataDir}},
+		skills.Feature{Store: skills.Store{ConfigDir: p.ConfigDir, DataDir: p.DataDir, Engine: engine.Alone(p.ConfigDir, p.DataDir, p.Version)}},
 		websearch.New(p.ConfigDir, p.DataDir, p.Version, p.Store),
 		searxng.New(p.DataDir),
 		voice.New(p.ConfigDir, p.DataDir),

@@ -81,7 +81,7 @@ func (t *toolbox) Prepare(_, _ string, input map[string]any) (*hands.Prepared, e
 		return nil, errors.New("give either `source` or `content`")
 	}
 	p := &hands.Prepared{Call: permission.Call{Confirm: "it brings instructions for every conversation of yours"}, Text: from}
-	get := func() (*Offer, error) { return t.store.Written(content) }
+	get := func() (*Offer, error) { return t.store.Written(t.ctx, content) }
 	if from != "" {
 		home, _ := os.UserHomeDir()
 		source, err := sources.Parse(from, t.session.Cwd, home)

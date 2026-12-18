@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/anchor-inference/daedalus-cli/internal/config"
+	"github.com/anchor-inference/daedalus-cli/internal/engine"
 	"github.com/anchor-inference/daedalus-cli/internal/sources"
 )
 
@@ -24,7 +25,30 @@ import (
 var limits = sources.Limits{Files: 1000, Bytes: 20 << 20}
 
 // Store is the skills of one person.
-type Store struct{ ConfigDir, DataDir string }
+type Store struct {
+	ConfigDir, DataDir string
+	// Engine reads what a skill brings, before it is installed.
+	Engine engine.Options
+}
+
+// Head is what the front matter of a skill says that a person has to know before it is installed.
+type Head struct {
+	Name, Description string
+	// Tools are those it may use without asking, Hooks the commands it brings that run by themselves.
+	Tools, Hooks []string
+	// Problems are what cannot be read in it.
+	Problems []string
+}
+
+// head has the SKILL.md in dir read by the engine, so that what is shown is what will count.
+func (s Store) head(ctx context.Context, dir string) (Head, error) {
+	b, err := engine.Inspect(ctx, s.Engine, map[string]any{"root": dir, "skills": []map[string]string{{"name": "skill", "path": "SKILL.md"}}})
+	if err != nil {
+		return Head{}, err
+	}
+	f := b.Files[0]
+	return Head{Name: f.Name, Description: f.Description, Tools: f.Tools, Hooks: f.Hooks, Problems: b.Problems}, nil
+}
 
 // Record is one skill that was put there, so that it can be updated.
 type Record struct {
@@ -218,7 +242,7 @@ func (s Store) Fetch(ctx context.Context, source sources.Source) (*Offer, error)
 			base = ""
 		}
 	}
-	return s.check(o, base)
+	return s.check(ctx, o, base)
 }
 
 // find is the folder of the one skill that is meant.
@@ -256,7 +280,7 @@ func find(tree *sources.Tree, source sources.Source) (string, error) {
 }
 
 // Written is a skill the agent or the person wrote, as the text of its SKILL.md.
-func (s Store) Written(text string) (*Offer, error) {
+func (s Store) Written(ctx context.Context, text string) (*Offer, error) {
 	o, err := s.stage(func(dest string) ([]sources.File, error) {
 		if err := os.Mkdir(dest, 0o700); err != nil {
 			return nil, err
@@ -269,7 +293,7 @@ func (s Store) Written(text string) (*Offer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.check(o, "")
+	return s.check(ctx, o, "")
 }
 
 func (s Store) stage(fill func(dest string) ([]sources.File, error)) (*Offer, error) {
@@ -294,7 +318,7 @@ var (
 )
 
 // check reads the SKILL.md and settles the name.
-func (s Store) check(o *Offer, folder string) (*Offer, error) {
+func (s Store) check(ctx context.Context, o *Offer, folder string) (*Offer, error) {
 	refuse := func(format string, a ...any) (*Offer, error) {
 		o.Close()
 		return nil, fmt.Errorf(format, a...)
@@ -303,9 +327,14 @@ func (s Store) check(o *Offer, folder string) (*Offer, error) {
 	if err != nil {
 		return refuse("it has no SKILL.md")
 	}
-	o.Text, o.Head = string(raw), ReadHead(string(raw))
-	o.Description = o.Head.Description
-	if o.Description == "" {
+	o.Text = string(raw)
+	if o.Head, err = s.head(ctx, o.dir); err != nil {
+		return refuse("what it brings cannot be told: %w", err)
+	}
+	if o.Description = sources.Line(o.Head.Description); o.Description == "" {
+		if len(o.Head.Problems) > 0 {
+			return refuse("%s", o.Head.Problems[0])
+		}
 		return refuse("its SKILL.md has no `description` in a front matter, so the agent would never know when to use it")
 	}
 	if o.Name = strings.Trim(strange.ReplaceAllString(strings.ToLower(o.Head.Name), "-"), "-"); o.Name == "" {
@@ -320,9 +349,8 @@ func (s Store) check(o *Offer, folder string) (*Offer, error) {
 			return refuse("there is a skill %s already, and it cannot be read: %v", o.Name, err)
 		}
 		o.was = sources.Digest(o.Before)
-		if raw, err := os.ReadFile(filepath.Join(place, "SKILL.md")); err == nil {
-			o.old = ReadHead(string(raw))
-		}
+		// One that cannot be read has brought nothing, and all of the new one counts as new.
+		o.old, _ = s.head(ctx, place)
 		b, err := s.read()
 		if err != nil {
 			return refuse("%v", err)

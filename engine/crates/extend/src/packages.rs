@@ -20,7 +20,7 @@ use crate::roots::{Notice, Roots, Scope};
 pub(crate) struct Package {
     pub name: String,
     enabled: bool,
-    root: PathBuf,
+    pub root: PathBuf,
     data: PathBuf,
     /// Variables for what it runs: the defaults of the settings it asks for. What the person has set
     /// themselves, in `env` of their configuration or in their environment, counts for more.
@@ -37,7 +37,7 @@ pub(crate) struct Package {
 #[serde(default)]
 pub(crate) struct Part {
     pub name: String,
-    path: PathBuf,
+    pub path: PathBuf,
 }
 
 /// Where a hook, a skill or a server of a package comes from, which it is told when it runs.
@@ -103,14 +103,27 @@ impl Package {
     }
 
     pub(crate) fn hooks(&self, notices: &mut Vec<Notice>) -> HookTable {
-        let origin = self.origin();
         let path = self.root.join("hooks").join("hooks.json");
-        let (table, problems) = HookTable::read(&origin.placed(&self.hooks), &path, Scope::Package);
+        self.written_hooks(&path, notices)
+            .of_package(&self.origin())
+    }
+
+    /// Its hooks as they are written, without the folders put in.
+    pub(crate) fn written_hooks(&self, path: &Path, notices: &mut Vec<Notice>) -> HookTable {
+        let (table, problems) = HookTable::read(&self.hooks, path, Scope::Package);
         for (at, message) in problems {
             let message = format!("`{}` {message}: not used", at.join("."));
-            notices.push(Notice::new(&path, None, message));
+            notices.push(Notice::new(path, None, message));
         }
-        table.of_package(&origin)
+        table
+    }
+
+    /// Its servers, each as a line.
+    pub(crate) fn written_servers(&self) -> Vec<String> {
+        let read = |(name, entry): (&String, &Value)| {
+            ServerConfig::read(name, entry, Scope::Package).line()
+        };
+        self.mcp_servers.iter().map(read).collect()
     }
 
     /// Its servers, by the name they go by here.

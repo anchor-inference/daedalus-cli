@@ -167,7 +167,10 @@ func New(opt Options) (*Backend, error) {
 		pending: map[string]*ask{}, calls: map[string]permission.Call{}, once: map[string]int{}, jobOf: map[string]string{}, opened: make(chan struct{}), done: make(chan struct{}), installing: make(chan struct{}, 1)}
 	b.places = settings.Places{Cwd: opt.Cwd, ConfigDir: opt.ConfigDir, Home: opt.Home, Trusted: opt.Trusted, Extra: opt.Settings}
 	b.settings = settings.Load(b.places)
-	b.extend.skills, b.extend.packages = skills.Store{ConfigDir: opt.ConfigDir, DataDir: opt.DataDir}, packages.Store{DataDir: opt.DataDir}
+	alone := engine.Alone(opt.ConfigDir, opt.DataDir, opt.Version)
+	alone.Path = opt.EnginePath
+	b.extend.skills = skills.Store{ConfigDir: opt.ConfigDir, DataDir: opt.DataDir, Engine: alone}
+	b.extend.packages = packages.Store{DataDir: opt.DataDir, Engine: alone}
 	if err := b.extend.skills.Sync(context.Background()); err != nil {
 		b.settings.Notices = append(b.settings.Notices, "the skills that come with dae are not up to date: "+err.Error())
 	}
