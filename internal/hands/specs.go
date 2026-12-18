@@ -26,6 +26,9 @@ func object(properties map[string]any, required ...string) map[string]any {
 
 // Specs are the tools as the engine offers them to a model. They are sent with every request, so a
 // word here is paid for many times; what a tool does not say it says when it is used wrongly.
+//
+// None has a time limit for the engine to keep: its clock would run while a question waits for the
+// person. Commands keep their own time, and everything stops when the turn is interrupted.
 func (h *Hands) Specs() []engine.ToolSpec {
 	sh := "bash"
 	if !h.shell.posix {
@@ -42,7 +45,6 @@ func (h *Hands) Specs() []engine.ToolSpec {
 	for k, v := range edit {
 		withMore[k] = v
 	}
-	const minute = 60_000
 	return []engine.ToolSpec{
 		{
 			Name: "Bash",
@@ -55,7 +57,7 @@ func (h *Hands) Specs() []engine.ToolSpec {
 				"timeout":           number("Milliseconds to wait before it goes to the background (default 120000, at most 600000)"),
 				"run_in_background": yesNo("Do not wait at all: for servers and watchers"),
 			}, "command"),
-			Parallel: true, TimeoutMs: int64(maxCommandTime.Milliseconds()) + minute,
+			Parallel: true,
 		},
 		{
 			Name:        "BashOutput",
@@ -63,11 +65,11 @@ func (h *Hands) Specs() []engine.ToolSpec {
 			InputSchema: object(map[string]any{
 				"bash_id": text("Its id"), "wait": number("Seconds to wait for its end (at most 600)"), "filter": text("Only lines matching this regular expression"),
 			}, "bash_id"),
-			ReadOnly: true, Parallel: true, TimeoutMs: int64(maxJobWait.Milliseconds()) + minute,
+			ReadOnly: true, Parallel: true,
 		},
 		{
 			Name: "KillShell", Description: "End a background command.",
-			InputSchema: object(map[string]any{"shell_id": text("Its id")}, "shell_id"), TimeoutMs: minute,
+			InputSchema: object(map[string]any{"shell_id": text("Its id")}, "shell_id"),
 		},
 		{
 			Name: "Read",
@@ -77,24 +79,24 @@ func (h *Hands) Specs() []engine.ToolSpec {
 				"file_path": text("The file, absolute or from the working folder"), "offset": number("First line"), "limit": number("How many lines (default 2000)"),
 				"pages": text("Pages of a PDF, e.g. 1-5"),
 			}, "file_path"),
-			ReadOnly: true, Parallel: true, TimeoutMs: 2 * minute,
+			ReadOnly: true, Parallel: true,
 		},
 		{
 			Name: "Write", Description: "Create a file or replace it whole. An existing file must have been read before. To change a part, edit it instead.",
-			InputSchema: object(map[string]any{"file_path": text("The file"), "content": text("Its whole text")}, "file_path", "content"), TimeoutMs: 2 * minute,
+			InputSchema: object(map[string]any{"file_path": text("The file"), "content": text("Its whole text")}, "file_path", "content"),
 		},
 		{
 			Name: "Edit",
 			Description: "Replace exact text in files. old_string must match the file to the space, without Read's line numbers, and be there once; keep it as short as that allows. " +
 				"The file need not be read first when you know the text. Make all changes you know of in one call, with edits.",
-			InputSchema: object(withMore), TimeoutMs: 2 * minute, Families: []string{"anthropic", "other"},
+			InputSchema: object(withMore), Families: []string{"anthropic", "other"},
 		},
 		{
 			Name: "ApplyPatch",
 			Description: "Change, create, move and delete files with one patch:\n*** Begin Patch\n*** Update File: src/a.py\n*** Move to: src/b.py\n@@ def f():\n unchanged line\n-old line\n+new line\n" +
 				"*** Add File: src/c.py\n+text\n*** Delete File: src/d.py\n*** End Patch\n" +
 				"Give three unchanged lines around a change, and @@ with the enclosing function or class where they are not unique. All files are changed, or none.",
-			InputSchema: object(map[string]any{"input": text("The patch")}, "input"), TimeoutMs: 2 * minute, Families: []string{"openai"},
+			InputSchema: object(map[string]any{"input": text("The patch")}, "input"), Families: []string{"openai"},
 		},
 		{
 			Name:        "Grep",
@@ -105,12 +107,12 @@ func (h *Hands) Specs() []engine.ToolSpec {
 				"-i":          yesNo("Ignore case"), "-A": number("Lines after a match"), "-B": number("Lines before"), "-C": number("Lines around"),
 				"multiline": yesNo("Let . match line ends"), "head_limit": number("At most this many lines or files (default 250)"),
 			}, "pattern"),
-			ReadOnly: true, Parallel: true, TimeoutMs: 2 * minute,
+			ReadOnly: true, Parallel: true,
 		},
 		{
 			Name: "Glob", Description: "Find files by name, e.g. src/**/*.ts; the newest first. Files in .gitignore are left out.",
 			InputSchema: object(map[string]any{"pattern": text("The pattern"), "path": text("Folder to look in")}, "pattern"),
-			ReadOnly:    true, Parallel: true, TimeoutMs: 2 * minute,
+			ReadOnly:    true, Parallel: true,
 		},
 	}
 }

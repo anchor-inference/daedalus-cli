@@ -198,12 +198,12 @@ type CommandInfo struct {
 }
 
 type MCPServer struct {
-	Name      string          `json:"name"`
-	Scope     string          `json:"scope"`
-	State     string          `json:"state"`
-	Tools     json.RawMessage `json:"tools"`
-	Error     string          `json:"error"`
-	NeedsAuth bool            `json:"needs_auth"`
+	Name      string   `json:"name"`
+	Scope     string   `json:"scope"`
+	State     string   `json:"state"`
+	Tools     []string `json:"tools"`
+	Error     string   `json:"error"`
+	NeedsAuth bool     `json:"needs_auth"`
 }
 
 // JobChanged tells the engine about a background job, which lives in the client.
@@ -375,6 +375,45 @@ type Retry struct {
 	InMs    int64  `json:"in_ms"`
 	Reason  string `json:"reason"`
 	Message string `json:"message"`
+}
+
+// HookRun asks the hooks of a moment only the client sees; HookDecision is what they say.
+type HookRun struct {
+	SessionID string         `json:"session_id"`
+	Event     string         `json:"event"`
+	ToolName  string         `json:"tool_name,omitempty"`
+	ToolInput map[string]any `json:"tool_input,omitempty"`
+	Message   string         `json:"message,omitempty"`
+	Title     string         `json:"title,omitempty"`
+	Kind      string         `json:"notification_type,omitempty"`
+}
+
+type HookDecision struct {
+	Decision string `json:"decision"`
+	Message  string `json:"message"`
+}
+
+type AgentInfo struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Model       string   `json:"model"`
+	Tools       []string `json:"tools"`
+	Scope       string   `json:"scope"`
+	Path        string   `json:"path"`
+}
+
+type HookInfo struct {
+	Event   string `json:"event"`
+	Matcher string `json:"matcher"`
+	Command string `json:"command"`
+	Path    string `json:"path"`
+	Scope   string `json:"scope"`
+}
+
+type MemoryFile struct {
+	Path   string `json:"path"`
+	Scope  string `json:"scope"`
+	Tokens int    `json:"tokens"`
 }
 
 type Hook struct {

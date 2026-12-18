@@ -24,8 +24,9 @@ type Holder interface {
 
 // Options say which engine to start and how.
 type Options struct {
-	// Path is the program; empty finds it.
+	// Path is the program; empty finds it. Args are for tests, whose models follow a script.
 	Path       string
+	Args       []string
 	Initialize Initialize
 	Handler    Handler
 	// Tether may be nil. The engine ends by itself when its stdin closes; the tether is for one that
@@ -84,7 +85,7 @@ func Start(ctx context.Context, opt Options) (*Process, error) {
 			return nil, err
 		}
 	}
-	cmd := exec.Command(path)
+	cmd := exec.Command(path, opt.Args...)
 	// Its own group: Ctrl+C in line mode reaches every process of the terminal's foreground group,
 	// and the engine must live to write down that the turn was interrupted.
 	ownGroup(cmd)
