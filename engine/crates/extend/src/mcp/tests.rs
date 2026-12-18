@@ -12,7 +12,6 @@ use serde_json::{Value, json};
 use wiremock::matchers::{body_string_contains, method, path};
 use wiremock::{Match, Mock, MockServer, Request, Respond, ResponseTemplate};
 
-use super::search::ToolSearch;
 use super::tools::{McpTool, ResourceTool};
 use super::{McpHub, ServerState, Toolbox};
 use crate::Extensions;
@@ -91,7 +90,7 @@ impl Session {
         };
         let (hub, host) = (self.hub.clone(), self.host.clone());
         match name {
-            "ToolSearch" => ToolSearch { hub }.run(call(), input).await,
+            "ToolSearch" => self.toolbox.search().run(call(), input).await,
             "ListMcpResourcesTool" => {
                 ResourceTool {
                     hub,
@@ -291,6 +290,9 @@ async fn a_server_that_starts_late_does_not_change_the_list() {
             .tool("mcp__late__echo")
             .is_some_and(|tool| !tool.listed)
     );
+    assert!(session.toolbox.find("mcp__late__echo").is_some());
+    assert!(session.toolbox.find("ReadMcpResourceTool").is_some());
+    assert!(session.toolbox.find("mcp__late__other").is_none());
     assert!(
         session
             .toolbox
@@ -303,6 +305,16 @@ async fn a_server_that_starts_late_does_not_change_the_list() {
     // A conversation that begins now has them in its list.
     session.toolbox.begin(200_000);
     assert!(session.listed().contains(&"mcp__late__echo".to_owned()));
+    let found = session
+        .call("ToolSearch", json!({"select": ["mcp__late__echo"]}))
+        .await;
+    assert!(
+        found
+            .content
+            .ends_with("(In your list: call it by itself.)"),
+        "{}",
+        found.content
+    );
 }
 
 #[tokio::test]

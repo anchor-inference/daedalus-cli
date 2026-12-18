@@ -44,6 +44,8 @@ const MOST_CHARACTERS: usize = 40_000;
 
 pub(crate) struct Instructions {
     startup: Vec<InstructionFile>,
+    /// Came with the files that were touched.
+    later: Vec<InstructionFile>,
     rules: Vec<Rule>,
     folders: Vec<PathBuf>,
     home: Option<PathBuf>,
@@ -72,6 +74,7 @@ impl Instructions {
     ) -> Self {
         let mut this = Self {
             startup: Vec::new(),
+            later: Vec::new(),
             rules: Vec::new(),
             folders: folders(&roots.cwd),
             home: roots.home.clone(),
@@ -118,6 +121,11 @@ impl Instructions {
         &self.startup
     }
 
+    /// Every file the conversation holds.
+    pub(crate) fn active(&self) -> impl Iterator<Item = &InstructionFile> {
+        self.startup.iter().chain(&self.later)
+    }
+
     /// The files that count from now on because the agent has touched `path`: those of the folders
     /// on the way to it, and the rules whose globs fit. Each is given once.
     pub(crate) fn touched(
@@ -136,6 +144,7 @@ impl Instructions {
                 found.push(rule.file.clone());
             }
         }
+        self.later.extend(found.iter().cloned());
         found
     }
 
@@ -156,6 +165,7 @@ impl Instructions {
 
     pub(crate) fn forget_touched(&mut self) {
         self.seen = self.seen_at_startup.clone();
+        self.later.clear();
     }
 
     fn folder(

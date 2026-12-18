@@ -7,7 +7,7 @@ use protocore::ports::tools::Tool;
 
 use super::hub::{McpHub, Server};
 use super::search::ToolSearch;
-use super::tools::{McpTool, Offered, ResourceTool};
+use super::tools::{LIST_RESOURCES, McpTool, Offered, READ_RESOURCE, ResourceTool};
 use crate::held;
 use crate::host::Host;
 
@@ -19,22 +19,32 @@ const MOST_LISTED: usize = 40;
 /// A provider keeps the beginning of a request, and the tools are the very beginning: one that is
 /// added to the list later has the whole conversation paid for again. So the list is settled once,
 /// by [`Toolbox::begin`], and holds still. A tool in it answers `always_load` with true and stays
-/// even if its server goes. Every other is reached without being listed.
+/// even if its server goes. Every other is found with `ToolSearch` and called by its name through
+/// the engine's `CallTool`.
 pub struct Toolbox {
     hub: Arc<McpHub>,
     host: Arc<dyn Host>,
     own: Vec<Arc<dyn Tool>>,
     resources: [Arc<dyn Tool>; 2],
-    settled: Mutex<Settled>,
+    settled: Arc<Mutex<Settled>>,
 }
 
 #[derive(Default)]
-struct Settled {
+pub(super) struct Settled {
     listed: Vec<Arc<McpTool>>,
     /// Kept, so that the same tool is the same object for as long as it is offered.
     others: HashMap<String, Arc<McpTool>>,
     /// Servers whose instructions were handed out, with the text.
     told: HashMap<String, String>,
+}
+
+impl Settled {
+    /// Whether the tool is in the model's list.
+    pub(super) fn lists(&self, name: &str) -> bool {
+        self.listed
+            .iter()
+            .any(|it| it.offered.definition.name == name)
+    }
 }
 
 impl Toolbox {
@@ -43,8 +53,12 @@ impl Toolbox {
         host: Arc<dyn Host>,
         mut own: Vec<Arc<dyn Tool>>,
     ) -> Arc<Self> {
+        let settled = Arc::<Mutex<Settled>>::default();
         if !hub.servers().is_empty() {
-            own.push(Arc::new(ToolSearch { hub: hub.clone() }));
+            own.push(Arc::new(ToolSearch {
+                hub: hub.clone(),
+                settled: settled.clone(),
+            }));
         }
         let resource = |reads: bool| -> Arc<dyn Tool> {
             Arc::new(ResourceTool {
@@ -59,7 +73,7 @@ impl Toolbox {
             host,
             own,
             resources,
-            settled: Mutex::default(),
+            settled,
         })
     }
 
@@ -104,6 +118,18 @@ impl Toolbox {
         tools
     }
 
+    /// The tool of this name, in the list or not: what `CallTool` is to call.
+    pub fn find(&self, name: &str) -> Option<Arc<dyn Tool>> {
+        let mut tools = self.of_servers().into_iter();
+        let found = tools.find(|tool| tool.offered.definition.name == name);
+        found.map(|tool| tool as Arc<dyn Tool>).or_else(|| {
+            let at = [LIST_RESOURCES, READ_RESOURCE]
+                .iter()
+                .position(|it| *it == name)?;
+            Some(self.resources[at].clone())
+        })
+    }
+
     /// The settled list and then the others.
     pub(super) fn of_servers(&self) -> Vec<Arc<McpTool>> {
         let offered = self.offered();
@@ -112,11 +138,7 @@ impl Toolbox {
         let mut others = HashMap::new();
         for (server, offered) in offered {
             let name = offered.definition.name.clone();
-            if settled
-                .listed
-                .iter()
-                .any(|it| it.offered.definition.name == name)
-            {
+            if settled.lists(&name) {
                 continue;
             }
             let kept = settled.others.remove(&name);
@@ -155,6 +177,14 @@ impl Toolbox {
     /// instructions are handed out again.
     pub fn forget_instructions(&self) {
         held(&self.settled).told.clear();
+    }
+
+    #[cfg(test)]
+    pub(super) fn search(&self) -> ToolSearch {
+        ToolSearch {
+            hub: self.hub.clone(),
+            settled: self.settled.clone(),
+        }
     }
 
     fn offered(&self) -> Vec<(Arc<Server>, Arc<Offered>)> {

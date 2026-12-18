@@ -8,6 +8,7 @@ use protocore::ports::tools::Tool;
 use serde::Serialize;
 
 mod agents;
+mod answers;
 mod config;
 mod expand;
 mod frontmatter;
@@ -282,8 +283,8 @@ impl Extensions {
         tools
     }
 
-    /// The registry the core asks: the tools above and those of the MCP servers. The engine adds
-    /// its own to it.
+    /// The tools above and those of the MCP servers, with what may stand in the model's list and
+    /// what is reached without it.
     pub fn toolbox(self: &Arc<Self>, host: Arc<dyn Host>) -> Arc<Toolbox> {
         Toolbox::new(self.mcp.clone(), host.clone(), self.tools(host))
     }

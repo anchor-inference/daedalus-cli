@@ -1,9 +1,11 @@
 //! `ToolSearch`: finds tools that are not in the model's list, and gives their schemas.
+//!
+//! As text, and nothing is added to the list: the list is the beginning of the cached prompt. The
+//! model calls what it found through the engine's `CallTool`.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use protocore::contracts::tool_registry::TOOLS_LOADED_METADATA_KEY;
 use protocore::contracts::tool_retrieval::ToolDocument;
 use protocore::contracts::tools::ToolContext;
 use protocore::contracts::types::records::{ToolDefinition, ToolResult};
@@ -14,6 +16,7 @@ use protocore::tools::tool_search::{TOOL_SEARCH_TOOL_NAME, check_input, load_inp
 use serde_json::{Map, Value, json};
 
 use super::hub::McpHub;
+use super::toolbox::Settled;
 use super::tools::Offered;
 use crate::host::{Call, definition};
 
@@ -25,13 +28,15 @@ const NAMED: i64 = 15;
 
 pub(super) struct ToolSearch {
     pub hub: Arc<McpHub>,
+    pub settled: Arc<Mutex<Settled>>,
 }
 
 const DESCRIPTION: &str = "\
 Finds tools of connected servers that are not in your list, and gives their descriptions and \
 arguments. Say in `query` what the tool should do, or give exact names in `select`, or a server's \
-name in `group` for all of its tools. Look here before you tell the person that something cannot be \
-done, and before you work around a missing tool with the shell.";
+name in `group` for all of its tools. What you find you call with `CallTool`. Look here before you \
+tell the person that something cannot be done, and before you work around a missing tool with the \
+shell.";
 
 impl ToolSearch {
     pub(super) async fn run(&self, call: Call, input: Map<String, Value>) -> ToolResult {
@@ -104,7 +109,20 @@ impl ToolSearch {
             new
         });
         also.retain(|tool| !names.contains(&tool.definition.name));
-        let mut parts: Vec<String> = found.iter().map(|tool| described(tool)).collect();
+        let mut parts: Vec<String> = {
+            let settled = crate::held(&self.settled);
+            let one = |tool: &Arc<Offered>| {
+                let text = described(tool);
+                match settled.lists(&tool.definition.name) {
+                    true => format!(
+                        "{text}
+(In your list: call it by itself.)"
+                    ),
+                    false => text,
+                }
+            };
+            found.iter().map(one).collect()
+        };
         if !also.is_empty() {
             let lines = also.iter().map(|tool| {
                 let about = tool
@@ -136,11 +154,7 @@ impl ToolSearch {
         if !trouble.is_empty() {
             parts.push(format!("Not searched: {}.", trouble.join("; ")));
         }
-        let mut result = call.answer(parts.join("\n\n"));
-        result
-            .metadata
-            .insert(TOOLS_LOADED_METADATA_KEY.to_owned(), json!(names));
-        result
+        call.answer(parts.join("\n\n"))
     }
 
     /// Every tool with the key of its server.
@@ -216,10 +230,6 @@ impl Tool for ToolSearch {
 
     fn always_load(&self) -> bool {
         true
-    }
-
-    fn discovers_tools(&self, _: &CallCx) -> Result<bool, PortError> {
-        Ok(true)
     }
 
     fn untrusted(&self, _: &CallCx) -> Result<bool, PortError> {

@@ -255,7 +255,10 @@ impl Tool for McpTool {
     }
 }
 
-/// `ListMcpResourcesTool` and `ReadMcpResourceTool`, named as in Claude Code.
+pub(super) const LIST_RESOURCES: &str = "ListMcpResourcesTool";
+pub(super) const READ_RESOURCE: &str = "ReadMcpResourceTool";
+
+/// The two that reach resources, named as in Claude Code.
 pub(super) struct ResourceTool {
     pub hub: Arc<McpHub>,
     pub host: Arc<dyn Host>,
@@ -273,9 +276,9 @@ struct Where {
 impl ResourceTool {
     fn own_name(&self) -> &'static str {
         if self.reads {
-            "ReadMcpResourceTool"
+            READ_RESOURCE
         } else {
-            "ListMcpResourcesTool"
+            LIST_RESOURCES
         }
     }
 
