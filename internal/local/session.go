@@ -586,6 +586,15 @@ func (b *Backend) AskAside(ctx context.Context, text string) (string, error) {
 	return out.Text, err
 }
 
+// Suggest asks for the prompt that probably comes next.
+func (b *Backend) Suggest(ctx context.Context) (string, error) {
+	var out struct {
+		Text string `json:"text"`
+	}
+	err := b.call(ctx, "prompt.suggest", nil, &out)
+	return out.Text, err
+}
+
 func (b *Backend) Background(context.Context) error { return b.hands.Background() }
 
 func (b *Backend) JobOutput(_ context.Context, id string) (string, error) {

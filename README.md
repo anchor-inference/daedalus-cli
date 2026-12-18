@@ -25,8 +25,7 @@ The first time, `dae` asks who provides the model. Providers whose key is alread
 Studio) stand first. A key you type is not shown, is checked with one cheap request and goes into the
 system's keychain, or into a file only you can read where there is none. `dae login <provider>` adds
 another, `dae logout <provider>` forgets one; `/login` and `/logout` do the same in a conversation, and
-`/doctor` shows there what `dae doctor` prints. `/skills` lists the skills and switches one off or on for the
-folder, as `/mcp` does with servers. Other providers are written into the configuration:
+`/doctor` shows there what `dae doctor` prints. Other providers are written into the configuration:
 
 ```sh
 dae config set providers.work '{"label": "Work", "base_url": "https://models.example.com/v1", "api_key_env": "WORK_KEY"}'
@@ -36,6 +35,10 @@ dae login work
 In a folder you have not used before it asks whether you trust the project. Until you do, the project's
 own settings can only narrow what is allowed: its allow rules, hooks, variables and MCP servers are left
 out. `-p` never asks; it goes on without them and says so.
+
+`/skills` lists the skills and switches one off or on for the folder, as `/mcp` does with servers. After a
+turn the empty prompt shows, dim, what you may want to say next, and Tab or → takes it over. The small model
+is asked for it, and only when that costs at most a hundredth of the turn; `/config` turns it off.
 
 ## What it may do
 

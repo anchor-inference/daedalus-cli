@@ -733,3 +733,35 @@ func TestAnAgentThatPlansChangesNothing(t *testing.T) {
 		t.Fatalf("an agent in default mode wrote in a session that plans: %q", got)
 	}
 }
+
+func TestTheNextPromptIsPredicted(t *testing.T) {
+	o := home(t)
+	model := func(id string, input float64) m {
+		return m{"id": id, "label": id, "context_window": 200_000, "max_output_tokens": 8_000, "price": m{"input": input, "output": 5 * input}}
+	}
+	script := func() m {
+		return m{
+			"models":  []m{model("script/claude-big", 5), model("script/claude-small", 0.01)},
+			"replies": m{"main": []m{says("Fixed. Shall I run the tests?")}, "suggest": []m{says("yes, run the tests")}},
+		}
+	}
+	p, _ := start(t, o, script(), tui.StartRequest{})
+	p.send("fix it")
+	p.ended()
+	// Without a smaller model the big one would cost more than its hundredth: nothing is asked.
+	if text, err := p.Suggest(p.ctx()); text != "" || err != nil {
+		t.Fatalf("%q %v", text, err)
+	}
+	if n := len(p.requests()); n != 1 {
+		t.Fatalf("%d requests for one turn", n)
+	}
+	if err := os.WriteFile(filepath.Join(o.ConfigDir, "config.json"), []byte(`{"small_model": "script/claude-small"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, _ = start(t, o, script(), tui.StartRequest{})
+	p.send("fix it")
+	p.ended()
+	if text, err := p.Suggest(p.ctx()); text != "yes, run the tests" || err != nil {
+		t.Fatalf("%q %v", text, err)
+	}
+}

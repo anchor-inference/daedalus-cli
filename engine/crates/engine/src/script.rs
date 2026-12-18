@@ -35,7 +35,7 @@ use crate::tools::definition;
 #[serde(default, deny_unknown_fields)]
 struct Script {
     models: Option<Vec<ScriptedModel>>,
-    /// Replies by purpose: `main`, `task`, `compact`, `side`, `title`, `ask`, `search`.
+    /// Replies by purpose: `main`, `task`, `compact`, `side`, `title`, `suggest`, `ask`, `search`.
     replies: HashMap<String, VecDeque<Reply>>,
     /// A file every request is added to, as one line of JSON.
     record: Option<String>,
@@ -339,7 +339,9 @@ impl Voice {
             .as_ref()
             .and_then(|about| about.call_purpose.clone());
         match about.as_deref() {
-            Some(purpose @ ("compact" | "side" | "title" | "ask")) => purpose.to_owned(),
+            Some(purpose @ ("compact" | "side" | "title" | "suggest" | "ask")) => {
+                purpose.to_owned()
+            }
             // A helper's key is its session's with one more id behind it.
             _ if self.key.len() > 40 => "task".to_owned(),
             _ => "main".to_owned(),

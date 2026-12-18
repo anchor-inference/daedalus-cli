@@ -33,6 +33,8 @@ type Fake struct {
 	Now func() time.Time
 	// History is what Start returns for a resumed session.
 	History []Event
+	// Suggestion is the next prompt it predicts after each turn.
+	Suggestion string
 
 	events chan Event
 

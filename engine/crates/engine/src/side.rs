@@ -44,9 +44,20 @@ pub async fn ask(
 pub async fn once(
     session: &Session,
     opened: &Opened,
-    mut request: LLMRequest,
+    request: LLMRequest,
     purpose: &str,
 ) -> Result<String, LlmError> {
+    let (text, _) = priced(session, opened, request, purpose).await?;
+    Ok(text)
+}
+
+/// The same, with what it cost where that is known.
+pub async fn priced(
+    session: &Session,
+    opened: &Opened,
+    mut request: LLMRequest,
+    purpose: &str,
+) -> Result<(String, Option<f64>), LlmError> {
     let about = request
         .observability
         .get_or_insert_with(LLMObservabilityContext::default);
@@ -72,14 +83,16 @@ pub async fn once(
             Err(error) => break Err(failure(&error)),
         }
     };
-    pay(session, opened, began);
-    result
+    let cost = pay(session, opened, began);
+    result.map(|text| (text, cost))
 }
 
-fn pay(session: &Session, opened: &Opened, began: Instant) {
+fn pay(session: &Session, opened: &Opened, began: Instant) -> Option<f64> {
     let took = began.elapsed().as_millis() as i64;
     let used = opened.counted.take().unwrap_or_default();
-    session.spend(&Spent::new(&opened.model, &used, took, false));
+    let spent = Spent::new(&opened.model, &used, took, false);
+    session.spend(&spent);
+    spent.cost_usd
 }
 
 /// The model as the core's own summariser may use it, with the cost counted.

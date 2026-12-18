@@ -9,6 +9,7 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 use dae_extend::{Expand, Extensions, Fork, HookEvent, Skill};
+use dae_providers::TokenUsage;
 use protocore::contracts::types::{IMAGE_REFS_METADATA_KEY, ImageRefBlock, Message, MessageRole};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
@@ -103,6 +104,8 @@ struct State {
     finished: HashSet<String>,
     /// What this turn used.
     turn: Usage,
+    /// What the last predicted prompt cost.
+    suggestion_cost: f64,
     choice: Choice,
     guard: String,
     guard_told: String,
@@ -312,6 +315,7 @@ impl Session {
                 discarded: 0,
                 finished: HashSet::new(),
                 turn: Usage::default(),
+                suggestion_cost: 0.0,
                 choice: choice.clone(),
                 guard: String::new(),
                 guard_told,
@@ -785,6 +789,68 @@ impl Session {
         side::once(self, &opened, request, "side")
             .await
             .map_err(|failure| models::problem_of(&failure, &opened.model.provider))
+    }
+
+    /// The prompt the person probably types next, or nothing: when none is likely, and when asking
+    /// the small model for it would cost more than a hundredth of the turn that ended. A model without
+    /// a price is never asked.
+    pub async fn suggest(&self) -> Option<String> {
+        let (asked, answer, model, turn, before) = {
+            let state = self.state.lock().unwrap();
+            let history = &state.transcript.history;
+            let last = history.last()?;
+            let over = last.role == MessageRole::Assistant && unanswered(history).is_empty();
+            if self.headless || !over || !state.queue.is_empty() || !state.turn.cost_known {
+                return None;
+            }
+            let prompt = state.transcript.prompts.last()?;
+            (
+                prompt.text.clone(),
+                last_answer(history)?,
+                state.choice.model.clone(),
+                state.turn.cost_usd,
+                state.suggestion_cost,
+            )
+        };
+        let small = self.small_model(&model).unwrap_or(model);
+        let key = format!("{}-suggest", self.id);
+        let opened = models::open(self.catalogue.as_ref(), &small, &key, None).ok()?;
+        let price = opened.model.price.as_ref()?;
+        let asked: String = asked
+            .trim()
+            .chars()
+            .take(tuning::SUGGESTION_PROMPT_CHARS)
+            .collect();
+        let answer = answer.trim();
+        let skip = answer.chars().count();
+        let skip = skip.saturating_sub(tuning::SUGGESTION_ANSWER_CHARS);
+        let end: String = answer.chars().skip(skip).collect();
+        let text = format!("<person>\n{asked}\n</person>\n<agent>\n{end}\n</agent>");
+        let thinks = !opened.model.efforts.is_empty();
+        let [long, short] = tuning::SUGGESTION_OUTPUT_TOKENS;
+        let expected = TokenUsage {
+            input: weight::text(prompt::SUGGEST) + weight::text(&text),
+            output: if thinks { long } else { short },
+            ..TokenUsage::default()
+        };
+        // What the last one really cost corrects the guess: some models think longer than others.
+        let expected = dae_providers::cost(price, &expected).max(before);
+        if expected > turn * tuning::SUGGESTION_SHARE {
+            return None;
+        }
+        let system = Message::text_message(MessageRole::System, prompt::SUGGEST.trim());
+        let name = models::wire_name(&opened.model.id);
+        let messages = vec![system, user_message(text)];
+        let mut request = protocore::contracts::llm::LLMRequest::new(name, messages);
+        let most = if thinks { 2_000 } else { 100 };
+        request.max_tokens = opened.model.max_output_tokens.min(most);
+        let answered = tokio::select! {
+            answered = side::priced(self, &opened, request, "suggest") => answered.ok()?,
+            () = self.closed.cancelled() => return None,
+        };
+        let (text, cost) = answered;
+        self.state.lock().unwrap().suggestion_cost = cost.unwrap_or(0.0);
+        predicted(&text)
     }
 
     /// A background job of the client changed.
@@ -1707,6 +1773,19 @@ fn model_record(choice: &Choice) -> Record {
 
 pub fn new_id() -> String {
     uuid::Uuid::now_v7().to_string()
+}
+
+/// What a model predicted, when it is a prompt: one line of some words.
+fn predicted(text: &str) -> Option<String> {
+    let text = text
+        .trim()
+        .trim_matches(['"', '\'', '«', '»', '“', '”', '`'])
+        .trim();
+    let fits = !text.is_empty()
+        && text.trim_end_matches('.') != "NONE"
+        && text.chars().count() <= tuning::SUGGESTION_CHARS
+        && !text.chars().any(char::is_control);
+    fits.then(|| text.to_owned())
 }
 
 /// The first line, cut at a word.

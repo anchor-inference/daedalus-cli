@@ -28,6 +28,7 @@ type Everything interface {
 	GuardLister
 	Doctor
 	SkillKeeper
+	Suggester
 }
 
 // Doctor answers /doctor: whether what a conversation needs is there, each part with what is wrong.
@@ -79,6 +80,12 @@ type MCPKeeper interface {
 	// LoginMCP starts a server's sign-in and returns the address to open, empty when the backend has
 	// opened the browser itself.
 	LoginMCP(ctx context.Context, name string) (string, error)
+}
+
+// Suggester predicts the prompt that comes next, after a turn. The text is empty when none is likely
+// or when finding one would cost too much.
+type Suggester interface {
+	Suggest(ctx context.Context) (string, error)
 }
 
 // SkillKeeper lists every skill, and switches one off and on for this folder.

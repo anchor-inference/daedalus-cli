@@ -183,6 +183,7 @@ func (m *Model) configPage() *picker {
 			{label: "Answer the output of ! commands", right: onOff[m.prefs.AnswerShellOn()], value: "shell"},
 			{label: "Notify when the window is in the background", right: onOff[m.prefs.NotifyOn()], value: "notify"},
 			{label: "Tips under the spinner", right: onOff[m.prefs.TipsOn()], value: "tips"},
+			{label: "Suggest the next prompt", right: onOff[m.prefs.SuggestionsOn()], value: "suggestions"},
 			{label: "Reduce motion", right: onOff[m.prefs.ReducedMotion], value: "motion"},
 			{label: "Screen reader", right: onOff[m.prefs.ScreenReader], value: "reader"},
 		}
@@ -221,6 +222,9 @@ func (m *Model) configPage() *picker {
 			m.prefs.Notify = flip(m.prefs.NotifyOn())
 		case "tips":
 			m.prefs.Tips = flip(m.prefs.TipsOn())
+		case "suggestions":
+			m.prefs.Suggestions = flip(m.prefs.SuggestionsOn())
+			m.suggestion.drop()
 		case "motion":
 			m.prefs.ReducedMotion = !m.prefs.ReducedMotion
 		case "reader":
@@ -1054,6 +1058,7 @@ func (m *Model) openHelp() {
 		{"Sending", ""},
 		{"enter", "send; while the agent works, it reads the message at its next step"},
 		{"tab", "while the agent works, keep the message for after the turn"},
+		{"tab, right", "in the empty prompt, take over the suggested one"},
 		{"ctrl+x ctrl+s", "send now: what runs goes to the background"},
 		{"shift+enter, ctrl+j, \\ enter", "a new line"},
 		{"up", "earlier prompts; first, take back a queued message"},

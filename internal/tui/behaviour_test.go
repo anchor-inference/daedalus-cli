@@ -460,6 +460,49 @@ func TestTheContextListAgreesWithItsSquares(t *testing.T) {
 	}
 }
 
+func TestThePredictedPromptIsTakenOrForgotten(t *testing.T) {
+	h := newHarness(t, 100, 30)
+	h.fake.Suggestion = "say\u200b it\x1b[31m again"
+	prompt := func(text string) {
+		h.typeText(text)
+		h.key("enter")
+		h.pumpTurn()
+	}
+	prompt("hello")
+	h.contains("❯ say it again")
+	if !h.m.editor.Empty() {
+		t.Fatal("it is in the input before anybody took it")
+	}
+	h.key("enter")
+	if h.m.running {
+		t.Fatal("enter sent what nobody typed")
+	}
+	h.key("tab")
+	if got := h.m.editor.Value(); got != "say it again" {
+		t.Fatalf("tab gave %q", got)
+	}
+	h.key("enter")
+	h.pumpTurn()
+	h.key("right")
+	if got := h.m.editor.Value(); got != "say it again" {
+		t.Fatalf("right gave %q", got)
+	}
+	h.key("ctrl+u")
+	prompt("once more")
+	h.typeText("x")
+	h.key("backspace")
+	h.lacks("❯ say it again\n")
+	if h.m.suggestion.text != "" {
+		t.Fatal("typing did not forget it")
+	}
+	off := false
+	h.m.prefs.Suggestions = &off
+	prompt("and again")
+	if h.m.suggestion.text != "" {
+		t.Fatal("it is asked for although it is off")
+	}
+}
+
 func TestASkillIsSwitchedOffAndOn(t *testing.T) {
 	h := newHarness(t, 100, 30)
 	h.typeText("/skills")

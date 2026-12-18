@@ -376,6 +376,11 @@ impl Server {
                 let text = self.session(&asked.session_id)?.aside(&asked.text).await?;
                 Ok(json!({"text": text}))
             }
+            "prompt.suggest" => {
+                let asked: Named = params(value)?;
+                let text = self.session(&asked.session_id)?.suggest().await;
+                Ok(json!({"text": text.unwrap_or_default()}))
+            }
             "providers.check" => {
                 let provider = value["provider"].as_str().unwrap_or_default();
                 let key = value["key"].as_str();

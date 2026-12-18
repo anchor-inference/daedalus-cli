@@ -53,6 +53,18 @@ pub const STOP_HOOK_ROUNDS: usize = 8;
 /// An answer that does not fit the schema it must have is asked for again this often in a turn.
 pub const ANSWER_CORRECTIONS: usize = 3;
 
+/// The next prompt is predicted only when that costs at most this share of what the turn cost.
+pub const SUGGESTION_SHARE: f64 = 0.01;
+/// What it is predicted from: the beginning of the last prompt and the end of the answer, where the
+/// agent says what comes next. The whole conversation, even read from the cache, would cost more than
+/// the share in all but the dearest turns.
+pub const SUGGESTION_PROMPT_CHARS: usize = 400;
+pub const SUGGESTION_ANSWER_CHARS: usize = 1_200;
+/// What such an answer is expected to take, for a model that thinks first and for one that does not.
+pub const SUGGESTION_OUTPUT_TOKENS: [i64; 2] = [300, 25];
+/// Anything longer is no prompt somebody would have typed.
+pub const SUGGESTION_CHARS: usize = 120;
+
 /// Remind the model at these counts of the same call in a row.
 pub const REPEAT_REMINDERS: [usize; 3] = [3, 5, 8];
 

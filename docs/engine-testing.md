@@ -28,6 +28,7 @@ queue; an empty queue answers `(the script has no more replies)`.
 | `compact` | the summary that replaces a long conversation |
 | `side` | `btw.ask` |
 | `title` | the name of a new session, when `small_model` is set in `config.json` |
+| `suggest` | `prompt.suggest`, when the models have a `price` |
 | `ask` | a tool's question to the small model, such as `WebFetch` puts |
 | `search` | `WebSearch`, for a model with `"search": true`. Not a request: only `text` is used |
 

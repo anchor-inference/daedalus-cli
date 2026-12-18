@@ -37,14 +37,17 @@ type Prefs struct {
 	ScreenReader bool `json:"screen_reader,omitempty"`
 	// Tips shows a tip under the spinner; nil is on.
 	Tips *bool `json:"tips,omitempty"`
+	// Suggestions shows a predicted next prompt in the empty input; nil is on.
+	Suggestions *bool `json:"suggestions,omitempty"`
 	// AnswerShell lets the agent answer the output of a `!` command at once; nil is on. Off, it goes
 	// along with the next prompt.
 	AnswerShell *bool       `json:"answer_shell,omitempty"`
 	StatusLine  *StatusLine `json:"status_line,omitempty"`
 }
 
-// TipsOn and AnswerShellOn are those settings with their default: on.
+// TipsOn, SuggestionsOn and AnswerShellOn are those settings with their default: on.
 func (p Prefs) TipsOn() bool        { return p.Tips == nil || *p.Tips }
+func (p Prefs) SuggestionsOn() bool { return p.Suggestions == nil || *p.Suggestions }
 func (p Prefs) AnswerShellOn() bool { return p.AnswerShell == nil || *p.AnswerShell }
 
 // NotifyOn is Notify with its default: on.

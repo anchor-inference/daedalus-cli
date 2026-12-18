@@ -827,3 +827,53 @@ fn a_resumed_session_knows_whether_plan_mode_is_on() {
     client.turn(&id, "Do it");
     assert!(last_message(&client).contains("Plan mode is off"));
 }
+
+#[test]
+fn the_next_prompt_is_predicted_where_it_costs_next_to_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = |id: &str, input: f64| {
+        json!({"id": id, "label": id, "context_window": 200_000, "max_output_tokens": 8_000,
+               "price": {"input": input, "output": input * 5.0}})
+    };
+    let mut script = json!({
+        "models": [model("script/claude-big", 5.0), model("script/claude-small", 0.05)],
+        "replies": {
+            "main": [
+                {"text": "Fixed. Shall I run the tests?"}, {"text": "They pass."},
+                {"text": "Yes."}, {"text": "Fine."},
+            ],
+            "suggest": [{"text": "\"yes, run the tests\""}, {"text": "NONE"},
+                        {"text": "a", "usage": {"input_tokens": 900_000, "output_tokens": 1}}],
+        },
+    });
+    let config = json!({"small_model": "script/claude-small"});
+    let mut client = Client::start_with(dir.path(), &mut script, config);
+    let session = client.open(json!({}));
+    let id = session["session"]["id"].as_str().unwrap().to_owned();
+    let next = |client: &mut Client, prompt: &str| {
+        client.turn(&id, prompt);
+        let found = client.ask("prompt.suggest", json!({"session_id": id}));
+        found["text"].as_str().unwrap().to_owned()
+    };
+    // A turn has to have cost something before there is a hundredth of it.
+    let long = "the whole file is here ".repeat(400);
+    assert_eq!(next(&mut client, &long), "yes, run the tests");
+    assert_eq!(next(&mut client, &long), "");
+    assert_eq!(next(&mut client, &long), "a");
+    // That one was dear, so the next is not asked for.
+    assert_eq!(next(&mut client, &long), "");
+    let asked = client.requests("suggest");
+    assert_eq!(asked.len(), 3);
+    let said = asked[0].to_string();
+    assert!(
+        said.contains("Shall I run the tests?") && said.len() < 4_000,
+        "{said}"
+    );
+    let spent = client.ask("session.usage", json!({"session_id": id}));
+    let rows = spent["by_model"].as_array().unwrap();
+    let small = rows
+        .iter()
+        .find(|row| row["model"] == "script/claude-small");
+    assert!(small.unwrap()["cost_usd"].as_f64().unwrap() > 0.0);
+    common::check(&client);
+}

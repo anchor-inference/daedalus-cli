@@ -318,6 +318,7 @@ func (m *Model) rewound(msg rewoundMsg) tea.Cmd {
 		m.addNotice(NoticeError, "Going back did not work: "+msg.err.Error())
 		return m.commit()
 	}
+	m.suggestion.drop()
 	if msg.scope == RewindSummarizeBefore {
 		return nil // how it goes comes as events
 	}

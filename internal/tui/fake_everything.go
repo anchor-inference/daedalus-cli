@@ -85,6 +85,13 @@ func (f *Fake) startJob(command, description string) string {
 	return id
 }
 
+func (f *Fake) Suggest(ctx context.Context) (string, error) {
+	if !f.sleep(ctx, 10) {
+		return "", ctx.Err()
+	}
+	return f.Suggestion, nil
+}
+
 func (f *Fake) skills() []SkillInfo {
 	f.mu.Lock()
 	defer f.mu.Unlock()

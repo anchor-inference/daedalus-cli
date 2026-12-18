@@ -14,6 +14,7 @@ pub const SYSTEM: &str = include_str!("system.txt");
 pub const TASK: &str = include_str!("task.txt");
 pub const COMPACT: &str = include_str!("compact.txt");
 pub const TITLE: &str = include_str!("title.txt");
+pub const SUGGEST: &str = include_str!("suggest.txt");
 pub const PLAN: &str = include_str!("plan.txt");
 pub const SIDE: &str = include_str!("side.txt");
 pub const LAST_ANSWER: &str = include_str!("last_answer.txt");

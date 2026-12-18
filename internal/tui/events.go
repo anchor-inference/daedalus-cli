@@ -319,6 +319,7 @@ func (m *Model) beginTurn(at time.Time) {
 	}
 	m.running = true
 	m.turnStart = at
+	m.suggestion.drop()
 	m.turnChars, m.turnTokens = 0, 0
 	m.thinkingAt, m.thoughtFor, m.retry = time.Time{}, 0, nil
 	seed := at.UnixNano() / int64(time.Millisecond)
@@ -342,6 +343,7 @@ func (m *Model) endTurn(e TurnEnded) tea.Cmd {
 		// What the agent asked went with the turn.
 		m.dropAsk(func(d dialog) bool { return blocking(d) })
 	}
+	var next tea.Cmd
 	switch e.Outcome {
 	case TurnInterrupted:
 		m.appendBlock(&block{kind: blockInterrupted, at: m.now()})
@@ -355,8 +357,9 @@ func (m *Model) endTurn(e TurnEnded) tea.Cmd {
 		m.addNotice(NoticeWarning, firstOf(e.Err, "Stopped at the limit set for a turn")+" "+m.theme.Glyphs.Separator+" write a message to go on")
 	default:
 		m.appendBlock(&block{kind: blockDone, text: m.doneLine(took), at: m.now()})
+		next = m.suggest()
 	}
-	return m.notify(map[TurnOutcome]string{TurnCompleted: "The turn is done", TurnInterrupted: "The turn was stopped", TurnFailed: "The turn failed", TurnLimited: "The turn stopped at a limit"}[e.Outcome])
+	return tea.Batch(next, m.notify(map[TurnOutcome]string{TurnCompleted: "The turn is done", TurnInterrupted: "The turn was stopped", TurnFailed: "The turn failed", TurnLimited: "The turn stopped at a limit"}[e.Outcome]))
 }
 
 // remedies are what helps against a failure, by the protocol's word for it.
