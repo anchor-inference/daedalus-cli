@@ -22,6 +22,8 @@ import (
 	"time"
 
 	"golang.org/x/mod/semver"
+
+	"github.com/anchor-inference/daedalus-cli/internal/fetch"
 )
 
 // Variable names another place to take releases from: a mirror, or a test's. The signature is
@@ -30,7 +32,7 @@ const Variable = "DAE_RELEASES"
 
 const home = "https://github.com/anchor-inference/daedalus-cli/releases"
 
-// largest bounds a download. An archive is some twenty megabytes.
+// largest bounds a program of a release, which is some twenty megabytes.
 const largest = 256 << 20
 
 // ErrNone means that nothing has been released yet.
@@ -117,14 +119,12 @@ func (s *Source) Fetch(ctx context.Context, version, dir string) error {
 		return fmt.Errorf("release %s: %w", tag, err)
 	}
 	archive := filepath.Join(dir, name)
-	sum, err := s.file(ctx, from+name, archive)
-	if err != nil {
-		return err
-	}
-	if want := listed(sums, name); want == "" {
+	want := listed(sums, name)
+	if want == "" {
 		return fmt.Errorf("release %s has no build for %s/%s", tag, runtime.GOOS, runtime.GOARCH)
-	} else if sum != want {
-		return fmt.Errorf("%s does not match its checksum", name)
+	}
+	if err := (fetch.File{URL: from + name, SHA256: want}).Get(ctx, archive, nil); err != nil {
+		return err
 	}
 	if err := unpack(archive, dir); err != nil {
 		return fmt.Errorf("%s: %w", name, err)
