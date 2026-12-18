@@ -300,7 +300,7 @@ async fn a_plan_that_is_used_up_is_not_asked_again() {
 #[tokio::test]
 async fn a_list_with_slugs_is_read() {
     let server = MockServer::start().await;
-    let model = |slug: &str, seen: &str| json!({"slug": slug, "display_name": slug.to_uppercase(), "visibility": seen});
+    let model = |slug: &str, seen: &str| json!({"slug": slug, "display_name": slug.to_uppercase(), "visibility": seen, "context_window": 272_000, "max_context_window": 872_000});
     let list = json!({"models": [model("gpt-6.3-astra", "list"), model("gpt-next", "list"), model("inner", "hide")]});
     Mock::given(method("GET"))
         .respond_with(ResponseTemplate::new(200).set_body_json(list))
@@ -308,14 +308,14 @@ async fn a_list_with_slugs_is_read() {
         .await;
     let catalogue = chatgpt(&server);
     catalogue.set_credential("chatgpt", Some("token".into()));
+    // Whoever signed in sees the models at once: the list came with the check.
     assert_eq!(catalogue.check("chatgpt", None).await.unwrap(), Some(3));
-    catalogue.refresh().await;
     let models = catalogue.models();
     let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
     assert_eq!(ids, ["chatgpt/gpt-6.3-astra", "chatgpt/gpt-next"]);
     // What the list leaves out is known of OpenAI's own.
-    assert!(models[0].context_window > 200_000 && !models[0].efforts.is_empty());
-    assert!(models[1].context_window > 100_000);
+    assert!(!models[0].efforts.is_empty());
+    assert_eq!(models[1].context_window, 872_000);
 }
 
 #[tokio::test]

@@ -20,7 +20,7 @@ import (
 	"strings"
 )
 
-// toolchains is what the compilers themselves link in, and no package list names.
+// toolchains is what no package list names: what the compilers themselves link in, and the data of others.
 //
 //go:embed toolchains.txt
 var toolchains string

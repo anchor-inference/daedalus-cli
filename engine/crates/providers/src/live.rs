@@ -44,6 +44,20 @@ pub(crate) struct Asker {
     pub local: Option<Local>,
 }
 
+/// Where a list is, when nothing else is said of it.
+pub(crate) const LIST_PATH: &str = "/models?limit=1000";
+
+/// The models in the answer of a provider that is not a local one with an API of its own.
+pub(crate) fn in_answer(body: &Value) -> Vec<ModelEntry> {
+    let mut models = listed(body);
+    models.retain(worth_listing);
+    models
+}
+
+fn worth_listing(model: &ModelEntry) -> bool {
+    !model.id.contains("embed")
+}
+
 impl Asker {
     pub async fn models(&self) -> Result<Vec<ModelEntry>, reqwest::Error> {
         let mut models = match self.local {
@@ -54,11 +68,11 @@ impl Asker {
             }
             Some(Local::LlamaCpp) => self.llama_cpp().await?,
             _ => {
-                let path = self.path.as_deref().unwrap_or("/models?limit=1000");
+                let path = self.path.as_deref().unwrap_or(LIST_PATH);
                 listed(&self.get(&format!("{}{path}", self.base())).await?)
             }
         };
-        models.retain(|model| !model.id.contains("embed"));
+        models.retain(worth_listing);
         Ok(models)
     }
 
@@ -232,6 +246,8 @@ fn row(row: &Value) -> Option<ModelEntry> {
         &row["meta"]["n_ctx"],
         &row["loaded_context_length"],
         &row["max_model_len"],
+        // ChatGPT's list: what its own program uses unless told otherwise is `context_window`.
+        &row["max_context_window"],
         &row["context_window"],
         &row["context_length"],
         &row["max_input_tokens"],

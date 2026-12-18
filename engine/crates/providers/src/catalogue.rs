@@ -798,16 +798,7 @@ impl Catalogue {
                 continue;
             };
             match answer {
-                Ok(models) => {
-                    if provider.definition.local.is_none() {
-                        let file = self.file_of(provider);
-                        let kept = live::keep(&file, &provider.definition.base_url, &models);
-                        if let Err(error) = kept {
-                            tracing::warn!("the models of {} were not kept: {error}", provider.id);
-                        }
-                    }
-                    write(&self.listed).insert(provider.id.clone(), models);
-                }
+                Ok(models) => self.keep_list(provider, models),
                 Err(error) if provider.definition.local.is_some() => {
                     tracing::debug!("{} is not there: {error}", provider.id);
                     write(&self.listed).remove(&provider.id);
@@ -818,6 +809,16 @@ impl Catalogue {
                 }
             }
         }
+    }
+
+    fn keep_list(&self, provider: &Provider, models: Vec<ModelEntry>) {
+        if provider.definition.local.is_none() {
+            let file = self.file_of(provider);
+            if let Err(error) = live::keep(&file, &provider.definition.base_url, &models) {
+                tracing::warn!("the models of {} were not kept: {error}", provider.id);
+            }
+        }
+        write(&self.listed).insert(provider.id.clone(), models);
     }
 
     /// Tries a provider with `key`, or with the one it has: one request that costs nothing. Tells
@@ -840,9 +841,18 @@ impl Catalogue {
             return Err(found.no_key());
         }
         let route = found.route("", None);
+        // The list is wanted next, and some take longer for it than anybody waits for a screen.
+        let lists = found.lists()
+            && found.definition.check_path.is_none()
+            && !found.definition.open_list
+            && matches!(found.definition.local, None | Some(Local::Plain));
         let path = match &found.definition.check_path {
             Some(path) => path,
             None if found.definition.open_list => "/chat/completions",
+            None if lists => match &found.definition.models_path {
+                Some(path) => path,
+                None => live::LIST_PATH,
+            },
             None => "/models",
         };
         let base = found.definition.base_url.trim_end_matches('/');
@@ -873,6 +883,9 @@ impl Catalogue {
         match status {
             200..=299 => {
                 let body: Value = serde_json::from_slice(&body).unwrap_or_default();
+                if lists {
+                    self.keep_list(found, live::in_answer(&body));
+                }
                 let listed = body["data"].as_array().or(body["models"].as_array());
                 Ok(listed.map(Vec::len))
             }

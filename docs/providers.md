@@ -52,7 +52,8 @@ stand in a group of their own.
 
 Which efforts a model takes and how large its context is comes from the provider where it says so, and from a
 list shipped with `dae` where it does not. Where neither knows, the window is assumed to be small rather than
-large. `context_window` and `efforts` of a model in `providers` in `config.json` overrule both.
+large. A model's window is the largest it takes, which can be more than is worth filling: of a ChatGPT plan the
+last models read 872k tokens, and a long conversation uses the plan up faster. `context_window` and `efforts` of a model in `providers` in `config.json` overrule both.
 
 ## When a conversation is summarised
 

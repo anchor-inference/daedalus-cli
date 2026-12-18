@@ -27,6 +27,8 @@ type providerDialog struct {
 	// removing asks once more before something is forgotten.
 	removing bool
 	attempt  SignInAttempt
+	// taken is true once a pasted address was accepted, and is being exchanged.
+	taken bool
 	// stop ends the wait for the browser.
 	stop context.CancelFunc
 }
@@ -132,6 +134,8 @@ func (d *providerDialog) view(m *Model) []string {
 		switch {
 		case p.ID == OwnServer:
 			d.footer = "enter to give its address"
+		case p.SignsIn && p.Stored:
+			d.footer = "enter to sign in again"
 		case p.SignsIn:
 			d.footer = "enter to sign in"
 		case p.Stored && p.NeedsKey:
@@ -212,6 +216,9 @@ func (d *providerDialog) form(m *Model) []string {
 		field = t.Fg(t.Palette.Text).Render(map[bool]string{true: "an address", false: "a key"}[d.asks == asksBrowser]+", not shown") + t.Style().Reverse(true).Render(" ")
 	}
 	body = append(body, t.Fg(t.Palette.Suggestion).Render(t.Glyphs.Pointer+" ")+field)
+	if d.taken {
+		waits = "Signing you in"
+	}
 	if d.checking {
 		body = append(body, "", m.spin()+t.Dim().Render(" "+waits+t.Glyphs.Ellipsis))
 		if d.asks != asksBrowser {
@@ -271,7 +278,7 @@ func (d *providerDialog) leave() {
 	if d.attempt != nil {
 		d.attempt.Close()
 	}
-	d.entering, d.typed, d.address, d.refused, d.checking, d.attempt = nil, "", "", "", false, nil
+	d.entering, d.typed, d.address, d.refused, d.checking, d.attempt, d.taken = nil, "", "", "", false, nil, false
 }
 
 func (d *providerDialog) typeKey(m *Model, msg tea.KeyPressMsg) tea.Cmd {
@@ -313,6 +320,8 @@ func (d *providerDialog) accept(m *Model) tea.Cmd {
 			d.typed = ""
 			if err := d.attempt.Paste(typed); err != nil {
 				d.refused = err.Error()
+			} else {
+				d.taken = true
 			}
 		}
 		return nil
@@ -376,7 +385,7 @@ func (d *providerDialog) update(m *Model, msg dialogMsg) tea.Cmd {
 			return nil
 		}
 		d.attempt.Close()
-		d.attempt, d.stop = nil, nil
+		d.attempt, d.stop, d.taken = nil, nil, false
 		msg.kind, msg.err = "added", done.err
 	}
 	added := msg.kind == "added"

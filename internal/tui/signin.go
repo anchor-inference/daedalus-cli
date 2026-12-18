@@ -33,6 +33,8 @@ type awaiter struct {
 	typed   string
 	refused string
 	err     error
+	// taken is true once a pasted address was accepted, and is being exchanged.
+	taken bool
 	// ended is true when the attempt is over, left when the person did not wait for it.
 	ended, left bool
 	width       int
@@ -60,6 +62,8 @@ func (m *awaiter) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.refused = ""
 			if err := m.attempt.Paste(m.typed); err != nil {
 				m.refused = err.Error()
+			} else {
+				m.taken = true
 			}
 			m.typed = ""
 		case msg.Text != "" && msg.Mod&^tea.ModShift == 0:
@@ -83,6 +87,9 @@ func (m *awaiter) View() tea.View {
 	lines = append(lines, "", t.Glyphs.Pointer+" "+field)
 	if m.refused != "" {
 		lines = append(lines, "", t.Fg(t.Palette.Error).Render(m.refused))
+	}
+	if m.taken {
+		lines = []string{"", "Signing you in" + t.Glyphs.Ellipsis}
 	}
 	lines = append(lines, "", t.Faint().Render("esc to leave"))
 	for i, line := range lines {
