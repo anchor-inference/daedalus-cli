@@ -165,6 +165,13 @@ pub fn search(query: &str) -> String {
     )
 }
 
+/// What a model must know of a conversation that began in another program.
+pub fn imported(program: &str) -> String {
+    format!(
+        "Everything before this message took place in {program} and was brought over here. Where its tools are the same as yours their calls stand as calls of yours; what any other tool did is told in [brackets], which is not a way to call one. Files may have changed since, so read them again before you edit them."
+    )
+}
+
 /// A fact from the engine, in the form the system prompt announces.
 pub fn note(text: &str) -> String {
     format!("<note>\n{}\n</note>", text.trim())

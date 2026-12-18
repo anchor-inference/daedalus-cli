@@ -4,6 +4,7 @@ mod agent;
 mod check;
 mod compact;
 mod host;
+mod import;
 mod journal;
 mod leg;
 mod lender;

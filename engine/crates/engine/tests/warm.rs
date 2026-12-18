@@ -124,6 +124,23 @@ fn the_last_request_is_repeated_before_its_entry_ends() {
 }
 
 #[test]
+fn a_tool_outside_the_list_keeps_the_cache_as_well() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut script = script(1_000, 40_000);
+    script["replies"]["main"][0]["tools"] = json!([{"name": "CallTool", "input": {
+        "name": "WaitFor", "arguments": {"file": "/tmp/built"}}}]);
+    let mut tools = common::tools();
+    tools.as_array_mut().unwrap().push(json!({
+        "name": "WaitFor", "description": "Wait for one thing.", "deferred": true,
+        "input_schema": {"type": "object", "properties": {"file": {"type": "string"}}}}));
+    let (mut client, _id, call) = waiting(dir.path(), script, json!({"tools": tools}));
+    assert_eq!(call["params"]["name"], "WaitFor");
+    until_refreshed(&client, 1);
+    answer(&mut client, &call);
+    assert_eq!(client.event("turn.ended")["outcome"], "completed");
+}
+
+#[test]
 fn nothing_is_refreshed_that_is_not_worth_it() {
     let no_cache = |mut script: Value| {
         script.as_object_mut().unwrap().remove("cache_lifetime_ms");

@@ -13,6 +13,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use base64::Engine as _;
 use protocore::contracts::types::{ToolDefinition, ToolResultImage};
 use protocore::ports::CallCx;
 use protocore::ports::contract::ToolContext;
@@ -236,6 +237,15 @@ pub fn cut(text: String, limit: usize, dir: Option<&Path>, call_id: &str) -> Str
     let tail: String = text.chars().skip(length - half).collect();
     let left_out = length - 2 * half;
     format!("{head}\n\n[… {left_out} of {length} characters left out here. {place} …]\n\n{tail}")
+}
+
+/// An image of a result as the messages carry it: its bytes in its address.
+pub fn picture(mime: &str, data: &str) -> Option<ToolResultImage> {
+    let valid = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .is_ok();
+    (valid && mime.starts_with("image/"))
+        .then(|| ToolResultImage::stored(format!("data:{mime};base64,{data}"), mime))
 }
 
 /// Keep `text` beside the session.

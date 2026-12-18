@@ -213,6 +213,15 @@ impl Agent {
                 Err(problem) => return End::Failed(problem),
             };
             let model = opened.model.clone();
+            // Looked at before the core sees the conversation: of what is over the window it sums up
+            // every message on its own, with a request for each.
+            let offered = compact::definitions(&self.toolbox, &model);
+            if compact::wanted(self, &model, &offered, &self.stage.history()) {
+                if let Err(problem) = compact::make_room(self, &model).await {
+                    return self.failed(problem);
+                }
+                continue;
+            }
             let answered = self.memory.lock().unwrap().answered;
             let ended = leg::run(self, opened, &choice).await;
             if self.memory.lock().unwrap().answered > answered {

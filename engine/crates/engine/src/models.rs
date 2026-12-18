@@ -234,6 +234,29 @@ pub fn named(
     }
 }
 
+/// The model another program meant by `name`: the same name, whoever provides it here. Programs write
+/// a date, a size of the window or their own separators into it.
+pub fn alike(catalogue: &dyn Catalogue, name: &str) -> Option<String> {
+    let plain = |name: &str| {
+        let name = name.rsplit('/').next().unwrap_or(name);
+        let name = name.split('[').next().unwrap_or(name).to_lowercase();
+        let mut parts: Vec<&str> = name.split(|c: char| !c.is_alphanumeric()).collect();
+        parts.pop_if(|part| part.len() == 8 && part.chars().all(|c| c.is_ascii_digit()));
+        parts.join("-")
+    };
+    let wanted = plain(name);
+    if wanted.is_empty() {
+        return None;
+    }
+    let models = catalogue.models();
+    let usual = catalogue.default_model().map(|model| model.provider);
+    let mut same = models.iter().filter(|model| plain(&model.id) == wanted);
+    let first = same.clone().next();
+    same.find(|model| Some(&model.provider) == usual.as_ref())
+        .or(first)
+        .map(|model| model.id.clone())
+}
+
 /// The numbers of a name in order, without dates: of one family the greatest is the newest.
 fn version(id: &str) -> Vec<u32> {
     id.split(|c: char| !c.is_ascii_digit())

@@ -3,11 +3,10 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
-use base64::Engine as _;
-use protocore::contracts::types::{ToolDefinition, ToolResultImage};
+use protocore::contracts::types::ToolDefinition;
 use serde_json::{Value, json};
 
-use super::{Call, Hand, Outcome, definition};
+use super::{Call, Hand, Outcome, definition, picture};
 use crate::lender::rights;
 use crate::models::{self, Model};
 use crate::protocol::{Problem, Reason, ToolSpec};
@@ -95,7 +94,7 @@ fn read(result: &Value) -> Outcome {
             texts.push(text);
         } else if let (Some(mime), Some(data)) = (part["mime"].as_str(), part["data_b64"].as_str())
         {
-            images.push(image(mime, data));
+            images.push(picture(mime, data));
         }
     }
     Outcome {
@@ -104,13 +103,4 @@ fn read(result: &Value) -> Outcome {
         meta: result.get("meta").filter(|meta| !meta.is_null()).cloned(),
         images: images.into_iter().flatten().collect(),
     }
-}
-
-/// An image as the messages carry it: its bytes in its address.
-fn image(mime: &str, data: &str) -> Option<ToolResultImage> {
-    let valid = base64::engine::general_purpose::STANDARD
-        .decode(data)
-        .is_ok();
-    (valid && mime.starts_with("image/"))
-        .then(|| ToolResultImage::stored(format!("data:{mime};base64,{data}"), mime))
 }

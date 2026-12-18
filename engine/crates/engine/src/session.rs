@@ -10,7 +10,7 @@ use std::time::Instant;
 use async_trait::async_trait;
 use dae_extend::{Compaction, Expand, Extensions, Fork, HookEvent, Skill};
 use dae_providers::TokenUsage;
-use protocore::contracts::types::{IMAGE_REFS_METADATA_KEY, ImageRefBlock, Message, MessageRole};
+use protocore::contracts::types::{Message, MessageRole};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
@@ -38,7 +38,7 @@ use crate::tools::todo::{self, TodoWrite};
 use crate::tools::{ExtensionTool, Hand, Toolbox};
 use crate::transcript::{
     Header, ImageName, Messages, Prompt, Record, Transcript, interrupted, last_answer,
-    result_message, unanswered, user_message,
+    result_message, show, unanswered, user_message,
 };
 use crate::tuning;
 use crate::usage::{Spent, Usage};
@@ -373,6 +373,17 @@ impl Session {
                     message: result_message(result),
                 };
                 session.keep(&mut state, record);
+            }
+            // Once told, it is a message of the conversation like any other.
+            if let Some(imported) = &state.transcript.imported
+                && imported.untouched
+            {
+                let text = prompt::imported(&imported.origin.name);
+                state.notes.push(Note {
+                    text,
+                    event: None,
+                    wakes: false,
+                });
             }
         }
         session.set_out(source);
@@ -1258,26 +1269,13 @@ impl Session {
         // Of a command its line: the text it stands for is not what the person said.
         let words = queued.display.as_ref().unwrap_or(&queued.text);
         message.metadata.insert(compact::WORDS.into(), json!(words));
-        if !queued.images.is_empty() {
-            let images = queued.images.iter().map(|image| ImageRefBlock {
-                blob_ref: format!("data:{};base64,{}", image.mime, image.data_b64),
-                mime_type: image.mime.clone(),
-            });
-            let images: Vec<ImageRefBlock> = images.collect();
-            message
-                .metadata
-                .insert(IMAGE_REFS_METADATA_KEY.into(), json!(images));
-        }
-        let names = queued.images.iter().map(|image| ImageName {
-            mime: image.mime.clone(),
-            name: image.name.clone(),
-        });
+        show(&mut message, &queued.images);
         let prompt = Prompt {
             id: queued.id,
             client_id: queued.client_id,
             text: queued.text,
             display: queued.display,
-            images: names.collect(),
+            images: queued.images.iter().map(ImageName::of).collect(),
         };
         self.entitle(state, prompt.display.as_ref().unwrap_or(&prompt.text));
         let record = Record::Message {
@@ -1876,7 +1874,7 @@ fn predicted(text: &str) -> Option<String> {
 }
 
 /// The first line, cut at a word.
-fn shortened(text: &str) -> String {
+pub fn shortened(text: &str) -> String {
     const MOST: usize = 60;
     let line = text
         .lines()
