@@ -63,6 +63,29 @@ var machinePrograms = map[string]bool{
 	"visudo": true, "mount": true, "umount": true, "reg": true, "sc": true, "schtasks": true, "bcdedit": true, "format": true,
 }
 
+// installing reports dae itself, called to bring in what it uses in every folder: skills, packages with
+// their hooks, MCP servers, settings. The person would be asked about them here, and must not miss that
+// because it is done by a command.
+func installing(words []string) bool {
+	if name := guard.ProgramName(words[0]); name != "dae" && name != "daedalus-cli" || len(words) < 2 {
+		return false
+	}
+	verb := ""
+	for _, w := range words[2:] {
+		if !strings.HasPrefix(w, "-") {
+			verb = w
+			break
+		}
+	}
+	switch words[1] {
+	case "add":
+		return true
+	case "skills", "packages", "mcp", "config":
+		return !slices.Contains([]string{"", "list", "get", "path", "help"}, verb)
+	}
+	return false
+}
+
 // fileMakers are programs whose arguments are always files: a new one at the root of the disk is not
 // mistaken for a route or an expression.
 var fileMakers = map[string]bool{"touch": true, "mkdir": true, "cp": true, "mv": true, "ln": true, "install": true, "tee": true, "rm": true, "rmdir": true, "mkfifo": true, "truncate": true}
@@ -146,7 +169,7 @@ func (rd reader) follow(commands []guard.Command, dir string) {
 			continue
 		}
 		prog := c.Words[0]
-		if name := guard.ProgramName(prog); machinePrograms[name] || strings.HasPrefix(name, "mkfs.") {
+		if name := guard.ProgramName(prog); machinePrograms[name] || strings.HasPrefix(name, "mkfs.") || installing(c.Words) {
 			r.machine = name
 		}
 		if (prog == "cd" || prog == "pushd") && len(c.Words) == 1 {
@@ -428,11 +451,12 @@ var roughCut = regexp.MustCompile("[\\s'\"`();|&<>,=]+")
 
 // rough searches a line that could not be taken apart, or is PowerShell, for paths.
 func (rd reader) rough(command, dir string) {
-	for _, w := range roughCut.Split(command, -1) {
+	words := roughCut.Split(command, -1)
+	for i, w := range words {
 		if w == "" {
 			continue
 		}
-		if name := guard.ProgramName(w); machinePrograms[name] && w == name {
+		if name := guard.ProgramName(w); machinePrograms[name] && w == name || installing(words[i:]) {
 			rd.result.machine = name
 		}
 		rd.word(w, dir, &rd.result.uses)

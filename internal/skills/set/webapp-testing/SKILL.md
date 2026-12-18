@@ -115,7 +115,7 @@ With one of those two a frame rate says nothing about a visitor's machine: say s
 
 ## Best Practices
 
-- **Use bundled scripts as black boxes** - To accomplish a task, consider whether one of the scripts available in `scripts/` can help. These scripts handle common, complex workflows reliably without cluttering the context window. Use `--help` to see usage, then invoke directly. 
+- **Use bundled scripts as black boxes** - To accomplish a task, consider whether one of the scripts available in `scripts/` can help. These scripts handle common, complex workflows reliably without cluttering the context window. Use `--help` to see usage, then invoke directly.
 - Use `sync_playwright()` for synchronous scripts
 - Picture one section with `page.locator('#pricing').screenshot(path=...)` or the whole page with
   `full_page=True`: a viewport shot cuts the section at the fold
