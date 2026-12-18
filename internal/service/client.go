@@ -227,17 +227,30 @@ func (h *terminalHandler) Request(_ context.Context, method string, params json.
 	return map[string]bool{"taken": h.t.Take(method, params)}, nil
 }
 
+// watching is how often a terminal looks whether a service it does not start itself is there.
+const watching = 2 * time.Second
+
 // Attach keeps an open conversation known to the service until ctx ends. It starts the service, and
-// comes back to it when that was killed or replaced; one that the person stopped stays stopped. It
-// returns at once and never fails loudly: the conversation works without the service.
+// comes back to it when that was killed or replaced. One that the person stopped or switched off, or
+// that does not start, it leaves alone until somebody else has started it. It returns at once and never
+// fails loudly: the conversation works without the service.
 func (c *Client) Attach(ctx context.Context, t Terminal, failed func(error)) {
 	go func() {
+		start := true
 		for wait := time.Second; ; wait = min(2*wait, time.Minute) {
 			h := &terminalHandler{t: t}
-			conn, _, err := c.connect(ctx, true, true, h)
-			if err != nil {
-				failed(err)
-				return
+			conn, _, err := c.connect(ctx, start, true, h)
+			for err != nil {
+				if start && ctx.Err() == nil && !errors.Is(err, ErrOff) {
+					failed(err)
+				}
+				start = false
+				select {
+				case <-time.After(watching):
+				case <-ctx.Done():
+					return
+				}
+				conn, _, err = c.connect(ctx, start, true, h)
 			}
 			began := time.Now()
 			select {
@@ -248,9 +261,10 @@ func (c *Client) Attach(ctx context.Context, t Terminal, failed func(error)) {
 			h.mu.Lock()
 			stopping := h.stopping
 			h.mu.Unlock()
-			if ctx.Err() != nil || stopping {
+			if ctx.Err() != nil {
 				return
 			}
+			start = !stopping
 			if time.Since(began) > time.Minute {
 				wait = time.Second
 			}

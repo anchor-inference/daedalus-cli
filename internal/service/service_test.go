@@ -225,6 +225,22 @@ func waitFor(t *testing.T, so func() bool) {
 	}
 }
 
+// A terminal does not bring back what the person stopped, and finds what they start again.
+func TestAStoppedServiceStaysStopped(t *testing.T) {
+	c := installed(t, "1.0.0")
+	c.Attach(t.Context(), Terminal{News: func([]News) {}, Take: func(string, json.RawMessage) bool { return false }}, func(err error) { t.Error(err) })
+	waitFor(t, func() bool { return terminals(c) == 1 })
+	if err := c.Stop(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(watching + time.Second)
+	if err := c.Ask(t.Context(), "status", nil, nil); !errors.Is(err, ErrNotRunning) {
+		t.Fatal("the terminal has started it:", err)
+	}
+	say(t, c, "hello")
+	waitFor(t, func() bool { return terminals(c) == 1 })
+}
+
 // What is told while no terminal is open waits for the next one, once, and survives the service.
 func TestNewsWait(t *testing.T) {
 	c := installed(t, "1.0.0")

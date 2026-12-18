@@ -46,7 +46,7 @@ func newBackground(client *service.Client, all []feature.Feature, b *local.Backe
 // attach makes the conversation known to the service, which is started for it. On a build machine
 // nothing is left behind: whoever wants the service there starts it.
 func (bg *background) attach(ctx context.Context) {
-	if os.Getenv("CI") != "" || !bg.client.On() {
+	if os.Getenv("CI") != "" {
 		return
 	}
 	log := logger()
