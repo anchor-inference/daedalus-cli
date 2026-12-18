@@ -82,6 +82,8 @@ func start(o Options, handler func(cdp.Event)) (*process, error) {
 	p := &process{done: make(chan struct{})}
 	p.cmd = exec.Command(o.Path, o.args()...)
 	p.cmd.Stderr = &p.stderr
+	// A helper of the browser that outlives it may hold its output open.
+	p.cmd.WaitDelay = 2 * time.Second
 	var err error
 	if p.conn, err = startPiped(p.cmd, handler); err != nil {
 		return nil, err

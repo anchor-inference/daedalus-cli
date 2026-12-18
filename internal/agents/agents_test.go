@@ -312,9 +312,9 @@ func TestTheLifeOfAgents(t *testing.T) {
 	}
 	s := open(t, dir)
 	works := s.begin(t, "work")
-	if got := s.becomes(t, works.ID, Works); got.Doing != "Wait" && got.Doing != "Waiting" {
-		t.Errorf("it does %q", got.Doing)
-	}
+	s.becomes(t, works.ID, Works)
+	// What it does is known a moment later.
+	until(t, "it does something", func() bool { return strings.HasPrefix(s.row(t, works.ID).Doing, "Wait") })
 	asks := s.begin(t, "ask")
 	if asks.State != Queued {
 		t.Errorf("a second one is %s where one may work", asks.State)
