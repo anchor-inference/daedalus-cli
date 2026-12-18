@@ -183,8 +183,8 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::testing::{Folder, ScriptedHost};
-    use crate::{Event, Expand, Extensions, HookEvent, Moment};
+    use crate::testing::Folder;
+    use crate::{Event, Extensions, HookEvent, Moment};
 
     /// A package as the client writes it down.
     fn install(folder: &Folder, enabled: bool) {
@@ -243,12 +243,12 @@ mod tests {
         assert_eq!(names, ["review", "tools:review", "tools:about"]);
         let root = folder.path("data/packages/tools/abc");
         let text = extensions
-            .expand(Expand {
+            .expand(crate::Expand {
                 session_id: "s",
                 name: "tools:review",
                 args: "",
                 effort: "",
-                host: &*ScriptedHost::allowing(),
+                host: &*crate::testing::ScriptedHost::allowing(),
             })
             .await
             .unwrap();

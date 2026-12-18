@@ -108,6 +108,7 @@ func Run(ctx context.Context, opt Options) error {
 	if err != nil {
 		return err
 	}
+	defer out.Close()
 	d := &Daemon{opt: opt, Log: slog.New(slog.NewTextHandler(out, nil)), started: time.Now(), stop: make(chan struct{}), replace: make(chan string, 1)}
 	d.program, _ = os.Stat(opt.Exe)
 	if err := opt.Place.Load("news.json", &d.news); err != nil {

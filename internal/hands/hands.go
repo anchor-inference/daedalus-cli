@@ -295,13 +295,17 @@ func Prune(dir string) {
 		if err != nil {
 			continue
 		}
+		// A folder that was just made is empty too, and the conversation that made it is about to write
+		// there.
+		made, err := s.Info()
+		fresh := err != nil || made.ModTime().After(cutoff)
 		left := len(files)
 		for _, f := range files {
 			if info, err := f.Info(); err == nil && info.ModTime().Before(cutoff) && os.Remove(filepath.Join(folder, f.Name())) == nil {
 				left--
 			}
 		}
-		if left == 0 {
+		if left == 0 && !fresh {
 			_ = os.Remove(folder)
 		}
 	}

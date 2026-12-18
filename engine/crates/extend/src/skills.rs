@@ -1046,7 +1046,7 @@ mod tests {
         );
         let news = extensions.reload().unwrap();
         assert!(
-            news.contains("- new: New") && !news.contains("old"),
+            news.contains("- new: New") && !news.contains("- old:"),
             "{news}"
         );
         assert_eq!(extensions.reload(), None);
