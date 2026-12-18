@@ -99,13 +99,20 @@ type Editor struct {
 	yankIndex  int
 	lastKey    string
 
+	// anchor is the other end of a selection, -1 when nothing is selected.
+	anchor int
+	// removed is the placeholder backspace has just taken out whole; see Removed.
+	removed string
+
 	vimOn bool
 	vim   vimState
+	// escape is the pair of letters that leaves insert mode, such as "jj"; empty is none.
+	escape string
 }
 
 // New returns an empty editor.
 func New() *Editor {
-	return &Editor{width: 80, goal: -1, pasted: map[int]string{}}
+	return &Editor{width: 80, goal: -1, anchor: -1, pasted: map[int]string{}}
 }
 
 // Value is the buffer as shown, placeholders included.
@@ -138,6 +145,8 @@ func (e *Editor) SetValue(s string) {
 	e.lastEdit = editNone
 	e.lastAction = actOther
 	e.goal = -1
+	e.anchor = -1
+	e.removed = ""
 }
 
 // Reset empties the buffer and forgets pasted content, as after a prompt is sent.
@@ -146,7 +155,9 @@ func (e *Editor) Reset() {
 	e.pasted = map[int]string{}
 	e.pasteSeq = 0
 	if e.vimOn {
-		e.vim = vimState{mode: vimInsert}
+		// The register and the last change outlive a prompt: yanking from one and putting into the next
+		// is the point of having them.
+		e.vim = vimState{mode: vimInsert, register: e.vim.register, linewise: e.vim.linewise, change: e.vim.change}
 	}
 }
 
@@ -161,6 +172,7 @@ func (e *Editor) SetCursor(offset int) {
 	e.cur = clamp(offset, 0, len(e.buf))
 	e.cur = e.snapOut(e.cur, true)
 	e.goal = -1
+	e.anchor = -1
 }
 
 // InsertText types text at the cursor. Consecutive insertions are one undo step, the way an editor
@@ -169,6 +181,7 @@ func (e *Editor) InsertText(s string) {
 	if s == "" {
 		return
 	}
+	e.dropSelection()
 	e.save(editTyping)
 	e.insert(s)
 }
@@ -182,6 +195,7 @@ func (e *Editor) Paste(s string) {
 	if s == "" {
 		return
 	}
+	e.dropSelection()
 	e.save(editOther)
 	newlines := strings.Count(s, "\n")
 	if utf8.RuneCountInString(s) > pasteMaxChars || newlines > pasteMaxNewlines {
@@ -227,6 +241,7 @@ func (e *Editor) Undo() {
 	last := e.undo[len(e.undo)-1]
 	e.undo = e.undo[:len(e.undo)-1]
 	e.buf = last.buf
+	e.anchor = -1
 	e.cur = clamp(last.cur, 0, len(e.buf))
 	e.lastEdit = editNone
 	e.lastAction = actOther
