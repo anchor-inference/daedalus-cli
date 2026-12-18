@@ -90,7 +90,7 @@ func (b *Backend) snapshotOf(o engine.OpenedSession) tui.Session {
 			jobs = append(jobs, j)
 		}
 	}
-	return tui.Session{Info: b.info(o.Session), History: b.history(o.History), Queue: queue(o.Queue), Todos: todos(o.Todos), Usage: b.LastUsage(), Jobs: jobs}
+	return tui.Session{Info: b.info(o.Session), History: b.history(o.History), Queue: queue(o.Queue), Todos: todos(o.Todos), Usage: b.LastUsage(), Jobs: jobs, Goal: goalOf(o.Goal)}
 }
 
 // transcript is the file the engine keeps a session in.
@@ -148,6 +148,12 @@ func (b *Backend) sessions(ctx context.Context, asked map[string]any) ([]tui.Ses
 
 // Send gives the agent a prompt, with the files it names.
 func (b *Backend) Send(ctx context.Context, prompt tui.Prompt) error {
+	return b.deliver(ctx, prompt, func(send engine.SendTurn) (string, any) { return "turn.send", send })
+}
+
+// deliver makes the person's words into a message, with what they name and what waits to be told, and
+// hands it to the engine as the call `as` makes of it.
+func (b *Backend) deliver(ctx context.Context, prompt tui.Prompt, as func(engine.SendTurn) (string, any)) error {
 	p, id, err := b.ready(ctx)
 	if err != nil {
 		return err
@@ -178,7 +184,8 @@ func (b *Backend) Send(ctx context.Context, prompt tui.Prompt) error {
 	}
 	items, images := b.attached(ctx, prompt.Text)
 	send.Context, send.Images = append(send.Context, items...), append(send.Images, images...)
-	if err := p.Call(ctx, "turn.send", send, nil); err != nil {
+	method, params := as(send)
+	if err := p.Call(ctx, method, params, nil); err != nil {
 		b.mu.Lock()
 		b.notes = append(notes, b.notes...)
 		b.mu.Unlock()
@@ -298,24 +305,6 @@ func (b *Backend) Commands(ctx context.Context) ([]tui.Command, error) {
 		out = append(out, tui.Command{Name: c.Name, Description: c.Description, Args: c.Args, Scope: c.Scope, Source: source})
 	}
 	return out, nil
-}
-
-func (b *Backend) Skills(ctx context.Context) ([]tui.SkillInfo, error) {
-	var found struct {
-		Skills []engine.SkillInfo `json:"skills"`
-	}
-	if err := b.call(ctx, "skills.list", nil, &found); err != nil {
-		return nil, err
-	}
-	out := make([]tui.SkillInfo, 0, len(found.Skills))
-	for _, s := range found.Skills {
-		out = append(out, tui.SkillInfo{Name: s.Name, Description: s.Description, Scope: s.Scope, Source: s.Path, Enabled: s.Enabled, Typed: s.Typed})
-	}
-	return out, nil
-}
-
-func (b *Backend) EnableSkill(ctx context.Context, name string, enabled bool) error {
-	return b.call(ctx, "skills.set_enabled", map[string]any{"name": name, "enabled": enabled}, nil)
 }
 
 func (b *Backend) RunCommand(ctx context.Context, line string) error {

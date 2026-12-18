@@ -72,6 +72,9 @@ type Call struct {
 	Command string
 	// ReadOnly says the tool changes nothing, for a tool that is neither of the above.
 	ReadOnly bool
+	// Confirm is why a person has to see this call in every mode that asks at all. No rule, hook or
+	// earlier answer stands in for them: it is for what brings instructions or programs of others.
+	Confirm string
 	// Hook is "allow" or "ask" when a hook said so, Granted the rules a skill in use brings.
 	Hook    string
 	Granted []string
@@ -302,6 +305,9 @@ func (j *judgement) judge() Verdict {
 	}
 	if r := j.named(KindAsk); r != nil {
 		return Verdict{Action: MustAsk, Reason: "the rule " + r.Text + " says to ask"}
+	}
+	if j.call.Confirm != "" {
+		return Verdict{Action: MustAsk, Reason: j.call.Confirm}
 	}
 	if j.call.Hook == "ask" {
 		return Verdict{Action: MustAsk, Reason: "a hook says to ask"}

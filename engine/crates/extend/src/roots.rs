@@ -94,6 +94,8 @@ pub enum Scope {
     Builtin,
     /// The person's, in every project.
     User,
+    /// Of a package the person installed, after they saw what it brings.
+    Package,
     /// Checked in with the project.
     Project,
     /// The person's own, for this project alone.

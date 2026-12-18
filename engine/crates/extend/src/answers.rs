@@ -34,6 +34,7 @@ impl Extensions {
                 Ok(json!({"skills": skills.map(|skill| json!({
                     "name": skill.name, "description": skill.description, "scope": skill.scope,
                     "path": skill.path, "enabled": skill.on, "typed": skill.for_person,
+                    "package": skill.origin.as_ref().map(|it| &it.package),
                 })).collect::<Vec<_>>()}))
             }
             "skills.set_enabled" => match params["enabled"].as_bool() {

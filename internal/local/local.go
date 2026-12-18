@@ -25,9 +25,11 @@ import (
 	"github.com/anchor-inference/daedalus-cli/internal/feature/installs"
 	"github.com/anchor-inference/daedalus-cli/internal/foreign"
 	"github.com/anchor-inference/daedalus-cli/internal/hands"
+	"github.com/anchor-inference/daedalus-cli/internal/packages"
 	"github.com/anchor-inference/daedalus-cli/internal/permission"
 	"github.com/anchor-inference/daedalus-cli/internal/secrets"
 	"github.com/anchor-inference/daedalus-cli/internal/settings"
+	"github.com/anchor-inference/daedalus-cli/internal/skills"
 	"github.com/anchor-inference/daedalus-cli/internal/snapshot"
 	"github.com/anchor-inference/daedalus-cli/internal/tether"
 	"github.com/anchor-inference/daedalus-cli/internal/tui"
@@ -97,6 +99,7 @@ type Backend struct {
 	keeper   *components.Keeper
 	temp     string
 	pump     *pump
+	extend   extensions
 
 	// starting makes one engine at a time, opening one session.
 	starting sync.Mutex
@@ -117,6 +120,9 @@ type Backend struct {
 	running string // the run id, empty when idle
 	stream  map[string]bool
 	usage   tui.Usage
+	goal    *engine.Goal
+	// usual are the limits of a goal set from now on.
+	usual   engine.GoalLimits
 	snap    *snapshot.Store
 	pending map[string]*ask
 	blocked []tui.Blocked
@@ -154,6 +160,10 @@ func New(opt Options) (*Backend, error) {
 		pending: map[string]*ask{}, calls: map[string]permission.Call{}, once: map[string]int{}, jobOf: map[string]string{}, opened: make(chan struct{}), done: make(chan struct{}), installing: make(chan struct{}, 1)}
 	b.places = settings.Places{Cwd: opt.Cwd, ConfigDir: opt.ConfigDir, Home: opt.Home, Trusted: opt.Trusted, Extra: opt.Settings}
 	b.settings = settings.Load(b.places)
+	b.extend.skills, b.extend.packages = skills.Store{ConfigDir: opt.ConfigDir, DataDir: opt.DataDir}, packages.Store{DataDir: opt.DataDir}
+	if err := b.extend.skills.Sync(context.Background()); err != nil {
+		b.settings.Notices = append(b.settings.Notices, "the skills that come with dae are not up to date: "+err.Error())
+	}
 	b.chatgpt = newSignIn(opt.Store, opt.State, opt.ConfigDir, opt.Version)
 
 	mode := permission.Auto
@@ -208,7 +218,7 @@ func New(opt Options) (*Backend, error) {
 	b.foreign = foreign.New(home)
 	b.policy = permission.New(permission.Config{
 		Cwd: opt.Cwd, Folders: append(append([]string{b.temp}, b.settings.Folders...), opt.Folders...), Posix: b.hands.Posix(), Mode: mode, Rules: rules, Home: opt.Home,
-		Readable: []string{outputs, filepath.Join(opt.DataDir, "sessions"), filepath.Join(opt.ConfigDir, "skills"), filepath.Join(home, ".claude", "skills"), filepath.Join(home, ".agents", "skills")},
+		Readable: []string{outputs, filepath.Join(opt.DataDir, "sessions"), filepath.Join(opt.ConfigDir, "skills"), filepath.Join(opt.DataDir, "skills", "set"), filepath.Join(opt.DataDir, "packages"), filepath.Join(home, ".claude", "skills"), filepath.Join(home, ".agents", "skills")},
 		Sealed:   []string{filepath.Join(opt.ConfigDir, "credentials.json")},
 		Env: func(name string) string {
 			if name == "TMPDIR" {
@@ -221,7 +231,7 @@ func New(opt Options) (*Backend, error) {
 		},
 	})
 	b.tools = newToolset(opt.Features, feature.Session{ID: b.SessionID, Cwd: opt.Cwd, ConfigDir: opt.ConfigDir, DataDir: opt.DataDir,
-		Outputs: outputs, Temp: b.temp, Env: b.settings.Env, Headless: opt.Headless, Ephemeral: opt.Ephemeral, Tell: b.tell, Log: opt.Log,
+		Outputs: outputs, Temp: b.temp, Env: b.settings.Env, Headless: opt.Headless, Ephemeral: opt.Ephemeral, Tell: b.tell, Reload: b.reload, Log: opt.Log,
 		Notice: func(text string) { b.emit(tui.Notice{Level: tui.NoticeInfo, Text: text}) }})
 	for _, n := range b.settings.Notices {
 		b.emit(tui.Notice{Level: tui.NoticeWarning, Text: n})
@@ -261,6 +271,8 @@ func (b *Backend) Close() {
 	b.closed = true
 	close(b.done)
 	proc := b.proc
+	b.extend.skill.Close()
+	b.extend.pack.Close()
 	b.mu.Unlock()
 	b.settleAll()
 	b.hands.Close()
@@ -422,6 +434,7 @@ func (b *Backend) watch(p *engine.Process) {
 	death := p.Death()
 	b.opt.Log.Error("the engine ended", "err", death)
 	b.settleAll()
+	b.orphaned()
 	text := death.Error()
 	if id != "" {
 		text += "\nThe conversation is kept; your next message goes on with it."
@@ -463,6 +476,10 @@ func (b *Backend) ready(ctx context.Context) (*engine.Process, string, error) {
 		if _, err := b.open(ctx, engine.OpenSession{Resume: id}); err != nil {
 			return nil, "", fmt.Errorf("take the conversation up again: %w", err)
 		}
+		b.mu.Lock()
+		goal := goalOf(b.goal)
+		b.mu.Unlock()
+		b.emit(tui.GoalChanged{Goal: goal})
 		return p, id, nil
 	}
 	// Nothing was said in it yet, so there is nothing to take up: a new one in its place.
@@ -565,6 +582,10 @@ func (b *Backend) adopt(p *engine.Process, opened engine.OpenedSession, offered 
 		// It may have died between its answer and here.
 		b.session, b.live = opened.Session, b.proc == p
 		b.running = ""
+		b.goal = opened.Goal
+		if opened.GoalLimits != nil {
+			b.usual = *opened.GoalLimits
+		}
 		b.stream = map[string]bool{}
 		b.usage = usageOf(opened.Usage, opened.Context.Used, opened.Context.Window)
 		select {

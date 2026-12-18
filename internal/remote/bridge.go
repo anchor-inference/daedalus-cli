@@ -117,7 +117,9 @@ type full struct {
 	tui.GuardLister
 	tui.Doctor
 	tui.SkillKeeper
+	tui.Extender
 	tui.Suggester
+	tui.GoalKeeper
 	sessions
 	plans
 }
@@ -152,7 +154,7 @@ func Wrap(inner tui.Backend, opt Options) Controller {
 		return b
 	}
 	f := full{Bridge: b, ContextSource: all, SideAsker: all, JobKeeper: all, MCPKeeper: all, AgentLister: all, HookLister: all,
-		MemoryLister: all, MemoryKeeper: all, SecretKeeper: all, RuleKeeper: all, GuardLister: all, Doctor: all, SkillKeeper: all, Suggester: all, sessions: sessions{all, b}, plans: plans{all, b}}
+		MemoryLister: all, MemoryKeeper: all, SecretKeeper: all, RuleKeeper: all, GuardLister: all, Doctor: all, SkillKeeper: all, Extender: all, Suggester: all, GoalKeeper: all, sessions: sessions{all, b}, plans: plans{all, b}}
 	if keeper, ok := inner.(tui.OwnAgent); ok {
 		// An agent that keeps the person's own keys. Without this /login would offer to pair with a server
 		// that this session does not run on.

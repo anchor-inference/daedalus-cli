@@ -10,6 +10,7 @@ import (
 
 	"github.com/anchor-inference/daedalus-cli/internal/feature"
 	"github.com/anchor-inference/daedalus-cli/internal/features"
+	"github.com/anchor-inference/daedalus-cli/internal/memory"
 	"github.com/anchor-inference/daedalus-cli/internal/permission"
 	"github.com/anchor-inference/daedalus-cli/internal/secrets"
 	"github.com/anchor-inference/daedalus-cli/internal/tui"
@@ -127,6 +128,8 @@ func TestWhatOneConversationLearnsTheNextKnows(t *testing.T) {
 
 func TestMemorySwitchedOffIsNotThere(t *testing.T) {
 	o := equipped(t)
+	// A conversation that begins without any tool outside its list cannot get one later.
+	o.Features = []feature.Feature{memory.Feature{Config: feature.Config{Dir: o.ConfigDir}}}
 	if err := (feature.Config{Dir: o.ConfigDir}).Set("memory", "enabled", false); err != nil {
 		t.Fatal(err)
 	}

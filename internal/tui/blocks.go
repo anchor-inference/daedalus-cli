@@ -32,6 +32,7 @@ const (
 	blockCommand
 	blockAnswers
 	blockPlan
+	blockGoal
 )
 
 // block is one entry of the conversation: a prompt, an answer, a tool call, a notice.
@@ -60,6 +61,8 @@ type block struct {
 	ended time.Time
 
 	tool *toolCall
+	// goal is what the judge of a goal said, or why one paused.
+	goal *GoalNote
 	// paint draws the result of a command, for a kind that has more to show than text.
 	paint func(ctx renderContext) []string
 
@@ -251,6 +254,8 @@ func (b *block) draw(ctx renderContext) []string {
 			return out
 		}
 		return append(out, resultLines(ctx, wrapPlain(b.origin, ctx.width-resultIndent), t.Dim())...)
+	case blockGoal:
+		return drawGoalNote(ctx, *b.goal)
 	case blockAnswers:
 		out := []string{t.Fg(t.Palette.Success).Render(g.Bullet) + " " + t.Bold().Render("You answered")}
 		return append(out, answerLines(ctx, b.tool.answers)...)

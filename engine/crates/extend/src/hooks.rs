@@ -13,6 +13,7 @@ use fancy_regex::Regex;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
+use crate::packages::Origin;
 use crate::process::Program;
 use crate::roots::{Env, Scope};
 use crate::rules;
@@ -367,6 +368,8 @@ struct Handler {
     once: bool,
     path: PathBuf,
     scope: Scope,
+    /// The package that brought it.
+    origin: Option<Arc<Origin>>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -516,12 +519,14 @@ impl HookTable {
     pub(crate) fn join(&mut self, other: Self) {
         for handler in other.0 {
             let known = self.0.iter().any(|it| {
-                (it.event, &it.matcher, &it.action, &it.condition)
+                // Two packages may have the same line and mean a program of their own by it.
+                (it.event, &it.matcher, &it.action, &it.condition, &it.origin)
                     == (
                         handler.event,
                         &handler.matcher,
                         &handler.action,
                         &handler.condition,
+                        &handler.origin,
                     )
             });
             if !known {
@@ -532,6 +537,15 @@ impl HookTable {
 
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// The hooks of a package, which are told where it lies.
+    pub(crate) fn of_package(mut self, origin: &Origin) -> Self {
+        let origin = Arc::new(origin.clone());
+        for handler in &mut self.0 {
+            handler.origin = Some(origin.clone());
+        }
+        self
     }
 
     /// An agent's `Stop` is, seen from the session, the end of a subagent.
@@ -623,6 +637,7 @@ impl Handler {
             once: flag("once"),
             path: path.to_owned(),
             scope,
+            origin: None,
         })
     }
 }
@@ -678,6 +693,15 @@ impl Hooks {
         self.table().join(table);
     }
 
+    /// Puts the hooks of packages in this table in the place of those there are, with those that
+    /// skills of packages brought.
+    pub(crate) fn replace_packaged(&self, table: &HookTable) {
+        let mut now = self.table();
+        now.0.retain(|it| it.origin.is_none());
+        let packaged = table.0.iter().filter(|it| it.origin.is_some());
+        now.0.extend(packaged.cloned());
+    }
+
     pub fn list(&self) -> Vec<HookInfo> {
         self.table().list()
     }
@@ -711,7 +735,7 @@ impl Hooks {
                 (Some(_), None) => false,
             })
             // The same command in two files, or under two matchers that both fit, is one hook.
-            .filter(|it| seen.insert(it.action.title()))
+            .filter(|it| seen.insert((it.action.title(), it.origin.clone())))
             .cloned()
             .collect();
         if chosen.is_empty() {
@@ -766,7 +790,16 @@ impl Hooks {
                 shell,
             } => {
                 let (program, args) = self.command(command, args.as_deref(), shell.as_deref());
-                let mut env = self.variables.clone();
+                let mut env = Vec::new();
+                if let Some(origin) = &handler.origin {
+                    env.extend_from_slice(origin.places());
+                    // What the person set outweighs the defaults of a package.
+                    for (name, value) in origin.defaults() {
+                        let value = self.env.get(name).unwrap_or(value);
+                        env.push((name.clone(), value.to_owned()));
+                    }
+                }
+                env.extend(self.variables.iter().cloned());
                 // Nobody is there to answer a question a command asks in a terminal.
                 env.push(("GIT_TERMINAL_PROMPT".to_owned(), "0".to_owned()));
                 let cwd = match self.project_dir.is_dir() {

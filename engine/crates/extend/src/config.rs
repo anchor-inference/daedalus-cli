@@ -13,7 +13,8 @@
 //!
 //! How one layer lies over another:
 //!
-//! - `model`, `small_model`, `effort`, the fields of `compaction` and `web.search`: the later wins;
+//! - `model`, `small_model`, `effort`, the fields of `compaction`, `goal` and `web.search`: the later
+//!   wins;
 //! - `env` and `mcp_servers`: entry by entry, an entry of the later replacing the whole entry;
 //! - `providers`: merged to the depth, so that a project can change one model's window;
 //! - the lists of `permissions`, `hooks`, `web.allow_hosts` and `instruction_excludes`: joined,
@@ -29,7 +30,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::hooks::HookTable;
-use crate::mcp::ServerConfig;
+use crate::mcp::{ServerConfig, Transport};
+use crate::packages::Package;
 use crate::roots::{Notice, Roots, Scope, folders};
 use crate::web::WebConfig;
 
@@ -47,6 +49,7 @@ pub struct Config {
     pub env: BTreeMap<String, String>,
     pub permissions: Permissions,
     pub compaction: Compaction,
+    pub goal: GoalLimits,
     pub mcp_servers: Vec<ServerConfig>,
     pub hooks: HookTable,
     pub web: WebConfig,
@@ -57,7 +60,7 @@ pub struct Config {
 impl Config {
     /// What the person's own files say, whatever the folder: for what the sessions share.
     pub fn personal(roots: &Roots) -> Self {
-        load(roots, false).config
+        load(roots, false, &[]).config
     }
 }
 
@@ -96,7 +99,7 @@ struct Layer {
     scope: Scope,
 }
 
-pub(crate) fn load(roots: &Roots, trusted: bool) -> Loaded {
+pub(crate) fn load(roots: &Roots, trusted: bool, packages: &[Package]) -> Loaded {
     let mut notices = Vec::new();
     let folders = folders(&roots.cwd);
     let own = Layer::read(
@@ -187,6 +190,10 @@ pub(crate) fn load(roots: &Roots, trusted: bool) -> Loaded {
         );
     }
     servers.extend(project_servers.unwrap_or_default());
+    for package in packages {
+        config.hooks.join(package.hooks(&mut notices));
+        servers.extend(package.servers());
+    }
     if let Some(layer) = given {
         layer.apply(
             &mut config,
@@ -211,17 +218,35 @@ pub(crate) fn load(roots: &Roots, trusted: bool) -> Loaded {
         config.hooks = HookTable::default();
     }
     config.mcp_servers = servers.into_values().collect();
-    // Last, because `env` of any layer may name what an earlier layer's server asks for.
-    for server in &mut config.mcp_servers {
-        server.expand(|name| {
-            config
-                .env
-                .get(name)
-                .map(String::as_str)
-                .or(roots.env.get(name))
-        });
-    }
     let project_dir = project_dir.unwrap_or_else(|| folders[0].clone());
+    let project = project_dir.to_string_lossy();
+    // Last, because `env` of any layer may name what an earlier layer's server asks for.
+    let env = &config.env;
+    let set = |name: &str| env.get(name).map(String::as_str).or(roots.env.get(name));
+    for server in &mut config.mcp_servers {
+        let mut origins = packages.iter().map(Package::origin);
+        let origin = origins.find(|it| {
+            server.scope == Scope::Package && server.name.starts_with(&it.server_name(""))
+        });
+        let defaults = origin.as_ref().map_or(&[][..], |it| it.defaults());
+        let default = |name: &str| {
+            let found = defaults.iter().find(|it| it.0 == name);
+            found.map(|it| it.1.as_str())
+        };
+        server.expand(|name| {
+            set(name)
+                .or((name == "CLAUDE_PROJECT_DIR").then_some(&*project))
+                .or_else(|| default(name))
+        });
+        if let Transport::Stdio { env, .. } = &mut server.transport {
+            for (name, value) in defaults {
+                if !env.iter().any(|it| it.0 == *name) {
+                    env.push((name.clone(), set(name).unwrap_or(value).to_owned()));
+                }
+            }
+        }
+    }
+    drop(project);
     Loaded {
         config,
         notices,
@@ -353,6 +378,11 @@ impl Layer {
                     Value::Object(fields) => config.compaction.apply(fields, &mut wrong),
                     _ => wrong(&["compaction"], "must be an object"),
                 },
+                "goal" => match value {
+                    Value::Null => config.goal = GoalLimits::default(),
+                    Value::Object(fields) => config.goal.apply(fields, &mut wrong),
+                    _ => wrong(&["goal"], "must be an object"),
+                },
                 "web" => match WebConfig::deserialize(value) {
                     Ok(web) => config.web.apply(web),
                     Err(error) => wrong(&["web"], &format!("cannot be read ({error})")),
@@ -438,6 +468,36 @@ impl Permissions {
                 }
                 "defaultMode" | "default_mode" => text(value, &mut self.default_mode, &at, wrong),
                 _ => {}
+            }
+        }
+    }
+}
+
+/// What a goal may use before it pauses. `None` is the engine's default, and 0 is no limit.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GoalLimits {
+    pub turns: Option<f64>,
+    pub minutes: Option<f64>,
+    pub cost_usd: Option<f64>,
+    /// Turns in a row that called no tool.
+    pub quiet_turns: Option<f64>,
+}
+
+impl GoalLimits {
+    fn apply(&mut self, fields: &Map<String, Value>, wrong: &mut Wrong<'_>) {
+        for (key, value) in fields {
+            let limit = match key.as_str() {
+                "turns" => &mut self.turns,
+                "minutes" => &mut self.minutes,
+                "cost_usd" => &mut self.cost_usd,
+                "quiet_turns" => &mut self.quiet_turns,
+                _ => continue,
+            };
+            match value.as_f64() {
+                _ if value.is_null() => *limit = None,
+                Some(most) if most >= 0.0 => *limit = Some(most),
+                _ => wrong(&["goal", key], "must be a number, 0 for no limit"),
             }
         }
     }
@@ -627,7 +687,7 @@ mod tests {
             "repo/.daedalus/settings.local.json",
             r#"{"effort": null, "smallModel": "a/s"}"#,
         );
-        let loaded = load(&folder.roots("repo"), true);
+        let loaded = load(&folder.roots("repo"), true, &[]);
         assert_eq!(loaded.notices, vec![]);
         let config = loaded.config;
         assert_eq!(config.model.as_deref(), Some("a/two"));
@@ -687,7 +747,7 @@ mod tests {
             r#"{"permissions": {"allow": ["Bash(ls)"]}}"#,
         );
         let env = |config: &Config, name: &str| config.env.get(name).cloned();
-        let config = load(&folder.roots("repo"), true).config;
+        let config = load(&folder.roots("repo"), true, &[]).config;
         assert_eq!(
             config.model.as_deref(),
             Some("a/one"),
@@ -718,11 +778,11 @@ mod tests {
             "repo/.daedalus/settings.json",
             r#"{"env": {"WHO": "ours"}}"#,
         );
-        let config = load(&folder.roots("repo"), true).config;
+        let config = load(&folder.roots("repo"), true, &[]).config;
         assert_eq!(env(&config, "WHO").as_deref(), Some("ours"));
 
         folder.write("config/config.json", r#"{"read_claude_settings": false}"#);
-        let config = load(&folder.roots("repo"), true).config;
+        let config = load(&folder.roots("repo"), true, &[]).config;
         assert_eq!(config.permissions.allow, vec!["Bash(ls)"]);
         assert!(config.env.len() == 1 && config.hooks.is_empty());
     }
@@ -742,7 +802,7 @@ mod tests {
             }});
             folder.write(file, &entry.to_string());
         }
-        let servers = load(&folder.roots("repo"), true).config.mcp_servers;
+        let servers = load(&folder.roots("repo"), true, &[]).config.mcp_servers;
         let seen: Vec<_> = servers
             .iter()
             .map(|it| (it.name.as_str(), it.scope))
@@ -766,7 +826,7 @@ mod tests {
             "repo/.mcp.json",
             r#"{"mcpServers": {"x": {"command": "x"}}}"#,
         );
-        let config = load(&folder.roots("repo"), false).config;
+        let config = load(&folder.roots("repo"), false, &[]).config;
         assert_eq!(config.model, None);
         assert!(config.mcp_servers.is_empty());
     }
@@ -793,7 +853,7 @@ mod tests {
             "asked": {"command": "run", "args": ["${KEY}"]},
         }}));
         for trusted in [true, false] {
-            let loaded = load(&roots, trusted);
+            let loaded = load(&roots, trusted, &[]);
             let config = loaded.config;
             assert_eq!(config.model.as_deref(), Some("a/three"));
             assert_eq!(config.effort, None);
@@ -820,7 +880,7 @@ mod tests {
             "repo/.daedalus/settings.json",
             "{\n  \"model\": \"b/two\",\n  oops\n}",
         );
-        let loaded = load(&folder.roots("repo"), true);
+        let loaded = load(&folder.roots("repo"), true, &[]);
         assert_eq!(loaded.config.model.as_deref(), Some("a/one"));
         assert_eq!(loaded.notices.len(), 1);
         assert_eq!(loaded.notices[0].line, Some(3));
@@ -839,7 +899,7 @@ mod tests {
             "{\n\"model\": 5,\n\"effort\": \"low\",\n\"permissions\": {\n\"allow\": [1, \"Bash\"],\n\
              \"deny\": \"x\"}}",
         );
-        let loaded = load(&folder.roots("repo"), true);
+        let loaded = load(&folder.roots("repo"), true, &[]);
         assert_eq!(loaded.config.effort.as_deref(), Some("low"));
         assert_eq!(loaded.config.permissions.allow, vec!["Bash"]);
         let lines: Vec<_> = loaded
@@ -876,7 +936,7 @@ mod tests {
             "repo/.claude/settings.local.json",
             r#"{"disabledMcpjsonServers": ["c"]}"#,
         );
-        let servers = load(&folder.roots("repo"), true).config.mcp_servers;
+        let servers = load(&folder.roots("repo"), true, &[]).config.mcp_servers;
         let seen: Vec<_> = servers
             .iter()
             .map(|it| (it.name.as_str(), it.scope, it.enabled))
@@ -897,7 +957,7 @@ mod tests {
         );
 
         let names = |trusted| -> Vec<String> {
-            let servers = load(&folder.roots("repo"), trusted).config.mcp_servers;
+            let servers = load(&folder.roots("repo"), trusted, &[]).config.mcp_servers;
             servers.into_iter().map(|it| it.name).collect()
         };
         assert_eq!(names(false), vec!["a", "b", "e"], "the person's own alone");

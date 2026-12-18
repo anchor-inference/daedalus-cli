@@ -102,6 +102,10 @@ func (b *Backend) event(e engine.Event) {
 		var p engine.UsageChanged
 		_ = json.Unmarshal(e.Payload, &p)
 		b.usage = usageOf(p.Usage, p.ContextUsed, p.ContextWindow)
+	case "goal.changed":
+		var p engine.GoalChanged
+		_ = json.Unmarshal(e.Payload, &p)
+		b.goal = p.Goal
 	case "session.updated":
 		var p struct {
 			Session engine.SessionInfo `json:"session"`
@@ -214,6 +218,10 @@ func (b *Backend) translate(e engine.Event, stream map[string]bool) []tui.Event 
 		}) []tui.Event {
 			return []tui.Event{tui.SessionUpdated{Info: b.info(p.Session)}, tui.ModelChanged{Model: p.Session.Model, Effort: p.Session.Effort}}
 		})
+	case "goal.changed":
+		return decode(e, func(p engine.GoalChanged) []tui.Event { return one(tui.GoalChanged{Goal: goalOf(p.Goal)}) })
+	case "goal.note":
+		return decode(e, func(p engine.GoalNote) []tui.Event { return one(goalNote(p)) })
 	case "mcp.changed":
 		return decode(e, func(p struct {
 			Servers []engine.MCPServer `json:"servers"`
@@ -337,7 +345,8 @@ func (b *Backend) onOutput(callID, text string) {
 	}
 }
 
-// onJob tells the screen of a background job, and the agent when it ended and it does not know.
+// onJob tells the screen of a background job, and the engine: a goal is not judged while one runs, and
+// the agent hears of an end it does not know.
 func (b *Backend) onJob(e hands.JobEvent) {
 	b.emit(tui.JobsChanged{Items: b.Jobs()})
 	b.mu.Lock()
@@ -347,10 +356,10 @@ func (b *Backend) onJob(e hands.JobEvent) {
 	}
 	mine := b.jobOf[e.ID] == id
 	b.mu.Unlock()
-	if e.State == hands.JobRunning || e.Known || p == nil || !live || closed || !mine {
+	if p == nil || !live || closed || !mine {
 		return
 	}
-	_ = p.Notify("job.changed", engine.JobChanged{SessionID: id, JobID: e.ID, Command: e.Command, State: string(e.State), ExitCode: e.ExitCode, Tail: e.Tail})
+	_ = p.Notify("job.changed", engine.JobChanged{SessionID: id, JobID: e.ID, Command: e.Command, State: string(e.State), ExitCode: e.ExitCode, Tail: e.Tail, Known: e.Known})
 }
 
 // Jobs are the background commands, ended ones too.

@@ -197,6 +197,48 @@ func TestLocalAnswerForAProgram(t *testing.T) {
 	}
 }
 
+func TestLocalGoal(t *testing.T) {
+	judge := func(verdict string) m { return m{"text": verdict} }
+	work := tool("Bash", m{"command": "true"})
+	again := `{"verdict": "continue", "next_step": "Run it.", "progress": "half"}`
+	for _, c := range []struct {
+		verdicts      []m
+		args          []string
+		code          int
+		subtype, goal string
+		turns         int
+	}{
+		{[]m{judge(again), judge(`{"verdict": "done", "summary": "It ran."}`)}, nil, app.ExitOK, "success", "reached", 2},
+		{[]m{judge(`{"verdict": "impossible", "reason": "No compiler."}`)}, nil, app.ExitFailed, "goal_impossible", "impossible", 1},
+		{[]m{judge(`{"verdict": "ask", "question": "Which one?"}`)}, nil, app.ExitWaiting, "waiting_for_operator", "asking", 1},
+		{[]m{judge(again), judge(again)}, []string{"--settings", `{"goal": {"turns": 2}}`}, app.ExitFailed, "goal_paused", "paused", 2},
+	} {
+		t.Run(c.goal, func(t *testing.T) {
+			root := aloneWith(t, m{"main": []m{says("", work), says("One."), {"text": "", "expect": "Run it.", "tools": []m{work}}, says("Two.")}, "goal": c.verdicts})
+			code, out, errOut := dae(t, "the log\n", append([]string{"-p", "--goal", "make it run", "--output-format", "json"}, c.args...)...)
+			var r app.Record
+			if err := json.Unmarshal([]byte(out), &r); err != nil {
+				t.Fatal(err, out, errOut)
+			}
+			if code != c.code || r.Subtype != c.subtype || r.Goal == nil || r.Goal.State != c.goal || r.Goal.Turns != c.turns || r.Goal.Reason == "" || r.NumTurns != 2*c.turns {
+				t.Fatalf("%s: exit %d, %s", c.goal, code, out)
+			}
+			if want := []string{"", "One.", "Two."}[c.turns]; r.Result != want || *r.CostUSD != *r.Goal.CostUSD {
+				t.Fatalf("%s: %s", c.goal, out)
+			}
+			sent, err := os.ReadFile(filepath.Join(filepath.Dir(root), "requests.jsonl"))
+			if err != nil || !strings.Contains(string(sent), "the log") {
+				t.Fatal("what was piped in did not come along")
+			}
+		})
+	}
+	for _, args := range [][]string{{"--goal", "x"}, {"-p", "y", "--goal", "x"}} {
+		if code, _, _ := dae(t, "", args...); code != app.ExitUsage {
+			t.Fatalf("%v: exit %d", args, code)
+		}
+	}
+}
+
 func TestLocalFailuresHaveTheirExitCodes(t *testing.T) {
 	alone(t, m{"error": m{"reason": "auth", "message": "bad key"}})
 	if code, _, errOut := dae(t, "", "-p", "hi"); code != app.ExitAuth || !strings.Contains(errOut, "bad key") {

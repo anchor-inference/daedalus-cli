@@ -108,6 +108,8 @@ type Session struct {
 	Todos   []Todo
 	// Jobs are the background jobs that still run.
 	Jobs []Job
+	// Goal is the one it has, nil without.
+	Goal *Goal
 }
 
 // SessionInfo names the session and where it works.
@@ -214,12 +216,15 @@ const (
 	SourceLocal
 )
 
+// KindConfirm is a request a person has to answer in every mode that asks.
+const KindConfirm = "confirm"
+
 // PermissionRequest is a tool call waiting for the person's yes or no.
 type PermissionRequest struct {
 	ID     string
 	Source RequestSource
 	// Kind is the server's request kind (policy, harness, handoff); a kind the interface does not
-	// know is drawn as a plain question.
+	// know is drawn as a plain question. KindConfirm is one no mode would answer.
 	Kind string
 	// Tool is the tool's name, Text the command or the action it wants to perform.
 	Tool string

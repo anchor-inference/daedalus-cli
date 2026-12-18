@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use dae_extend::{CommandLine, Compaction, Config, Env, Extensions, Roots};
+use dae_extend::{CommandLine, Compaction, Config, Env, Extensions, GoalLimits, Roots};
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use protocore::ports::tools::Tool;
@@ -103,6 +103,16 @@ struct Initialize {
     credentials: BTreeMap<String, String>,
 }
 
+/// Whose extensions are meant: an open session's, or those a session in the folder would have.
+#[derive(Deserialize)]
+struct Placed {
+    #[serde(default)]
+    session_id: String,
+    cwd: Option<String>,
+    #[serde(default)]
+    trusted: bool,
+}
+
 #[derive(Deserialize)]
 struct Named {
     session_id: String,
@@ -130,6 +140,8 @@ struct Named {
     focus: Option<String>,
     #[serde(default)]
     compaction: Option<Compaction>,
+    #[serde(default)]
+    limits: GoalLimits,
     #[serde(default)]
     name: String,
     #[serde(default)]
@@ -300,6 +312,10 @@ impl Server {
             | "session.compact"
             | "session.rename"
             | "session.delete"
+            | "goal.set"
+            | "goal.pause"
+            | "goal.resume"
+            | "goal.clear"
             | "job.changed" => params::<Named>(value.clone())
                 .and_then(|asked| self.of_session(method, asked, value)),
             _ => return None,
@@ -353,6 +369,11 @@ impl Server {
                     "the session is open: close it first",
                 ));
             }
+            "goal.set" if asked.text.trim().is_empty() => return session.limit_goal(&asked.limits),
+            "goal.set" => return session.set_goal(&asked.limits, params(value.clone())?),
+            "goal.pause" => return session.pause_goal(),
+            "goal.resume" => return session.resume_goal(),
+            "goal.clear" => return Ok(session.clear_goal()),
             "job.changed" => session.job_changed(value),
             _ => unreachable!("every method listed in `at_once` is answered here"),
         }
@@ -440,11 +461,24 @@ impl Server {
             "commands.list" | "agents.list" | "hooks.list" | "memory.files" | "skills.list"
             | "skills.set_enabled" | "mcp.list" | "mcp.restart" | "mcp.set_enabled"
             | "mcp.login" => {
-                let asked: Named = params(value.clone())?;
-                let session = self.session(&asked.session_id)?;
-                let answer = session.extensions.call(method, &value).await;
+                let asked: Placed = params(value.clone())?;
+                // `dae skills` asks without a conversation, which would need a provider first.
+                let extensions = match &asked.cwd {
+                    Some(cwd) => self.engine()?.extensions(&OpenParams {
+                        cwd: cwd.clone(),
+                        trusted: asked.trusted,
+                        ..OpenParams::default()
+                    }),
+                    None => Arc::clone(&self.session(&asked.session_id)?.extensions),
+                };
+                let answer = extensions.call(method, &value).await;
                 let answer = answer.expect("every method listed here is the extensions'");
                 answer.map_err(Problem::invalid)
+            }
+            "extensions.reload" => {
+                let asked: Named = params(value)?;
+                self.session(&asked.session_id)?.reload_extensions();
+                Ok(json!({}))
             }
             "hook.run" => {
                 let asked: Named = params(value.clone())?;
