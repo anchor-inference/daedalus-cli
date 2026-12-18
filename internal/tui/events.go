@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"time"
@@ -19,6 +20,7 @@ func (m *Model) applyEvent(event Event, replay bool) tea.Cmd {
 		return m.connectionChanged(e)
 	case SessionUpdated:
 		m.session = e.Info
+		m.touchHeader()
 	case HistoryReset:
 		m.resetTranscript()
 		for _, h := range e.History {
@@ -39,11 +41,16 @@ func (m *Model) applyEvent(event Event, replay bool) tea.Cmd {
 			m.beginTurn(at)
 		}
 	case ThinkingDelta:
+		m.retry = nil
 		b := m.streamBlock(e.MessageID+"#thinking", blockThinking)
+		if m.thinkingAt.IsZero() {
+			m.thinkingAt = now
+		}
 		b.stream.Append(e.Text)
 		b.touch()
 		m.turnChars += len(e.Text)
 	case TextDelta:
+		m.retry = nil
 		if t := m.byID[e.MessageID+"#thinking"]; t != nil && !t.done {
 			m.closeStream(t)
 		}
@@ -58,7 +65,17 @@ func (m *Model) applyEvent(event Event, replay bool) tea.Cmd {
 				m.closeStream(b)
 			}
 		}
+	case MessageDiscarded:
+		for _, id := range []string{e.MessageID + "#thinking", e.MessageID} {
+			if b := m.byID[id]; b != nil {
+				m.remove(b)
+				delete(m.byID, id)
+			}
+		}
+	case RetryScheduled:
+		m.retry, m.retryAt = &e, now
 	case ToolStarted:
+		m.retry = nil
 		m.closeThinking()
 		at := e.At
 		if at.IsZero() {
@@ -95,8 +112,7 @@ func (m *Model) applyEvent(event Event, replay bool) tea.Cmd {
 		}
 	case FileChanged:
 		if b := m.byID[e.ToolID]; b != nil && b.tool != nil {
-			change := e.Change
-			b.tool.change = &change
+			b.tool.change = append(b.tool.change, e.Change)
 			b.touch()
 		}
 	case PermissionRequested:
@@ -104,14 +120,17 @@ func (m *Model) applyEvent(event Event, replay bool) tea.Cmd {
 			return nil
 		}
 		m.openPermission(e.Request)
-		return m.notify("Permission needed: " + e.Request.Tool)
+		return m.notify("Permission needed: " + strings.TrimSpace(e.Request.Tool+" "+oneLine(e.Request.Text)))
 	case PermissionResolved:
-		if d, ok := m.dialog.(*permissionDialog); ok && d.request.ID == e.ID {
-			m.dialog = nil
-			if e.Via != "" && e.Via != "cli" {
-				m.flash("Answered in the " + e.Via)
-			}
+		closed := m.dropAsk(func(d dialog) bool {
+			p, ok := d.(*permissionDialog)
+			return ok && p.request.ID == e.ID
+		})
+		if closed && e.Via != "" && e.Via != "cli" {
+			m.flash("Answered in the " + e.Via)
 		}
+	case RemoteChanged:
+		m.remoteChanged(e.Status)
 	case QuestionAsked:
 		if replay {
 			return nil
@@ -119,21 +138,41 @@ func (m *Model) applyEvent(event Event, replay bool) tea.Cmd {
 		m.openQuestion(e.Question)
 		return m.notify("A question is waiting")
 	case QuestionResolved:
-		if d, ok := m.dialog.(*questionDialog); ok && d.question.ID == e.ID {
-			m.dialog = nil
+		open := m.dropAsk(func(d dialog) bool {
+			q, ok := d.(*questionDialog)
+			return ok && q.question.ID == e.ID
+		})
+		if open && e.Via != "" && e.Via != "cli" {
+			m.flash("Answered in the " + e.Via)
 		}
+	case PlanProposed:
+		if replay {
+			return nil
+		}
+		m.openPlan(e.Plan)
+		return m.notify("A plan is waiting for you")
+	case PlanResolved:
+		m.dropAsk(func(d dialog) bool {
+			p, ok := d.(*planDialog)
+			return ok && p.plan.ID == e.ID
+		})
+	case HookRan:
+		switch {
+		case e.Outcome == "blocked":
+			m.addNotice(NoticeWarning, "The "+e.Event+" hook stopped this: "+firstOf(e.Message, e.Command))
+		case e.Outcome == "failed":
+			m.addNotice(NoticeWarning, "The "+e.Event+" hook failed: "+firstOf(e.Message, e.Command))
+		case e.Message != "":
+			m.addNotice(NoticeInfo, e.Event+" hook: "+e.Message)
+		}
+	case JobsChanged:
+		m.jobsChanged(e.Items, replay)
+	case MCPChanged:
+		m.mcpChanged(e.Servers, replay)
 	case TodosChanged:
 		m.todos = e.Items
 		if len(e.Items) > 0 && !replay {
 			m.showTodo = true
-		}
-		// Consecutive updates replace the last todo block instead of stacking: a list that ticks off
-		// four items is one block that changes, not four copies.
-		if last := m.lastBlock(); last != nil && last.kind == blockTodos {
-			last.todos = e.Items
-			last.touch()
-		} else if len(e.Items) > 0 {
-			m.appendBlock(&block{kind: blockTodos, todos: e.Items, at: now})
 		}
 	case QueueChanged:
 		m.queue = e.Items
@@ -153,18 +192,28 @@ func (m *Model) applyEvent(event Event, replay bool) tea.Cmd {
 		m.compacting = e.Running
 		if e.Running {
 			m.compactAt = now
-		} else {
-			m.appendBlock(&block{kind: blockCompact, text: e.Summary, at: now})
+			return nil
 		}
+		text := "Conversation summarised"
+		switch {
+		case e.Err != "":
+			m.addNotice(NoticeError, "The conversation could not be summarised: "+e.Err)
+			return nil
+		case e.Auto:
+			text = "The window was filling up, so the conversation was summarised"
+		}
+		if e.Before > 0 {
+			text += " " + m.theme.Glyphs.Separator + " " + formatTokens(e.Before) + " to " + formatTokens(e.After) + " tokens"
+		}
+		m.appendBlock(&block{kind: blockCompact, text: text, at: now, tool: &toolCall{output: e.Summary, finished: true}})
 	case SubagentChanged:
-		if b := m.byID[e.ID]; b != nil {
+		if b := m.byID[e.ID]; b != nil && b.tool != nil {
+			b.tool.agent = e
 			b.touch()
 		}
 	case ModelChanged:
 		m.session.Model, m.session.Effort = e.Model, e.Effort
-		if !replay {
-			m.flash("Model: " + e.Model + effortSuffix(e.Effort))
-		}
+		m.touchHeader()
 	case DeviceWaiting:
 		if e.Waiting {
 			m.waitingDevice = e.Device
@@ -218,7 +267,11 @@ func (m *Model) userMessage(e UserMessage) {
 	if at.IsZero() {
 		at = m.now()
 	}
-	b := &block{kind: blockUser, id: e.ID, text: e.Text, origin: e.Origin, images: e.Images, at: at}
+	text := e.Text
+	if e.Display != "" {
+		text = e.Display
+	}
+	b := &block{kind: blockUser, id: e.ID, text: text, origin: e.Origin, images: e.Images, at: at}
 	if e.ID != "" {
 		m.byID[e.ID] = b
 	}
@@ -229,7 +282,7 @@ func (m *Model) streamBlock(id string, kind blockKind) *block {
 	if b := m.byID[id]; b != nil && !b.done {
 		return b
 	}
-	b := &block{kind: kind, id: id, at: m.now(), stream: markdown.NewStream(m.md)}
+	b := &block{kind: kind, id: id, at: m.now(), model: m.modelName(), stream: markdown.NewStream(m.md)}
 	m.byID[id] = b
 	m.appendBlock(b)
 	return b
@@ -240,8 +293,12 @@ func (m *Model) closeStream(b *block) {
 		return
 	}
 	b.done = true
+	b.stream.Close()
 	if b.kind == blockThinking {
 		b.ended = m.now()
+		if !m.thinkingAt.IsZero() {
+			m.thoughtFor, m.thinkingAt = m.now().Sub(m.thinkingAt), time.Time{}
+		}
 	}
 	b.touch()
 }
@@ -263,46 +320,153 @@ func (m *Model) beginTurn(at time.Time) {
 	m.running = true
 	m.turnStart = at
 	m.turnChars, m.turnTokens = 0, 0
-	m.verb = verbFor(at.UnixNano() / int64(time.Millisecond))
+	m.thinkingAt, m.thoughtFor, m.retry = time.Time{}, 0, nil
+	seed := at.UnixNano() / int64(time.Millisecond)
+	m.verb = verbFor(seed)
+	m.tip = tips[max(seed, -seed)%int64(len(tips))]
 }
 
 func (m *Model) endTurn(e TurnEnded) tea.Cmd {
-	m.running = false
+	took := m.now().Sub(m.turnStart)
+	m.running, m.retry = false, nil
+	m.thinkingAt = time.Time{}
 	for _, b := range m.blocks {
 		if (b.kind == blockAssistant || b.kind == blockThinking) && !b.done {
 			m.closeStream(b)
 		}
-		if b.kind == blockTool && !b.tool.finished && e.Outcome != TurnCompleted {
-			b.tool.finished, b.tool.isError, b.tool.ended = true, true, m.now()
-			if b.tool.output == "" {
-				b.tool.output = "Interrupted"
-			}
-			b.touch()
+		if b.kind == blockTool && e.Outcome != TurnCompleted {
+			stopCalls(b, m.now())
 		}
 	}
-	if d, ok := m.dialog.(*permissionDialog); ok && e.Outcome != TurnCompleted {
-		_ = d
-		m.dialog = nil
+	if e.Outcome != TurnCompleted {
+		// What the agent asked went with the turn.
+		m.dropAsk(func(d dialog) bool { return blocking(d) })
 	}
 	switch e.Outcome {
 	case TurnInterrupted:
 		m.appendBlock(&block{kind: blockInterrupted, at: m.now()})
 	case TurnFailed:
-		text := e.Err
-		if text == "" {
-			text = "the turn failed"
+		text := firstOf(e.Err, "the turn failed")
+		if help := remedies[e.Reason]; help != "" {
+			text += " " + m.theme.Glyphs.Separator + " " + help
 		}
-		m.addNotice(NoticeError, "Error: "+text)
+		m.addNotice(NoticeError, text)
+	case TurnLimited:
+		m.addNotice(NoticeWarning, firstOf(e.Err, "Stopped at the limit set for a turn")+" "+m.theme.Glyphs.Separator+" write a message to go on")
+	default:
+		m.appendBlock(&block{kind: blockDone, text: m.doneLine(took), at: m.now()})
 	}
-	return m.notify("Turn finished")
+	return m.notify(map[TurnOutcome]string{TurnCompleted: "The turn is done", TurnInterrupted: "The turn was stopped", TurnFailed: "The turn failed", TurnLimited: "The turn stopped at a limit"}[e.Outcome])
+}
+
+// remedies are what helps against a failure, by the protocol's word for it.
+var remedies = map[string]string{
+	"unauthorized":     "/login to sign in again or change the key",
+	"context_exceeded": "/compact makes room",
+	"context_too_long": "/compact makes room",
+	"rate_limited":     "/model chooses another model",
+	"overloaded":       "/model chooses another model",
+	"quota_exceeded":   "/usage shows the limits",
+}
+
+// doneLine is what stays where the spinner was: "Forged for 6s · done 13:15 · 1 shell still running".
+func (m *Model) doneLine(took time.Duration) string {
+	sep := " " + m.theme.Glyphs.Separator + " "
+	text := m.verb[1] + " for " + formatElapsed(max(took, time.Second)) + sep + "done " + m.now().Format("15:04")
+	if n := m.runningJobs(); n > 0 {
+		text += sep + fmt.Sprintf("%d %s still running", n, plural(n, "command", "commands"))
+	}
+	return text
+}
+
+func stopCalls(b *block, at time.Time) {
+	for _, c := range b.tool.children {
+		stopCalls(c, at)
+	}
+	if b.tool.finished {
+		return
+	}
+	b.tool.finished, b.tool.stopped, b.tool.ended = true, true, at
+	b.touch()
+}
+
+func firstOf(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func (m *Model) runningJobs() int {
+	n := 0
+	for _, j := range m.jobs {
+		if j.State == JobRunning {
+			n++
+		}
+	}
+	return n
+}
+
+// jobsChanged takes the new list of background jobs and says in the transcript which have ended since
+// the last one: nobody is looking at them.
+func (m *Model) jobsChanged(jobs []Job, replay bool) {
+	running := map[string]bool{}
+	for _, j := range m.jobs {
+		running[j.ID] = j.State == JobRunning
+	}
+	for _, j := range jobs {
+		if !running[j.ID] || j.State == JobRunning || replay {
+			continue
+		}
+		what := firstOf(j.Description, oneLine(j.Command))
+		switch {
+		case j.State == JobKilled:
+			m.addNotice(NoticeInfo, "Stopped in the background: "+what)
+		case j.State == JobFailed || j.ExitCode != 0:
+			m.addNotice(NoticeWarning, fmt.Sprintf("Failed in the background (exit %d): %s", j.ExitCode, what))
+		default:
+			m.addNotice(NoticeInfo, "Finished in the background: "+what)
+		}
+	}
+	m.jobs = jobs
+	if m.runningJobs() == 0 {
+		m.footerFocus = false
+	}
+}
+
+// mcpChanged names the servers that went wrong since the last list.
+func (m *Model) mcpChanged(servers []MCPServer, replay bool) {
+	before := map[string]MCPServer{}
+	for _, s := range m.mcp {
+		before[s.Name] = s
+	}
+	for _, s := range servers {
+		old := before[s.Name]
+		switch {
+		case replay:
+		case s.State == MCPFailed && old.State != MCPFailed:
+			m.addNotice(NoticeWarning, "The MCP server "+s.Name+" did not start "+m.theme.Glyphs.Separator+" /mcp shows why")
+		case s.NeedsAuth && !old.NeedsAuth:
+			m.addNotice(NoticeWarning, "The MCP server "+s.Name+" needs you to sign in "+m.theme.Glyphs.Separator+" /mcp")
+		}
+	}
+	m.mcp = servers
+}
+
+func (m *Model) modelName() string {
+	for _, o := range m.models {
+		if o.ID == m.session.Model && o.Label != "" {
+			return o.Label
+		}
+	}
+	return m.session.Model
 }
 
 func (m *Model) connectionChanged(e ConnectionChanged) tea.Cmd {
 	was := m.conn
-	m.conn, m.connAttempt, m.connRetry, m.connErr = e.State, e.Attempt, e.RetryIn, e.Err
-	if was != e.State {
-		m.connSince = m.now()
-	}
+	m.conn, m.connAttempt, m.connRetry = e.State, e.Attempt, e.RetryIn
 	switch {
 	case e.State == Online && was == Reconnecting:
 		if m.running {
@@ -322,16 +486,19 @@ func (m *Model) connectionChanged(e ConnectionChanged) tea.Cmd {
 	return nil
 }
 
-// notify rings the terminal when the window is not focused, so a person who switched away learns
-// that the turn ended or that a decision waits. OSC 9 shows a desktop notification in the terminals
-// that support it; the bell is the portable fallback, and inside tmux it is the only thing that
-// reliably gets through.
+// notify tells a person who has switched to another window that the turn ended or that a decision
+// waits. OSC 9 is a desktop notification in the terminals that have them and nothing in the others.
+// tmux passes it through only wrapped, and drops it unless the person has allowed that, so there the
+// bell rings as well; Apple's terminal has the bell alone.
 func (m *Model) notify(text string) tea.Cmd {
 	if m.focus || !m.prefs.NotifyOn() {
 		return nil
 	}
-	seq := "\x1b]9;" + m.options.AgentName + ": " + strings.ReplaceAll(text, "\x07", "") + "\x07"
-	if os.Getenv("TMUX") != "" || os.Getenv("TERM_PROGRAM") == "Apple_Terminal" {
+	seq := "\x1b]9;" + m.options.AgentName + ": " + printableLine(text) + "\x07"
+	switch {
+	case os.Getenv("TMUX") != "":
+		seq = "\x1bPtmux;" + strings.ReplaceAll(seq, "\x1b", "\x1b\x1b") + "\x1b\\\a"
+	case os.Getenv("TERM_PROGRAM") == "Apple_Terminal":
 		seq = "\a"
 	}
 	return tea.Raw(seq)
@@ -359,32 +526,44 @@ func (m *Model) commit() tea.Cmd {
 	}
 	var printed []string
 	ctx := m.renderContext(m.width, false)
-	for m.committed < len(m.blocks) {
-		b := m.blocks[m.committed]
+	first := m.committed == 0
+	add := func(lines []string, begins bool) {
+		if begins && !first && len(lines) > 0 {
+			printed = append(printed, "")
+		}
+		first = first && len(lines) == 0
+		printed = append(printed, lines...)
+	}
+	for m.committed < len(m.items) {
+		it := m.items[m.committed]
+		last := m.committed == len(m.items)-1
+		if it.fold != foldNone {
+			if it.live() || last && m.running {
+				// More calls may still join it.
+				break
+			}
+			add(it.render(ctx, false), true)
+			m.committed++
+			continue
+		}
+		b := it.blocks[0]
 		lines := b.render(ctx)
 		if b.live() {
 			if b.kind == blockAssistant {
-				stable := b.stream.StableLines(max(m.width-gutter, 10))
-				if stable > b.printed {
-					if b.printed == 0 && m.committed > 0 {
-						printed = append(printed, "")
-					}
-					printed = append(printed, lines[b.printed:stable]...)
+				if stable := min(b.stream.StableLines(max(m.width-gutter, 10)), len(lines)); stable > b.printed {
+					add(lines[b.printed:stable], b.printed == 0)
 					b.printed = stable
 				}
 			}
 			break
 		}
-		if b.printed == 0 && m.committed > 0 {
-			printed = append(printed, "")
-		}
-		printed = append(printed, lines[min(b.printed, len(lines)):]...)
+		add(lines[min(b.printed, len(lines)):], b.printed == 0)
 		m.committed++
 	}
 	if len(printed) == 0 {
 		return nil
 	}
-	return tea.Println(strings.Join(printed, "\n"))
+	return tea.Println(strings.Join(m.fitted(printed), "\n"))
 }
 
 // firstFlushDelay is how long inline mode waits after the first frame before printing anything.

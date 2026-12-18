@@ -28,6 +28,8 @@ type chat struct {
 	folders, allow, deny, mcpConfig                   list
 	maxTurns                                          int
 	maxCost                                           float64
+	remote                                            optional
+	scripted                                          bool
 }
 
 // list is a flag that may be given more than once.
@@ -66,6 +68,10 @@ func (c *chat) register(fs *flag.FlagSet) {
 	fs.StringVar(&c.resume, "resume", "", "")
 	fs.StringVar(&c.title, "n", "", "")
 	fs.StringVar(&c.title, "name", "", "")
+	fs.Var(&c.remote, "remote-control", "")
+	fs.Var(&c.remote, "rc", "")
+	// Not in the help: the scripted agent of the tests, for trying the interface without a model.
+	fs.BoolVar(&c.scripted, "fake-backend", false, "")
 	fs.DurationVar(&c.timeout, "timeout", 0, "")
 	fs.StringVar(&c.model, "model", "", "")
 	fs.StringVar(&c.effort, "effort", "", "")
@@ -204,6 +210,14 @@ func cmdMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		defer cancelTimeout()
 	}
 
+	if c.scripted {
+		request := startRequest(c.resume, c.cont, prompt)
+		if err := runFake(ctx, c.globals, request, c.remote.value); err != nil {
+			return fail(stderr, err)
+		}
+		return 0
+	}
+
 	server, err := usesServer(c.globals)
 	if err != nil {
 		return wrong(err)
@@ -251,6 +265,7 @@ func cmdMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return h.Run(ctx, prompt)
 	}
 	request.Prompt = prompt
+	s.remote, s.globals = c.remote.value, c.globals
 	if err := s.show(ctx, request, c.plain || !isTerminal(stdin) || !isTerminalWriter(stdout), stdin, stdout); err != nil {
 		return fail(stderr, err)
 	}

@@ -146,6 +146,40 @@ func (c *Client) Do(ctx context.Context, method, path string, query url.Values, 
 	return nil
 }
 
+// MirrorFile fetches an image the app attached to a mirrored session; PutMirrorFile stores one that was
+// sent from this terminal. The id is the sender's, so a repeat stores nothing twice.
+func (c *Client) MirrorFile(ctx context.Context, session, id string) ([]byte, error) {
+	return c.bytes(ctx, http.MethodGet, mirrorFile(session, id), nil, nil)
+}
+
+func (c *Client) PutMirrorFile(ctx context.Context, session, id, name string, data []byte) error {
+	_, err := c.bytes(ctx, http.MethodPut, mirrorFile(session, id), url.Values{"name": {name}}, data)
+	return err
+}
+
+func mirrorFile(session, id string) string {
+	return "/api/cli/mirrors/" + url.PathEscape(session) + "/files/" + url.PathEscape(id)
+}
+
+func (c *Client) bytes(ctx context.Context, method, path string, query url.Values, body []byte) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, method, c.url(path, query), bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/octet-stream")
+	c.authorize(req)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return nil, readAPIError(resp)
+	}
+	const most = 32 << 20
+	return io.ReadAll(io.LimitReader(resp.Body, most))
+}
+
 // readAPIError reads FastAPI's `{"detail": ...}`, whose detail is a string or a list of
 // validation errors.
 func readAPIError(resp *http.Response) error {

@@ -37,6 +37,10 @@ import (
 // Protocol is the relay protocol this client speaks.
 const Protocol = 1
 
+// Contract is the version of the server's side this client was written against (docs/contract.md). A
+// server that answers less has no remote control; everything else works with any.
+const Contract = 2
+
 // Close codes the server uses.
 const (
 	CloseProtocol     = 4400
@@ -116,6 +120,10 @@ type Options struct {
 	// OnStatus and OnWelcome are called from the link's goroutine and must not block.
 	OnStatus  func(Status)
 	OnWelcome func(Welcome)
+	// Mirror makes this a connection that carries a mirrored session instead of this machine's hands:
+	// it tells the server it runs no tools, so none is ever sent down it, and the server's requests and
+	// notifications about the mirror go here. Executor, Guard and Sessions are not used then.
+	Mirror Mirror
 	// OnCall is told about each call as it starts and ends, for the screen and for tests.
 	OnCall func(CallEvent)
 	Log    *slog.Logger
@@ -128,6 +136,14 @@ type Options struct {
 	Silence time.Duration
 	// HTTPClient dials the relay; tests point it at a fake server.
 	HTTPClient *http.Client
+}
+
+// Mirror answers for a mirrored session on a connection of its own (docs/contract.md, "Remote control").
+type Mirror interface {
+	// Request carries out one of the app's requests. Each runs on a goroutine of its own.
+	Request(ctx context.Context, method string, params json.RawMessage) (any, *exec.Error)
+	// Notification is called from the reading goroutine, in the order sent, and must not block.
+	Notification(method string, params json.RawMessage)
 }
 
 // CallEvent reports one call.
@@ -151,6 +167,14 @@ type Link struct {
 	conn    *websocket.Conn
 	calls   map[string]*call
 	welcome *Welcome
+	// asked are the requests this side sent that the server has not answered, by id.
+	asked map[string]chan answer
+	next  int
+}
+
+type answer struct {
+	Result json.RawMessage `json:"result"`
+	Error  *exec.Error     `json:"error"`
 }
 
 type call struct {
@@ -187,7 +211,7 @@ func New(opt Options) *Link {
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	return &Link{opt: opt, log: log, calls: map[string]*call{}}
+	return &Link{opt: opt, log: log, calls: map[string]*call{}, asked: map[string]chan answer{}}
 }
 
 // Welcome is the server's last welcome, nil before the first.
@@ -385,6 +409,7 @@ func (l *Link) session(ctx context.Context) (bool, error) {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
 			Params json.RawMessage `json:"params"`
+			answer
 		}
 		if err := json.Unmarshal(data, &msg); err != nil {
 			l.log.Warn("unreadable relay message", "err", err)
@@ -398,6 +423,9 @@ func (l *Link) session(ctx context.Context) (bool, error) {
 			var w Welcome
 			if err := json.Unmarshal(msg.Params, &w); err != nil {
 				return false, fmt.Errorf("an unreadable welcome: %w", err)
+			}
+			if l.opt.Mirror != nil {
+				w.Bound = nil
 			}
 			for _, b := range w.Bound {
 				if err := l.opt.Executor.Bind(b.SessionID, b.Cwd); err != nil {
@@ -418,7 +446,9 @@ func (l *Link) session(ctx context.Context) (bool, error) {
 			continue
 		}
 		if len(msg.ID) == 0 || string(msg.ID) == "null" {
-			if msg.Method == "request.cancel" {
+			if l.opt.Mirror != nil {
+				l.opt.Mirror.Notification(msg.Method, msg.Params)
+			} else if msg.Method == "request.cancel" {
 				l.cancelCall(msg.Params)
 			}
 			continue
@@ -427,6 +457,27 @@ func (l *Link) session(ctx context.Context) (bool, error) {
 		if err := json.Unmarshal(msg.ID, &id); err != nil {
 			// Ids are strings by the contract; a number is answered under what was sent.
 			id = string(msg.ID)
+		}
+		if msg.Method == "" {
+			l.mu.Lock()
+			waiting := l.asked[id]
+			delete(l.asked, id)
+			l.mu.Unlock()
+			if waiting != nil {
+				waiting <- msg.answer
+			}
+			continue
+		}
+		if l.opt.Mirror != nil {
+			go func() {
+				result, failed := l.opt.Mirror.Request(connCtx, msg.Method, msg.Params)
+				raw, err := json.Marshal(result)
+				if err != nil && failed == nil {
+					failed = &exec.Error{Code: exec.CodeInternal, Message: err.Error()}
+				}
+				l.reply(connCtx, msg.ID, raw, failed)
+			}()
+			continue
 		}
 		go l.serve(ctx, conn, msg.ID, id, msg.Method, msg.Params)
 	}
@@ -437,6 +488,11 @@ func (l *Link) detach(conn *websocket.Conn) {
 	l.mu.Lock()
 	if l.conn == conn {
 		l.conn = nil
+		// Nobody will answer what was asked on it.
+		for id, waiting := range l.asked {
+			delete(l.asked, id)
+			close(waiting)
+		}
 	}
 	l.mu.Unlock()
 }
@@ -447,6 +503,10 @@ func (l *Link) hello() map[string]any {
 	if runtime.GOOS == "windows" {
 		shell = "powershell"
 	}
+	capabilities := map[string]any{"exec": true, "fs": exec.FSMethods, "jobs": true, "pty": false}
+	if l.opt.Mirror != nil {
+		capabilities = map[string]any{"exec": false, "mirror": true}
+	}
 	return map[string]any{
 		"protocol":       Protocol,
 		"client":         l.opt.Client,
@@ -455,7 +515,7 @@ func (l *Link) hello() map[string]any {
 		"arch":           runtime.GOARCH,
 		"shell":          shell,
 		"home":           home,
-		"capabilities":   map[string]any{"exec": true, "fs": exec.FSMethods, "jobs": true, "pty": false},
+		"capabilities":   capabilities,
 		"sessions":       nonNil(l.opt.Sessions()),
 		"known":          l.known(),
 	}
@@ -680,6 +740,50 @@ func (l *Link) Notify(ctx context.Context, method string, params any) bool {
 		return false
 	}
 	return l.send(ctx, conn, map[string]any{"jsonrpc": "2.0", "method": method, "params": params}) == nil
+}
+
+// ErrNotConnected is a request with no connection to make it on, or one that ended before the answer.
+var ErrNotConnected = errors.New("the device connection is down")
+
+// Call asks the server for something on the current connection and waits for its answer. A refusal comes
+// back as *exec.Error.
+func (l *Link) Call(ctx context.Context, method string, params, out any) error {
+	waiting := make(chan answer, 1)
+	l.mu.Lock()
+	conn := l.conn
+	l.next++
+	id := fmt.Sprintf("d%d", l.next)
+	if conn != nil {
+		l.asked[id] = waiting
+	}
+	l.mu.Unlock()
+	if conn == nil {
+		return ErrNotConnected
+	}
+	forget := func() {
+		l.mu.Lock()
+		delete(l.asked, id)
+		l.mu.Unlock()
+	}
+	if err := l.send(ctx, conn, map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}); err != nil {
+		forget()
+		return err
+	}
+	select {
+	case <-ctx.Done():
+		forget()
+		return ctx.Err()
+	case got, ok := <-waiting:
+		switch {
+		case !ok:
+			return ErrNotConnected
+		case got.Error != nil:
+			return got.Error
+		case out == nil || len(got.Result) == 0:
+			return nil
+		}
+		return json.Unmarshal(got.Result, out)
+	}
 }
 
 // NotifyGuard tells the server the operator moved the guard of a session.
