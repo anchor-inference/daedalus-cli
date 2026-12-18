@@ -49,6 +49,8 @@ message at its next step. On the screen that is a call of its own, marked *conti
 be written to, until `dae` ends. `quick` is a subagent for one question on the small model: to sum up or check
 a text or a file. `/agents` lists them all.
 
+`/goal <text>` lets the agent work turn after turn until something is reached: [goals](goal.md).
+
 `dae -w [name]` works in a git worktree: the last commit once more in a folder of its own, under the
 program's data, on the branch `worktree-<name>`. What is not committed here is not in it. On leaving, a
 worktree without changes is removed, and one with files changed or commits of its own is kept and named;

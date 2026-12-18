@@ -166,6 +166,7 @@ func (m *Model) usageRows() []string {
 // configPage lists the settings; enter or space changes the one under the pointer and saves at once.
 func (m *Model) configPage() *picker {
 	_, compacts := m.backend.(Compactor)
+	_, goals := m.backend.(GoalKeeper)
 	p := &picker{filterable: true, footer: "enter to change " + m.theme.Glyphs.Separator + " esc to close"}
 	onOff := map[bool]string{true: "on", false: "off"}
 	refresh := func(m *Model) {
@@ -191,6 +192,9 @@ func (m *Model) configPage() *picker {
 		if compacts {
 			p.items = append(p.items, pickItem{label: "Summarise the conversation by itself", right: m.theme.Glyphs.Ellipsis, value: "compaction"})
 		}
+		if goals {
+			p.items = append(p.items, pickItem{label: "When a goal pauses by itself", right: m.theme.Glyphs.Ellipsis, value: "goal"})
+		}
 	}
 	flip := func(v bool) *bool {
 		v = !v
@@ -200,6 +204,8 @@ func (m *Model) configPage() *picker {
 		switch item.value {
 		case "compaction":
 			return m.openCompaction("")
+		case "goal":
+			return m.openUsualGoalLimits()
 		case "theme":
 			names := m.themeNames()
 			i := 0

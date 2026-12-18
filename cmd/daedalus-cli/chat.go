@@ -13,6 +13,7 @@ import (
 
 	"github.com/anchor-inference/daedalus-cli/internal/app"
 	"github.com/anchor-inference/daedalus-cli/internal/config"
+	"github.com/anchor-inference/daedalus-cli/internal/tui"
 )
 
 // chat is the command line of a conversation.
@@ -23,13 +24,13 @@ type chat struct {
 	timeout                                          time.Duration
 
 	// What follows is for the agent on this machine.
-	model, effort, mode, system, systemFile, settings, schema string
-	bypass, ephemeral                                         bool
-	folders, allow, deny, mcpConfig                           list
-	maxTurns                                                  int
-	maxCost                                                   float64
-	remote, worktree                                          optional
-	scripted                                                  bool
+	model, effort, mode, system, systemFile, settings, schema, goal string
+	bypass, ephemeral                                               bool
+	folders, allow, deny, mcpConfig                                 list
+	maxTurns                                                        int
+	maxCost                                                         float64
+	remote, worktree                                                optional
+	scripted                                                        bool
 }
 
 // list is a flag that may be given more than once.
@@ -47,7 +48,7 @@ const pick = "?"
 
 // localOnly are the flags a conversation on a server has no use for.
 var localOnly = []string{"effort", "dangerously-skip-permissions", "no-session-persistence", "add-dir", "allowedTools", "allowed-tools", "disallowedTools", "disallowed-tools",
-	"append-system-prompt", "append-system-prompt-file", "settings", "mcp-config", "max-turns", "max-cost-usd", "max-budget-usd", "model", "fork-session", "input-format", "json-schema", "worktree", "w"}
+	"append-system-prompt", "append-system-prompt-file", "settings", "mcp-config", "max-turns", "max-cost-usd", "max-budget-usd", "model", "fork-session", "input-format", "json-schema", "goal", "worktree", "w"}
 
 func (c *chat) register(fs *flag.FlagSet) {
 	c.globals.register(fs)
@@ -82,6 +83,7 @@ func (c *chat) register(fs *flag.FlagSet) {
 	fs.StringVar(&c.systemFile, "append-system-prompt-file", "", "")
 	fs.StringVar(&c.settings, "settings", "", "")
 	fs.StringVar(&c.schema, "json-schema", "", "")
+	fs.StringVar(&c.goal, "goal", "", "")
 	fs.Var(&c.mcpConfig, "mcp-config", "")
 	fs.BoolVar(&c.bypass, "dangerously-skip-permissions", false, "")
 	fs.BoolVar(&c.ephemeral, "no-session-persistence", false, "")
@@ -180,10 +182,19 @@ func cmdMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	default:
 		return wrong(fmt.Errorf("--input-format %q: want text or stream-json", c.input))
 	}
+	var notes []tui.ContextNote
+	if c.goal = strings.TrimSpace(c.goal); c.goal != "" {
+		if !c.print || messages {
+			return wrong(errors.New("--goal goes with -p; on the screen it is /goal"))
+		}
+		if prompt != "" {
+			return wrong(errors.New("with --goal the goal is the prompt: write it all there"))
+		}
+	}
 	if c.print && !messages && !isTerminal(stdin) {
 		// Piped input is the prompt, or context for it, as `cat log | dae -p "why?"`.
 		wait := time.Duration(0)
-		if strings.TrimSpace(prompt) != "" {
+		if strings.TrimSpace(prompt+c.goal) != "" {
 			wait = stdinWait
 		}
 		piped, heard := readPiped(stdin, wait)
@@ -191,12 +202,19 @@ func cmdMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "%s: nothing came on stdin in %s, going on without it (close it with < /dev/null)\n", name(), wait)
 		}
 		if text := strings.TrimSpace(piped); text != "" {
-			if prompt == "" {
+			switch {
+			case c.goal != "":
+				// The judge reads the goal after every turn, and a log has no place in it.
+				notes = append(notes, tui.ContextNote{Title: "what was piped in", Text: text})
+			case prompt == "":
 				prompt = text
-			} else {
+			default:
 				prompt = prompt + "\n\n" + text
 			}
 		}
+	}
+	if c.goal != "" {
+		prompt = c.goal
 	}
 	if c.print && !messages && strings.TrimSpace(prompt) == "" {
 		return wrong(errors.New("-p needs a prompt, as an argument or on stdin"))
@@ -272,7 +290,7 @@ func cmdMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if isTerminalWriter(stdout) {
 			stdout = app.Safe(stdout)
 		}
-		h := &app.Headless{Backend: s.Backend, Format: format, Stdout: stdout, Stderr: stderr, Verbose: c.verbose, Request: request}
+		h := &app.Headless{Backend: s.Backend, Format: format, Stdout: stdout, Stderr: stderr, Verbose: c.verbose, Request: request, Goal: c.goal != "", Context: notes}
 		if messages {
 			return h.RunStream(ctx, stdin)
 		}

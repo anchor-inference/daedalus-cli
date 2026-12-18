@@ -257,7 +257,7 @@ func (m *Model) ctrlC() tea.Cmd {
 		text := m.editor.Selected()
 		m.flash("Copied")
 		return tea.Batch(tea.SetClipboard(text), m.tick())
-	case m.running:
+	case m.running || m.goalRuns():
 		return m.interrupt()
 	case !m.editor.Empty():
 		m.putAway()
@@ -280,7 +280,7 @@ func (m *Model) putAway() {
 // prompt, opens the rewind list.
 func (m *Model) esc() tea.Cmd {
 	switch {
-	case m.running:
+	case m.running || m.goalRuns():
 		return m.interrupt()
 	case m.shell && m.editor.Empty():
 		m.shell = false

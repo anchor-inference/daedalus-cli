@@ -3,6 +3,7 @@
 mod agent;
 mod check;
 mod compact;
+mod goal;
 mod history;
 mod host;
 mod journal;

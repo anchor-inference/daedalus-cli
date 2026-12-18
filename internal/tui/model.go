@@ -121,14 +121,18 @@ type Model struct {
 	running    bool
 	turnStart  time.Time
 	suggestion suggestion
-	turnChars  int
-	turnTokens int
-	verb       [2]string
-	tip        string
-	frame      int
-	ticking    bool
-	compacting bool
-	compactAt  time.Time
+	// goal is what the agent works toward by itself, nil without one; lateGoalNotes wait for the end
+	// of the turn they came in.
+	goal          *Goal
+	lateGoalNotes []GoalNote
+	turnChars     int
+	turnTokens    int
+	verb          [2]string
+	tip           string
+	frame         int
+	ticking       bool
+	compacting    bool
+	compactAt     time.Time
 	// thinkingAt is when the reasoning under way began, thoughtFor how long the last one took.
 	thinkingAt time.Time
 	thoughtFor time.Duration
@@ -433,7 +437,7 @@ func (m *Model) tick() tea.Cmd {
 
 func (m *Model) animating() bool {
 	now := m.now()
-	return m.running || m.compacting || m.conn == Connecting || m.conn == Reconnecting ||
+	return m.running || m.goalRuns() || m.compacting || m.conn == Connecting || m.conn == Reconnecting ||
 		m.hasLiveTool() || now.Before(m.toastUntil) || now.Before(m.hintUntil) || len(m.asks) > 0 || m.animatedDialog()
 }
 
@@ -658,6 +662,7 @@ func (m *Model) loadSession(session Session) {
 	m.todos = session.Todos
 	m.asides.items = session.Questions
 	m.jobs = session.Jobs
+	m.goal, m.lateGoalNotes = session.Goal, nil
 	m.touchHeader()
 	if session.Running {
 		m.beginTurn(m.now())

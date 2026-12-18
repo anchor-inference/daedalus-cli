@@ -33,6 +33,7 @@ type Everything interface {
 	Doctor
 	SkillKeeper
 	Suggester
+	GoalKeeper
 }
 
 // Doctor answers /doctor: whether what a conversation needs is there, each part with what is wrong.

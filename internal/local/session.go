@@ -90,7 +90,7 @@ func (b *Backend) snapshotOf(o engine.OpenedSession) tui.Session {
 			jobs = append(jobs, j)
 		}
 	}
-	return tui.Session{Info: b.info(o.Session), History: b.history(o.History), Queue: queue(o.Queue), Todos: todos(o.Todos), Questions: sideQuestions(o.Questions), Usage: b.LastUsage(), Jobs: jobs}
+	return tui.Session{Info: b.info(o.Session), History: b.history(o.History), Queue: queue(o.Queue), Todos: todos(o.Todos), Questions: sideQuestions(o.Questions), Usage: b.LastUsage(), Jobs: jobs, Goal: goalOf(o.Goal)}
 }
 
 // transcript is the file the engine keeps a session in.
@@ -164,6 +164,12 @@ func (b *Backend) sessions(ctx context.Context, method string, asked map[string]
 
 // Send gives the agent a prompt, with the files it names.
 func (b *Backend) Send(ctx context.Context, prompt tui.Prompt) error {
+	return b.deliver(ctx, prompt, func(send engine.SendTurn) (string, any) { return "turn.send", send })
+}
+
+// deliver makes the person's words into a message, with what they name and what waits to be told, and
+// hands it to the engine as the call `as` makes of it.
+func (b *Backend) deliver(ctx context.Context, prompt tui.Prompt, as func(engine.SendTurn) (string, any)) error {
 	p, id, err := b.ready(ctx)
 	if err != nil {
 		return err
@@ -194,7 +200,8 @@ func (b *Backend) Send(ctx context.Context, prompt tui.Prompt) error {
 	}
 	items, images := b.attached(ctx, prompt.Text)
 	send.Context, send.Images = append(send.Context, items...), append(send.Images, images...)
-	if err := p.Call(ctx, "turn.send", send, nil); err != nil {
+	method, params := as(send)
+	if err := p.Call(ctx, method, params, nil); err != nil {
 		b.mu.Lock()
 		b.notes = append(notes, b.notes...)
 		b.mu.Unlock()

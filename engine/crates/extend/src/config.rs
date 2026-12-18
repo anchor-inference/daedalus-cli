@@ -13,7 +13,8 @@
 //!
 //! How one layer lies over another:
 //!
-//! - `model`, `small_model`, `effort`, the fields of `compaction` and `web.search`: the later wins;
+//! - `model`, `small_model`, `effort`, the fields of `compaction`, `goal` and `web.search`: the later
+//!   wins;
 //! - `env` and `mcp_servers`: entry by entry, an entry of the later replacing the whole entry;
 //! - `providers`: merged to the depth, so that a project can change one model's window;
 //! - the lists of `permissions`, `hooks`, `web.allow_hosts` and `instruction_excludes`: joined,
@@ -47,6 +48,7 @@ pub struct Config {
     pub env: BTreeMap<String, String>,
     pub permissions: Permissions,
     pub compaction: Compaction,
+    pub goal: GoalLimits,
     pub mcp_servers: Vec<ServerConfig>,
     pub hooks: HookTable,
     pub web: WebConfig,
@@ -353,6 +355,11 @@ impl Layer {
                     Value::Object(fields) => config.compaction.apply(fields, &mut wrong),
                     _ => wrong(&["compaction"], "must be an object"),
                 },
+                "goal" => match value {
+                    Value::Null => config.goal = GoalLimits::default(),
+                    Value::Object(fields) => config.goal.apply(fields, &mut wrong),
+                    _ => wrong(&["goal"], "must be an object"),
+                },
                 "web" => match WebConfig::deserialize(value) {
                     Ok(web) => config.web.apply(web),
                     Err(error) => wrong(&["web"], &format!("cannot be read ({error})")),
@@ -438,6 +445,36 @@ impl Permissions {
                 }
                 "defaultMode" | "default_mode" => text(value, &mut self.default_mode, &at, wrong),
                 _ => {}
+            }
+        }
+    }
+}
+
+/// What a goal may use before it pauses. `None` is the engine's default, and 0 is no limit.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GoalLimits {
+    pub turns: Option<f64>,
+    pub minutes: Option<f64>,
+    pub cost_usd: Option<f64>,
+    /// Turns in a row that called no tool.
+    pub quiet_turns: Option<f64>,
+}
+
+impl GoalLimits {
+    fn apply(&mut self, fields: &Map<String, Value>, wrong: &mut Wrong<'_>) {
+        for (key, value) in fields {
+            let limit = match key.as_str() {
+                "turns" => &mut self.turns,
+                "minutes" => &mut self.minutes,
+                "cost_usd" => &mut self.cost_usd,
+                "quiet_turns" => &mut self.quiet_turns,
+                _ => continue,
+            };
+            match value.as_f64() {
+                _ if value.is_null() => *limit = None,
+                Some(most) if most >= 0.0 => *limit = Some(most),
+                _ => wrong(&["goal", key], "must be a number, 0 for no limit"),
             }
         }
     }

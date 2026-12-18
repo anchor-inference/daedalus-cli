@@ -34,6 +34,7 @@ var builtins = []Command{
 	{Name: "config", Description: "Change the settings", Aliases: []string{"settings"}},
 	{Name: "permissions", Description: "See and change what runs without asking", Aliases: []string{"allowed-tools"}},
 	{Name: "plan", Description: "Read and plan only, until you approve", Args: "[task]"},
+	{Name: "goal", Description: "Set a goal and let the agent work until it is reached", Args: "[goal | pause | resume | clear]"},
 	{Name: "diff", Description: "Look through the changes, by file and by turn"},
 	{Name: "tasks", Description: "Look after the commands in the background", Aliases: []string{"ps", "jobs", "bashes"}},
 	{Name: "questions", Description: "Answer what the agent asked and went on without"},
@@ -90,6 +91,8 @@ func (m *Model) offered(name string) bool {
 		_, has = m.backend.(SessionKeeper)
 	case "doctor":
 		_, has = m.backend.(Doctor)
+	case "goal":
+		_, has = m.backend.(GoalKeeper)
 	case "logout":
 		if _, has = m.backend.(ProviderKeeper); !has {
 			_, has = m.backend.(Unpairer)
@@ -213,6 +216,8 @@ func (m *Model) runSlash(line string) tea.Cmd {
 			cmds = append(cmds, m.answer(line, "Plan mode is on: "+m.options.AgentName+" reads and plans, and changes nothing until you approve."))
 		}
 		return tea.Batch(cmds...)
+	case "goal":
+		return m.goalCommand(line, args)
 	case "diff":
 		return m.openDiff()
 	case "questions":

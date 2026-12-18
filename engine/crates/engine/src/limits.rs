@@ -50,6 +50,11 @@ impl Limits {
             || self.time.is_some_and(|(_, end)| now_ms() >= end)
     }
 
+    /// Whether money or time do not last for another turn.
+    pub fn gone(&self, cost: f64) -> bool {
+        !self.affords(cost, 0.0) || self.deadlines().is_some_and(|(last, _)| now_ms() >= last)
+    }
+
     /// The request for a last answer, when the next one must be that.
     pub fn last_answer(&self, steps: i64, cost: f64) -> Option<String> {
         let limit = if self.steps.is_some_and(|most| steps + 1 >= most) {

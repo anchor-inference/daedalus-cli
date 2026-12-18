@@ -165,6 +165,10 @@ func (m *Model) applyEvent(event Event, replay bool) tea.Cmd {
 		case e.Message != "":
 			m.addNotice(NoticeInfo, e.Event+" hook: "+e.Message)
 		}
+	case GoalChanged:
+		return m.goalChanged(e.Goal)
+	case GoalNote:
+		return m.goalNoted(e, replay)
 	case JobsChanged:
 		m.jobsChanged(e.Items, replay)
 	case MCPChanged:
@@ -363,10 +367,21 @@ func (m *Model) endTurn(e TurnEnded) tea.Cmd {
 		}
 		m.addNotice(NoticeError, text)
 	case TurnLimited:
+		if m.goalRuns() {
+			// Its own limit: the goal says so when the judge has looked.
+			break
+		}
 		m.addNotice(NoticeWarning, firstOf(e.Err, "Stopped at the limit set for a turn")+" "+m.theme.Glyphs.Separator+" write a message to go on")
 	default:
 		m.appendBlock(&block{kind: blockDone, text: m.doneLine(took), at: m.now()})
-		next = m.suggest()
+		if !m.goalRuns() {
+			next = m.suggest()
+		}
+	}
+	m.showLateGoalNotes()
+	if m.goalRuns() {
+		// The next turn begins by itself: there is nothing to suggest, and nobody to call yet.
+		return nil
 	}
 	return tea.Batch(next, m.notify(map[TurnOutcome]string{TurnCompleted: "The turn is done", TurnInterrupted: "The turn was stopped", TurnFailed: "The turn failed", TurnLimited: "The turn stopped at a limit"}[e.Outcome]))
 }
