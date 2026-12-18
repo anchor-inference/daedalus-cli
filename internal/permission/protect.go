@@ -48,9 +48,9 @@ var keyRules = func() []glob.Rule {
 	return rules
 }()
 
-// holdsKeys reports a file that usually holds a key or a password: reading it sends them to the
+// HoldsKeys reports a file that usually holds a key or a password: reading it sends them to the
 // model's provider.
-func holdsKeys(path string) bool {
+func HoldsKeys(path string) bool {
 	base := strings.ToLower(filepath.Base(path))
 	if strings.HasSuffix(base, ".example") || strings.HasSuffix(base, ".sample") || strings.HasSuffix(base, ".template") || strings.HasSuffix(base, ".pub") {
 		return false

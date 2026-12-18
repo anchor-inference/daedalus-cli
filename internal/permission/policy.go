@@ -356,7 +356,7 @@ func (j *judgement) guarded() (path, why string) {
 		}
 	}
 	for _, f := range j.touched() {
-		if holdsKeys(f) || holdsKeys(Real(f)) {
+		if HoldsKeys(f) || HoldsKeys(Real(f)) {
 			return f, "this file usually holds keys or passwords"
 		}
 	}

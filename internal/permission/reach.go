@@ -171,7 +171,7 @@ func (rd reader) word(w, dir string, into *[]string) {
 	if strings.HasPrefix(w, "/") && !exists(firstFolder(p)) {
 		return // a route, a regular expression: `grep "/api/users"`
 	}
-	if !filepath.IsAbs(native(w)) && !strings.HasPrefix(w, "~") && !strings.HasPrefix(w, "$") && !climbs(w) && !exists(p) && !special(w) {
+	if !filepath.IsAbs(Native(w)) && !strings.HasPrefix(w, "~") && !strings.HasPrefix(w, "$") && !climbs(w) && !exists(p) && !special(w) {
 		return
 	}
 	*into = append(*into, p)
@@ -207,15 +207,15 @@ func (rd reader) resolve(w, dir string) string {
 			w = "."
 		}
 	}
-	w = native(w)
+	w = Native(w)
 	if !filepath.IsAbs(w) {
 		w = filepath.Join(dir, w)
 	}
 	return filepath.Clean(w)
 }
 
-// native turns the drive paths of Git Bash (/c/Users) into Windows' own.
-func native(w string) string {
+// Native turns the drive paths of Git Bash (/c/Users) into Windows' own.
+func Native(w string) string {
 	if runtime.GOOS == "windows" && len(w) >= 2 && w[0] == '/' && (len(w) == 2 || w[2] == '/') {
 		return w[1:2] + `:\` + strings.TrimPrefix(w[2:], "/")
 	}
