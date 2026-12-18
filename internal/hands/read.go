@@ -45,7 +45,7 @@ func (h *Hands) read(ctx context.Context, path string, a args) Result {
 	if filepath.Dir(path) == filepath.Clean(h.opt.Outputs) {
 		// The whole of an output that was cut. Any other file is given as it is: the agent may write
 		// back what it has read.
-		r.Text = h.secrets.Replace(r.Text)
+		r.Text = h.keys.Replace(r.Text)
 	}
 	return r
 }
@@ -122,7 +122,8 @@ func (h *Hands) numbered(in io.Reader, a args, sum hash.Hash) Result {
 		}
 		line++
 		if line >= offset && !full {
-			text = clipLine(validText(strings.TrimRight(text, "\r\n")), maxLineChars)
+			// Cleaned before it is cut, since nobody would know half a secret again.
+			text = clipLine(h.opt.Secrets.Clean(validText(strings.TrimRight(text, "\r\n"))), maxLineChars)
 			if line == 1 {
 				text = strings.TrimPrefix(text, "\ufeff")
 			}

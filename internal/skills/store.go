@@ -75,6 +75,9 @@ func (s Store) read() (*book, error) {
 
 // change reads the book, lets one program at a time change it, and writes it.
 func (s Store) change(ctx context.Context, do func(*book) error) error {
+	if err := os.MkdirAll(filepath.Dir(s.bookPath()), 0o700); err != nil {
+		return err
+	}
 	done, err := config.Lock(ctx, s.bookPath()+".lock")
 	if err != nil {
 		return err

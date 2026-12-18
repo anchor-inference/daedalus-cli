@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use dae_extend::{CommandLine, Compaction, Config, Env, Extensions, Roots};
+use dae_extend::{CommandLine, Compaction, Config, Env, Extensions, GoalLimits, Roots};
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use protocore::ports::tools::Tool;
@@ -139,6 +139,8 @@ struct Named {
     focus: Option<String>,
     #[serde(default)]
     compaction: Option<Compaction>,
+    #[serde(default)]
+    limits: GoalLimits,
     #[serde(default)]
     name: String,
     #[serde(default)]
@@ -299,6 +301,7 @@ impl Server {
             | "session.set_model"
             | "session.set_guard"
             | "session.set_tools"
+            | "session.set_notes"
             | "session.tell"
             | "session.set_compaction"
             | "session.usage"
@@ -308,6 +311,10 @@ impl Server {
             | "session.compact"
             | "session.rename"
             | "session.delete"
+            | "goal.set"
+            | "goal.pause"
+            | "goal.resume"
+            | "goal.clear"
             | "job.changed" => params::<Named>(value.clone())
                 .and_then(|asked| self.of_session(method, asked, value)),
             _ => return None,
@@ -340,6 +347,7 @@ impl Server {
             }
             "session.set_guard" => session.set_guard(asked.guard),
             "session.set_tools" => session.set_tools(asked.tools)?,
+            "session.set_notes" => session.set_notes(asked.text),
             "session.tell" => session.tell(asked.text, None),
             "session.set_compaction" => {
                 session.set_compaction(asked.compaction)?;
@@ -360,6 +368,11 @@ impl Server {
                     "the session is open: close it first",
                 ));
             }
+            "goal.set" if asked.text.trim().is_empty() => return session.limit_goal(&asked.limits),
+            "goal.set" => return session.set_goal(&asked.limits, params(value.clone())?),
+            "goal.pause" => return session.pause_goal(),
+            "goal.resume" => return session.resume_goal(),
+            "goal.clear" => return Ok(session.clear_goal()),
             "job.changed" => session.job_changed(value),
             _ => unreachable!("every method listed in `at_once` is answered here"),
         }

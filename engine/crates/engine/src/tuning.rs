@@ -65,6 +65,26 @@ pub const SUGGESTION_OUTPUT_TOKENS: [i64; 2] = [300, 25];
 /// Anything longer is no prompt somebody would have typed.
 pub const SUGGESTION_CHARS: usize = 120;
 
+/// What one goal may use before it pauses, where the person set nothing else: turns, minutes, dollars,
+/// and turns in a row that called no tool. Twenty turns are a long afternoon's work for one goal; one
+/// still going after them is more often going in circles than nearly there. An agent that only talks
+/// comes no nearer, and the judge, which reads words, can be talked into one more turn.
+pub const GOAL_TURNS: i64 = 20;
+pub const GOAL_MINUTES: f64 = 180.0;
+pub const GOAL_COST_USD: f64 = 5.0;
+pub const GOAL_QUIET_TURNS: i64 = 3;
+/// A goal rides in the conversation and in every request to the judge.
+pub const GOAL_CHARS: usize = 4_000;
+/// How long the judge waits for a command in the background to end. One that still runs then is most
+/// likely a server, and is not waited for again.
+pub const GOAL_COMMAND_PATIENCE_MS: i64 = 300_000;
+/// What the judge reads of the conversation, from its end: of everything, of one text, of one result
+/// and of one call's arguments.
+pub const GOAL_READS_CHARS: usize = 30_000;
+pub const GOAL_TEXT_CHARS: usize = 4_000;
+pub const GOAL_RESULT_CHARS: usize = 2_000;
+pub const GOAL_CALL_CHARS: usize = 500;
+
 /// Remind the model at these counts of the same call in a row.
 pub const REPEAT_REMINDERS: [usize; 3] = [3, 5, 8];
 

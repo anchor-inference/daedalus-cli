@@ -21,7 +21,7 @@ import (
 // "survey" three side by side, "server" starts a command in the background, "look" reads and searches
 // for a while, "ticket" uses an MCP server, "retry" waits for an overloaded model, "hook" is stopped
 // by one, "compact" fills the window, "drop" or "connection" loses the connection mid-turn and comes
-// back, "limit" ends at a limit, "fail" fails the turn.
+// back, "limit" ends at a limit, "fail" fails the turn. What /goal does is in fake_goal.go.
 // Anything else gets a streamed answer after a couple of reads.
 type Fake struct {
 	// Delay is the base pause between streamed events. Zero streams with no pauses at all, which is
@@ -60,7 +60,9 @@ type Fake struct {
 	offer     PackageInfo
 	skillsOff map[string]bool
 	rules     Permissions
+	known     *fakeMemory
 	plans     map[string]chan PlanDecision
+	goal      fakeGoal
 	// background is closed to move the command that runs to the background.
 	background chan struct{}
 }
@@ -87,6 +89,7 @@ func NewFake(cwd string) *Fake {
 			},
 		},
 		guard: GuardAuto,
+		goal:  fakeGoal{usual: fakeLimits()},
 	}
 }
 
@@ -195,6 +198,9 @@ func (f *Fake) Interrupt(ctx context.Context) error {
 	f.mu.Lock()
 	cancel := f.cancel
 	f.mu.Unlock()
+	if cancel == nil && f.pauseGoal("Interrupted") == nil {
+		return nil
+	}
 	if cancel == nil {
 		return errors.New("nothing is running")
 	}
@@ -490,11 +496,13 @@ func (f *Fake) end(outcome TurnOutcome, err string) {
 		reason = "overloaded"
 	}
 	f.emit(TurnEnded{Outcome: outcome, Err: err, Reason: reason, At: f.now()})
+	go f.judgeGoal(outcome)
 }
 
 func (f *Fake) turn(ctx context.Context, prompt string) {
 	runID := f.nextID("r")
 	f.emit(TurnStarted{RunID: runID, At: f.now()})
+	f.goalTurn()
 	for {
 		outcome, ok := f.scenario(ctx, prompt)
 		if !ok || ctx.Err() != nil {

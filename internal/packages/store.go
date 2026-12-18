@@ -118,6 +118,9 @@ func (s Store) Find(name string) (*Package, error) {
 }
 
 func (s Store) change(ctx context.Context, do func(*registry) error) error {
+	if err := os.MkdirAll(filepath.Dir(s.path()), 0o700); err != nil {
+		return err
+	}
 	done, err := config.Lock(ctx, s.path()+".lock")
 	if err != nil {
 		return err

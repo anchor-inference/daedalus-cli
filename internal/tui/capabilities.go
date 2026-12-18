@@ -22,6 +22,8 @@ type Everything interface {
 	AgentLister
 	HookLister
 	MemoryLister
+	MemoryKeeper
+	SecretKeeper
 	RuleKeeper
 	PlanReviewer
 	SessionKeeper
@@ -30,6 +32,7 @@ type Everything interface {
 	SkillKeeper
 	Extender
 	Suggester
+	GoalKeeper
 }
 
 // Doctor answers /doctor: whether what a conversation needs is there, each part with what is wrong.
