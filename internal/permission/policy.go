@@ -342,25 +342,17 @@ func (j *judgement) named(kind Kind) *Rule {
 			if j.call.Command == "" {
 				continue
 			}
-			if r.spec == "" || r.matchesText(strings.TrimSpace(j.call.Command)) || anyCommand(*r, j.reach.commands) {
+			if r.spec == "" || r.matchesText(strings.TrimSpace(j.call.Command)) || r.spelled(j.call.Command, j.reach.parsed, j.reach.commands) {
 				return r
 			}
 		default:
-			if j.call.Command == "" && r.names(j.call.Tool) && r.matchesInput(j.call.Tool, j.call.Input) {
+			// `*` is every tool, the shell included.
+			if (j.call.Command == "" || r.re != nil) && r.names(j.call.Tool) && r.matchesInput(j.call.Tool, j.call.Input) {
 				return r
 			}
 		}
 	}
 	return nil
-}
-
-func anyCommand(r Rule, commands []guard.Command) bool {
-	for _, c := range commands {
-		if len(c.Words) > 0 && !c.Data && r.matchesCommand(c) || anyCommand(r, c.Inner) {
-			return true
-		}
-	}
-	return false
 }
 
 // anyPath holds the rule against each path as it was named and as it really is, so that a link is no
@@ -473,7 +465,7 @@ func (j *judgement) commandAllowed(rules []Rule, covered func(string, string) bo
 		for _, c := range commands {
 			switch {
 			case len(c.Words) == 0 || c.Data:
-			case slices.ContainsFunc(bash, func(r Rule) bool { return r.matchesCommand(c) }):
+			case slices.ContainsFunc(bash, func(r Rule) bool { return r.allows(c) }):
 				ruled = true
 			case len(c.Inner) > 0:
 				if !all(c.Inner) {
@@ -578,7 +570,7 @@ func (j *judgement) rememberCommand() []Rule {
 			return nil
 		}
 		r, ok := Parse(KindAllow, text, ScopeLocal, j.cwd)
-		if !ok || !r.matchesCommand(c) {
+		if !ok || !r.allows(c) {
 			return nil
 		}
 		if !slices.ContainsFunc(rules, func(o Rule) bool { return o.Text == r.Text }) {

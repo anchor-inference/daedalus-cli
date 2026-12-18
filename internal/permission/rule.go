@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/anchor-inference/daedalus-cli/internal/glob"
@@ -249,12 +250,12 @@ var quietVariables = map[string]bool{
 	"TZ": true, "DEBUG": true, "PYTHONUNBUFFERED": true, "PYTHONDONTWRITEBYTECODE": true, "TERM": true, "COLUMNS": true,
 }
 
-// forms are the texts a rule may name a command by: as written, and without the wrappers that run
-// the rest as it is. `npx` and `docker exec` are programs of their own and stay.
-func forms(c guard.Command, kind Kind) []string {
+// forms are the texts an allow rule may name a command by: as written, and without the wrappers that
+// run the rest as it is. `npx` and `docker exec` are programs of their own and stay.
+func forms(c guard.Command) []string {
 	for _, a := range c.Assignments {
 		name, _, _ := strings.Cut(a, "=")
-		if kind == KindAllow && !quietVariables[name] {
+		if !quietVariables[name] {
 			return []string{strings.Join(append(append([]string{}, c.Assignments...), c.Text), " ")}
 		}
 	}
@@ -284,23 +285,12 @@ func forms(c guard.Command, kind Kind) []string {
 		words, raw = words[n:], raw[n:]
 		out = append(out, strings.Join(raw, " "))
 	}
-	if base := guard.ProgramName(words[0]); kind != KindAllow && base != words[0] {
-		// /bin/rm is rm to a rule that forbids it. To one that allows, ./rm is not.
-		out = append(out, strings.Join(append([]string{base}, raw[1:]...), " "))
-	}
 	return out
 }
 
-func (r Rule) matchesCommand(c guard.Command) bool {
-	if r.spec == "" {
-		return true
-	}
-	for _, f := range forms(c, r.Kind) {
-		if r.matchesText(f) {
-			return true
-		}
-	}
-	return false
+// allows reports that an allow rule covers a command.
+func (r Rule) allows(c guard.Command) bool {
+	return r.spec == "" || slices.ContainsFunc(forms(c), r.matchesText)
 }
 
 // secret is a text that looks as if it held one: such a command is not written into a settings file.
@@ -330,7 +320,7 @@ func suggestion(c guard.Command) string {
 			return ""
 		}
 	}
-	all := forms(c, KindAllow)
+	all := forms(c)
 	words := strings.Fields(all[len(all)-1])
 	if len(words) == 0 || words[0] == "sudo" || words[0] == "su" || words[0] == "doas" || words[0] == "eval" {
 		return ""

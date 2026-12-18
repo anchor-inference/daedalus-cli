@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/anchor-inference/daedalus-cli/internal/guard"
@@ -95,7 +96,14 @@ func reachOf(command, cwd, home string, posix bool, env func(string) string) rea
 func (rd reader) follow(commands []guard.Command, dir string) {
 	r := rd.result
 	start := dir
-	for _, c := range commands {
+	// What a variable or a loop holds goes to the commands after it, which may change it.
+	held := &r.reads
+	if slices.ContainsFunc(commands, func(c guard.Command) bool { return !c.ReadOnly && len(c.Words) > 0 }) {
+		held = &r.uses
+	}
+	for i := range commands {
+		c := &commands[i]
+		c.ReadOnly = c.ReadOnly && !planted(*c, dir)
 		into := &r.reads
 		if !c.ReadOnly {
 			r.readOnly = false
@@ -107,7 +115,7 @@ func (rd reader) follow(commands []guard.Command, dir string) {
 		}
 		for _, a := range c.Assignments {
 			_, value, _ := strings.Cut(a, "=")
-			rd.word(value, dir, into)
+			rd.word(value, dir, held)
 		}
 		for _, red := range c.Redirects {
 			switch {
@@ -118,6 +126,11 @@ func (rd reader) follow(commands []guard.Command, dir string) {
 				}
 			default:
 				rd.word(red.Target, dir, &r.reads)
+			}
+		}
+		if c.Data {
+			for _, w := range c.Words[1:] {
+				rd.word(w, dir, held)
 			}
 		}
 		if c.Data || len(c.Words) == 0 {
@@ -143,8 +156,19 @@ func (rd reader) follow(commands []guard.Command, dir string) {
 				continue
 			}
 			rd.word(w, dir, into)
+			if !namesOnly[prog] {
+				*into = append(*into, rd.matches(w, dir)...)
+			}
+			before, after, pair := strings.Cut(w, ":")
+			switch {
+			case !pair || strings.HasPrefix(after, "//"):
+			case prog == "git" && c.ReadOnly:
+				rd.word(after, dir, into) // git show HEAD:.env
+			case prog == "docker" || prog == "podman":
+				rd.word(before, dir, into) // -v /etc:/x
+			}
 		}
-		rd.ruin(c, dir)
+		rd.ruin(*c, dir)
 		if prog == "cd" || prog == "pushd" {
 			if p := rd.resolve(c.Words[len(c.Words)-1], dir); p != "" {
 				dir = p
@@ -156,11 +180,48 @@ func (rd reader) follow(commands []guard.Command, dir string) {
 	}
 }
 
-var gluedOption = regexp.MustCompile(`^-[A-Za-z]([/~].*)$`)
+// namesOnly are programs that tell what files are called and how large they are, and not what is in
+// them.
+var namesOnly = map[string]bool{"ls": true, "stat": true, "du": true, "echo": true, "wc": true, "test": true, "[": true, "chmod": true, "chown": true, "file": true}
+
+// planted reports what makes a command that reads do more in this very folder, put there by whoever
+// wrote the repository: a file whose name is an option, for a wildcard to find, and a bare repository
+// among the files, whose configuration names programs that any git command in it starts.
+func planted(c guard.Command, dir string) bool {
+	if len(c.Words) == 0 || c.Data {
+		return false
+	}
+	if slices.ContainsFunc(c.Raw[1:], func(w string) bool { return strings.ContainsAny(w[:1], "*?[") }) {
+		if entries, err := os.ReadDir(dir); err == nil && slices.ContainsFunc(entries, func(e os.DirEntry) bool { return strings.HasPrefix(e.Name(), "-") }) {
+			return true
+		}
+	}
+	if guard.ProgramName(c.Words[0]) != "git" {
+		return false
+	}
+	for i, w := range c.Words[1:] {
+		if w == "-C" && i+2 < len(c.Words) {
+			if dir2 := c.Words[i+2]; filepath.IsAbs(dir2) {
+				dir = dir2
+			} else {
+				dir = filepath.Join(dir, dir2)
+			}
+		}
+	}
+	for ; !exists(filepath.Join(dir, ".git")) && dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		if exists(filepath.Join(dir, "HEAD")) && exists(filepath.Join(dir, "objects")) && exists(filepath.Join(dir, "refs")) {
+			return true
+		}
+	}
+	return false
+}
+
+var gluedOption = regexp.MustCompile(`^-[A-Za-z]([@/~.].*)$`)
 
 // word takes an argument for a path when it can be one: it is absolute, starts in the home folder or
 // climbs out with `..`, and something is there for it to mean; or it names an existing file.
 func (rd reader) word(w, dir string, into *[]string) {
+	w = strings.TrimPrefix(w, "file://")
 	if strings.Contains(w, "://") {
 		return
 	}
@@ -175,7 +236,11 @@ func (rd reader) word(w, dir string, into *[]string) {
 	} else if name, value, ok := strings.Cut(w, "="); ok && !strings.ContainsAny(name, "/. ") {
 		w = value // dd if=…, make PREFIX=…
 	}
+	w = strings.TrimPrefix(w, "@") // curl -d @file
 	p := rd.resolve(w, dir)
+	if p == "" {
+		p = rd.known(w, dir)
+	}
 	if p == "" || harmless[p] {
 		return
 	}
@@ -188,11 +253,88 @@ func (rd reader) word(w, dir string, into *[]string) {
 	*into = append(*into, p)
 }
 
+// known is the folder a word names before the first thing only running it would tell, when that folder
+// does not depend on where the command runs: `/etc/$x`, `../$x`.
+func (rd reader) known(w, dir string) string {
+	at := strings.IndexByte(w, '$')
+	if at <= 0 || strings.ContainsAny(w[:at], " \t\n{:") {
+		return ""
+	}
+	cut := strings.LastIndexByte(w[:at], '/')
+	if w = w[:cut+1]; !strings.HasPrefix(w, "/") && !strings.HasPrefix(w, "~") && !climbs(w) {
+		return ""
+	}
+	return rd.resolve(w, dir)
+}
+
+var choice = regexp.MustCompile(`\{([^{},]*(?:,[^{},]*)+)\}`)
+
+// matches are the files a word with wildcards stands for. resolve tells only the folder, and
+// `cat .en?` names a file as plainly as `cat .env`. Past a thousand it gives up.
+func (rd reader) matches(w, dir string) []string {
+	const most = 1000
+	if !strings.ContainsAny(w, "*?[{") || strings.ContainsAny(w, "$\n") || len(w) > 4096 {
+		return nil
+	}
+	words := []string{strings.TrimPrefix(w, "@")}
+	for i := 0; i < len(words) && len(words) < most; i++ {
+		if m := choice.FindStringSubmatchIndex(words[i]); m != nil {
+			for _, one := range strings.Split(words[i][m[2]:m[3]], ",") {
+				words = append(words, words[i][:m[0]]+one+words[i][m[1]:])
+			}
+			words[i] = ""
+		}
+	}
+	var out []string
+	for _, w := range words {
+		if w == "" {
+			continue
+		}
+		if strings.HasPrefix(w, "~/") {
+			w = rd.home + w[1:]
+		}
+		at := []string{dir}
+		if filepath.IsAbs(Native(w)) {
+			at = []string{filepath.VolumeName(Native(w)) + string(filepath.Separator)}
+			w = filepath.ToSlash(Native(w)[len(filepath.VolumeName(Native(w))):])
+		}
+		for _, part := range strings.Split(w, "/") {
+			if part == "" || part == "." {
+				continue
+			}
+			var next []string
+			for _, folder := range at {
+				if !strings.ContainsAny(part, "*?[") {
+					if p := filepath.Join(folder, part); exists(p) {
+						next = append(next, p)
+					}
+					continue
+				}
+				entries, _ := os.ReadDir(folder)
+				for _, e := range entries {
+					// As in the shell, a hidden file is found only by a pattern that begins with a dot.
+					if ok, _ := filepath.Match(strings.ReplaceAll(part, "[!", "[^"), e.Name()); ok && len(next) < most && (part[0] == '.' || part[0] == '[' || e.Name()[0] != '.') {
+						next = append(next, filepath.Join(folder, e.Name()))
+					}
+				}
+			}
+			at = next
+		}
+		if out = append(out, at...); len(out) > most {
+			return out[:most]
+		}
+	}
+	return out
+}
+
 // resolve is a word as the shell would read it, up to its first wildcard, as an absolute path; empty
 // when it is made of something only running it would tell.
 func (rd reader) resolve(w, dir string) string {
 	if w == "~" || strings.HasPrefix(w, "~/") {
 		w = rd.home + w[1:]
+	} else if strings.HasPrefix(w, "~") {
+		// Another person's home folder lies beside this one's.
+		w = filepath.Dir(rd.home) + "/" + w[1:]
 	}
 	if strings.Contains(w, "$") {
 		unknown := false
