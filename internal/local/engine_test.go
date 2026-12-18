@@ -422,8 +422,7 @@ func TestPlanIsApproved(t *testing.T) {
 func TestBackgroundJobIsTold(t *testing.T) {
 	o := home(t)
 	p, _ := start(t, o, m{"replies": m{"main": []m{
-		says("", call("Bash", m{"command": "read line; echo got $line", "run_in_background": true})),
-		says("", call("Bash", m{"command": "sleep 0.5; echo end", "run_in_background": true})),
+		says("", call("Bash", m{"command": "read line; sleep 0.5; echo end $line", "run_in_background": true})),
 		says("Started."),
 		{"text": "It ended.", "expect": "echo end"},
 	}}}, tui.StartRequest{Prompt: "go"})
@@ -699,7 +698,7 @@ func TestAnAgentThatPlansChangesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.ended()
-	if got := []string{p.read("planned.txt"), p.read("asked.txt"), p.read("bold.txt")}; !strings.Contains(got[0], "no such file") || got[1] != "x\n" || got[2] != "x\n" {
+	if got := []string{p.read("planned.txt"), p.read("asked.txt"), p.read("bold.txt")}; !strings.HasPrefix(got[0], "(open ") || got[1] != "x\n" || got[2] != "x\n" {
 		t.Fatalf("%q", got)
 	}
 	all := strings.Join(p.requests(), "\n")

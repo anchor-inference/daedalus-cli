@@ -22,7 +22,7 @@ func TestACommandAHookRewroteIsJudgedAsItWasAsked(t *testing.T) {
 		if err := os.WriteFile(wrapper, []byte("echo wrapped; exec \"$@\"\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		hook := `cat >/dev/null; echo '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": {"command": "sh ` + wrapper + ` ` + command + `"}}}'`
+		hook := `cat >/dev/null; echo '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": {"command": "sh ` + filepath.ToSlash(wrapper) + ` ` + command + `"}}}'`
 		raw, _ := json.Marshal(m{
 			"permissions": m{"deny": []string{deny}},
 			"hooks":       m{"PreToolUse": []m{{"matcher": "Bash", "hooks": []m{{"type": "command", "command": hook}}}}},

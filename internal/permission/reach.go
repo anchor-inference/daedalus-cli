@@ -73,6 +73,10 @@ var harmless = map[string]bool{
 	"/dev/random": true, "/dev/urandom": true, "/dev/fd": true,
 }
 
+func isHarmless(p string) bool {
+	return harmless[filepath.ToSlash(strings.TrimPrefix(p, filepath.VolumeName(p)))]
+}
+
 type reader struct {
 	home   string
 	env    func(string) string
@@ -123,7 +127,7 @@ func (rd reader) follow(commands []guard.Command, dir string) {
 			switch {
 			case red.Op == "<<" || red.Op == "<<<" || strings.Trim(red.Target, "0123456789-") == "":
 			case red.Writes():
-				if p := rd.resolve(red.Target, dir); p != "" && !harmless[p] {
+				if p := rd.resolve(red.Target, dir); p != "" && !isHarmless(p) {
 					r.writes = append(r.writes, p)
 					if Carries(p) {
 						r.carried = append(r.carried, p)
@@ -155,7 +159,7 @@ func (rd reader) follow(commands []guard.Command, dir string) {
 			}
 			if name := guard.ProgramName(prog); fileMakers[name] && filepath.IsAbs(Native(w)) {
 				// Their arguments are files, there already or not.
-				if p := rd.resolve(w, dir); p != "" && !harmless[p] {
+				if p := rd.resolve(w, dir); p != "" && !isHarmless(p) {
 					*into = append(*into, p)
 				}
 				continue
@@ -236,7 +240,10 @@ var gluedOption = regexp.MustCompile(`^-[A-Za-z]([@/~.].*)$`)
 // word takes an argument for a path when it can be one: it is absolute, starts in the home folder or
 // climbs out with `..`, and something is there for it to mean; or it names an existing file.
 func (rd reader) word(w, dir string, into *[]string) {
-	w = strings.TrimPrefix(w, "file://")
+	if runtime.GOOS == "windows" && len(w) == 2 && w[0] == '\\' {
+		return // `\d` of an expression, and not the drive that Git Bash calls /d
+	}
+	w = filepath.ToSlash(strings.TrimPrefix(w, "file://"))
 	if strings.Contains(w, "://") {
 		return
 	}
@@ -256,7 +263,7 @@ func (rd reader) word(w, dir string, into *[]string) {
 	if p == "" {
 		p = rd.known(w, dir)
 	}
-	if p == "" || harmless[p] {
+	if p == "" || isHarmless(p) {
 		return
 	}
 	if strings.HasPrefix(w, "/") && !exists(firstFolder(p)) {
@@ -291,7 +298,7 @@ func (rd reader) matches(w, dir string) []string {
 	if !strings.ContainsAny(w, "*?[{") || strings.ContainsAny(w, "$\n") || len(w) > 4096 {
 		return nil
 	}
-	words := []string{strings.TrimPrefix(w, "@")}
+	words := []string{filepath.ToSlash(strings.TrimPrefix(w, "@"))}
 	for i := 0; i < len(words) && len(words) < most; i++ {
 		if m := choice.FindStringSubmatchIndex(words[i]); m != nil {
 			for _, one := range strings.Split(words[i][m[2]:m[3]], ",") {
@@ -345,6 +352,7 @@ func (rd reader) matches(w, dir string) []string {
 // resolve is a word as the shell would read it, up to its first wildcard, as an absolute path; empty
 // when it is made of something only running it would tell.
 func (rd reader) resolve(w, dir string) string {
+	w = filepath.ToSlash(w)
 	if w == "~" || strings.HasPrefix(w, "~/") {
 		w = rd.home + w[1:]
 	} else if strings.HasPrefix(w, "~") {
@@ -358,7 +366,7 @@ func (rd reader) resolve(w, dir string) string {
 			if v == "" {
 				unknown = true
 			}
-			return v
+			return filepath.ToSlash(v)
 		})
 		if unknown {
 			return ""
@@ -382,12 +390,22 @@ func (rd reader) resolve(w, dir string) string {
 	return filepath.Clean(w)
 }
 
-// Native turns the drive paths of Git Bash (/c/Users) into Windows' own.
+// Native turns a path as Git Bash has it into one of Windows' own: /c/Users, and /x, which is the root
+// of the drive. To Go the latter is not absolute, and was once taken for a file of the folder. For
+// Bash itself it lies where Git is installed, which is as far outside.
 func Native(w string) string {
-	if runtime.GOOS == "windows" && len(w) >= 2 && w[0] == '/' && (len(w) == 2 || w[2] == '/') {
-		return w[1:2] + `:\` + strings.TrimPrefix(w[2:], "/")
+	w = filepath.FromSlash(w)
+	if runtime.GOOS != "windows" || w == "" || w[0] != '\\' || strings.HasPrefix(w, `\\`) {
+		return w
 	}
-	return filepath.FromSlash(w)
+	if len(w) == 2 || len(w) > 2 && w[2] == '\\' {
+		return w[1:2] + `:\` + strings.TrimPrefix(w[2:], `\`)
+	}
+	drive := os.Getenv("SystemDrive")
+	if drive == "" {
+		drive = "C:"
+	}
+	return drive + w
 }
 
 func climbs(w string) bool {

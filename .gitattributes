@@ -1,7 +1,4 @@
-# Golden frames and recorded wire messages are compared with what the code produces, line for line.
-# git on a Windows runner converts text to CRLF by default, which made every frame differ there.
-**/testdata/** text eol=lf
-
-# The install and packing scripts keep LF in every checkout, or sh reads a stray carriage return at
-# the end of every line.
-*.sh text eol=lf
+# LF in every checkout. git on Windows converts text to CRLF by default: golden frames and recorded
+# messages then differ from what the code produces, and sh reads a stray carriage return at the end of
+# every line of a script.
+* text=auto eol=lf

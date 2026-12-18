@@ -11,6 +11,8 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use futures::StreamExt as _;
+use futures::stream::FuturesUnordered;
 use protocore::ports::PortError;
 use protocore::ports::llm::LlmProvider;
 use protocore_openai::failures::error_for_response;
@@ -644,7 +646,9 @@ impl Catalogue {
     }
 
     /// Asks the providers that list their own models, unless their list is less than a day old;
-    /// local servers every time. One that does not answer keeps the list it had.
+    /// local servers every time. One that does not answer keeps the list it had. Each list counts from
+    /// the moment it is here: whoever waits for this gives up before a slow one, and Windows takes
+    /// seconds to say that no server listens at an address of this machine.
     ///
     /// Nothing waits for this: call it at the start and when somebody opens the list of models.
     pub async fn refresh(&self) {
@@ -669,7 +673,11 @@ impl Catalogue {
             };
             Some((provider, asker.models().await))
         });
-        for (provider, answer) in futures::future::join_all(asked).await.into_iter().flatten() {
+        let mut asked: FuturesUnordered<_> = asked.collect();
+        while let Some(answered) = asked.next().await {
+            let Some((provider, answer)) = answered else {
+                continue;
+            };
             match answer {
                 Ok(models) => {
                     if provider.definition.local.is_none() {

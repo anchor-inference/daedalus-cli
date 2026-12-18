@@ -205,6 +205,30 @@ async fn a_router_is_asked_once_a_day() {
 }
 
 #[tokio::test]
+async fn a_server_that_is_slow_to_answer_keeps_no_other_list_back() {
+    let quick = MockServer::start().await;
+    lists(&quick, "/models", json!({"data": [{"id": "small-one"}]})).await;
+    let slow = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(30)))
+        .mount(&slow)
+        .await;
+    let folder = tempfile::tempdir().unwrap();
+    let configuration = json!({
+        "quick": {"base_url": quick.uri(), "list_models": true, "api_key_env": "OPENAI_API_KEY"},
+        "slow": {"base_url": slow.uri(), "list_models": true, "api_key_env": "OPENAI_API_KEY"},
+    });
+    let catalogue = built(configuration, &["OPENAI_API_KEY"], folder.path());
+    let patience = std::time::Duration::from_secs(1);
+    assert!(
+        tokio::time::timeout(patience, catalogue.refresh())
+            .await
+            .is_err()
+    );
+    assert!(catalogue.model("quick/small-one").is_some());
+}
+
+#[tokio::test]
 async fn anthropic_lists_what_the_snapshot_does_not_know() {
     let server = MockServer::start().await;
     let yes = json!({"supported": true});
