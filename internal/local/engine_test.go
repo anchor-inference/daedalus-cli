@@ -36,6 +36,8 @@ type person struct {
 	events []tui.Event
 	record string
 	opt    Options
+	// patience is how long something may take to come, when it is not the usual half a minute.
+	patience time.Duration
 }
 
 // home is a machine of its own for one test: a project, settings, data.
@@ -100,7 +102,7 @@ func (p *person) ctx() context.Context {
 // until reads events up to one that fits.
 func until[T tui.Event](p *person, fits func(T) bool) T {
 	p.t.Helper()
-	timeout := time.After(30 * time.Second)
+	timeout := time.After(max(p.patience, 30*time.Second))
 	for {
 		select {
 		case e, ok := <-p.Events():
