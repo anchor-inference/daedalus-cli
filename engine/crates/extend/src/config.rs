@@ -4,11 +4,12 @@
 //! 2. `<config_dir>/config.json`
 //! 3. `.claude/settings.json`, 4. `.claude/settings.local.json`
 //! 5. `.daedalus/settings.json`, 6. `.daedalus/settings.local.json`
+//! 7. what the person gave on the command line
 //!
 //! The project's four count only when the folder is trusted. Ours lie over Claude Code's and never
 //! in place of them: the client creates `.daedalus/settings.local.json` the first time somebody says
 //! "don't ask again", and the hooks and rules the project already had must not vanish with that.
-//! `"read_claude_settings": false` in `config.json` turns 1, 3 and 4 off.
+//! `"read_claude_settings": false` in `config.json` or on the command line turns 1, 3 and 4 off.
 //!
 //! How one layer lies over another:
 //!
@@ -40,6 +41,8 @@ pub struct Config {
     pub model: Option<String>,
     pub small_model: Option<String>,
     pub effort: Option<String>,
+    /// Ask once, before a turn ends, for a check of files changed and not tried since.
+    pub finish_check: Option<bool>,
     /// For hooks, MCP servers and the commands the client runs.
     pub env: BTreeMap<String, String>,
     pub permissions: Permissions,
@@ -93,19 +96,18 @@ pub(crate) fn load(roots: &Roots, trusted: bool) -> Loaded {
         Scope::User,
         &mut notices,
     );
-    let switch = own
-        .as_ref()
-        .and_then(|layer| layer.fields.get("read_claude_settings"));
+    let given = Layer::given(&roots.command_line.settings);
+    let switch = [&given, &own]
+        .into_iter()
+        .flatten()
+        .find_map(|layer| Some((layer, layer.fields.get("read_claude_settings")?)));
     let claude = match switch {
-        None | Some(Value::Null) => true,
-        Some(Value::Bool(read)) => *read,
-        Some(_) => {
-            let path = roots.config_dir.join("config.json");
-            let line = own
-                .as_ref()
-                .and_then(|it| line_of(&it.text, &["read_claude_settings"]));
+        None | Some((_, Value::Null)) => true,
+        Some((_, Value::Bool(read))) => *read,
+        Some((layer, _)) => {
+            let line = line_of(&layer.text, &["read_claude_settings"]);
             let message = "`read_claude_settings` must be true or false: not used";
-            notices.push(Notice::new(&path, line, message));
+            notices.push(Notice::new(&layer.path, line, message));
             true
         }
     };
@@ -169,10 +171,25 @@ pub(crate) fn load(roots: &Roots, trusted: bool) -> Loaded {
         );
     }
     servers.extend(project_servers.unwrap_or_default());
+    if let Some(layer) = given {
+        layer.apply(
+            &mut config,
+            &mut servers,
+            &mut disabled,
+            &mut without_hooks,
+            &mut notices,
+        );
+    }
     for name in disabled {
         if let Some(server) = servers.get_mut(&name) {
             server.enabled = false;
         }
+    }
+    // After that, because naming a server for this run is asking for it.
+    let asked_for = &roots.command_line.mcp_servers;
+    if !asked_for.is_empty() {
+        let path = Path::new("--mcp-config");
+        servers.extend(listed(asked_for, path, Scope::User, &mut notices));
     }
     if without_hooks {
         config.hooks = HookTable::default();
@@ -237,18 +254,21 @@ impl Layer {
             notices.push(Notice::new(path, Some(1), "is not a JSON object: not used"));
             return None;
         };
-        let fields = read
-            .into_iter()
-            .map(|(key, value)| {
-                let ours = SPELLINGS.iter().find(|(theirs, _)| *theirs == key);
-                (ours.map_or(key, |(_, ours)| (*ours).to_owned()), value)
-            })
-            .collect();
         Some(Self {
             path: path.to_owned(),
             text,
-            fields,
+            fields: spelled(read),
             scope,
+        })
+    }
+
+    /// The settings of the command line; they have no lines to point at.
+    fn given(settings: &Map<String, Value>) -> Option<Self> {
+        (!settings.is_empty()).then(|| Self {
+            path: PathBuf::from("--settings"),
+            text: String::new(),
+            fields: spelled(settings.clone()),
+            scope: Scope::User,
         })
     }
 
@@ -269,6 +289,11 @@ impl Layer {
                 "model" => text(value, &mut config.model, &["model"], &mut wrong),
                 "small_model" => text(value, &mut config.small_model, &["small_model"], &mut wrong),
                 "effort" => text(value, &mut config.effort, &["effort"], &mut wrong),
+                "finish_check" => match value {
+                    Value::Null => config.finish_check = None,
+                    Value::Bool(check) => config.finish_check = Some(*check),
+                    _ => wrong(&["finish_check"], "must be true or false"),
+                },
                 "disable_all_hooks" => match value.as_bool() {
                     Some(value) => *without_hooks = value,
                     None => wrong(&["disable_all_hooks"], "must be true or false"),
@@ -342,6 +367,17 @@ impl Layer {
             }
         }
     }
+}
+
+fn spelled(fields: Map<String, Value>) -> Map<String, Value> {
+    let ours = |key: String| {
+        let known = SPELLINGS.iter().find(|(theirs, _)| *theirs == key);
+        known.map_or(key, |(_, ours)| (*ours).to_owned())
+    };
+    fields
+        .into_iter()
+        .map(|(key, value)| (ours(key), value))
+        .collect()
 }
 
 type Wrong<'a> = dyn FnMut(&[&str], &str) + 'a;
@@ -432,21 +468,32 @@ fn checked_in(folders: &[PathBuf], notices: &mut Vec<Notice>) -> BTreeMap<String
         let Some((_, value)) = read_json(&path, notices) else {
             continue;
         };
-        match value.get("mcpServers").and_then(Value::as_object) {
-            Some(entries) => {
-                for (name, entry) in entries {
-                    let server = ServerConfig::read(name, entry, Scope::Project);
-                    servers.insert(name.clone(), server);
-                }
-            }
-            None => notices.push(Notice::new(
-                &path,
-                None,
-                "has no `mcpServers` object: not used",
-            )),
-        }
+        let nothing = Map::new();
+        let file = value.as_object().unwrap_or(&nothing);
+        servers.extend(listed(file, &path, Scope::Project, notices));
     }
     servers
+}
+
+/// The servers an object in the shape of `.mcp.json` names.
+fn listed(
+    file: &Map<String, Value>,
+    path: &Path,
+    scope: Scope,
+    notices: &mut Vec<Notice>,
+) -> BTreeMap<String, ServerConfig> {
+    let Some(entries) = file.get("mcpServers").and_then(Value::as_object) else {
+        notices.push(Notice::new(
+            path,
+            None,
+            "has no `mcpServers` object: not used",
+        ));
+        return BTreeMap::new();
+    };
+    entries
+        .iter()
+        .map(|(name, entry)| (name.clone(), ServerConfig::read(name, entry, scope)))
+        .collect()
 }
 
 /// The servers `claude mcp add` keeps for one folder in `~/.claude.json`. Nothing else of that file
@@ -702,6 +749,47 @@ mod tests {
         let config = load(&folder.roots("repo"), false).config;
         assert_eq!(config.model, None);
         assert!(config.mcp_servers.is_empty());
+    }
+
+    #[test]
+    fn the_command_line_outweighs_every_file_and_needs_no_trust() {
+        let folder = Folder::new();
+        folder.write(
+            "config/config.json",
+            r#"{"model": "a/one", "effort": "low", "env": {"KEY": "file", "OTHER": "1"}}"#,
+        );
+        folder.write(
+            "repo/.daedalus/settings.local.json",
+            r#"{"model": "a/two", "disabled_mcp_servers": ["asked"],
+                "mcp_servers": {"asked": {"command": "project"}, "theirs": {"command": "x"}}}"#,
+        );
+        let mut roots = folder.roots("repo");
+        let given = |value: Value| value.as_object().cloned().unwrap();
+        roots.command_line.settings = given(serde_json::json!({
+            "model": "a/three", "effort": null, "env": {"KEY": "given"}, "web": 5,
+            "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "bell"}]}]},
+        }));
+        roots.command_line.mcp_servers = given(serde_json::json!({"mcpServers": {
+            "asked": {"command": "run", "args": ["${KEY}"]},
+        }}));
+        for trusted in [true, false] {
+            let loaded = load(&roots, trusted);
+            let config = loaded.config;
+            assert_eq!(config.model.as_deref(), Some("a/three"));
+            assert_eq!(config.effort, None);
+            assert_eq!((&*config.env["KEY"], &*config.env["OTHER"]), ("given", "1"));
+            assert_eq!(config.hooks.list()[0].command, "bell");
+            let asked = config.mcp_servers.iter().find(|it| it.name == "asked");
+            let asked = asked.unwrap();
+            assert!(asked.enabled && asked.scope == Scope::User);
+            assert!(
+                matches!(&asked.transport, crate::mcp::Transport::Stdio { command, args, .. }
+                if command == "run" && args[0] == "given")
+            );
+            assert_eq!(config.mcp_servers.len(), 1 + usize::from(trusted));
+            assert_eq!(loaded.notices.len(), 1);
+            assert!(loaded.notices[0].to_string().starts_with("--settings: "));
+        }
     }
 
     #[test]

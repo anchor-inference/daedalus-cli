@@ -1,18 +1,94 @@
 # daedalus-cli
 
-A terminal for a Daedalus server. The agent, its memory, skills and model keys stay on the server; the
-tools of a conversation started here run on this machine, in the folder the client was started in,
-through one outbound connection. The client never listens on a port. `dae` is the same binary under a
-shorter name. The contract with the server is [`docs/contract.md`](docs/contract.md).
+An agent for the terminal. `dae` works in the folder it is started in, with the models you bring: a key
+for Anthropic, OpenAI, OpenRouter or another provider, or a server of models on this machine. It needs
+no account and no server of ours. Two programs do it: `dae-engine` talks to the models and keeps the
+conversations, and `dae` (the same binary as `daedalus-cli`) is its screen and its hands.
 
 ```sh
-daedalus-cli login http://<host>:<port>    # pair: a code and a QR code to approve in the app or Telegram
-cd ~/src/project && dae                    # a conversation whose tools work in this folder
+cd ~/src/project && dae                    # a conversation in this folder
+dae "why does the build fail?"             # the same, with its first message
 dae -p "why does the build fail?"          # one turn, the answer on stdout
-dae -c                                     # continue this folder's latest conversation
-dae resume                                 # pick any conversation to continue here
-dae status | dae sessions | dae doctor | dae logout
+dae -c                                     # go on with this folder's latest conversation
+dae -r                                     # choose one to go on with
+dae login                                  # add a provider of models
+dae sessions | dae mcp | dae config | dae status | dae doctor
 ```
+
+With a [Daedalus server](#with-a-daedalus-server) the agent, its memory and its keys are there, and only
+the tools run here.
+
+## First start
+
+The first time, `dae` asks who provides the model. Providers whose key is already in the environment
+(`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, …) and model servers that answer on this machine (Ollama, LM
+Studio) stand first. A key you type is not shown, is checked with one cheap request and goes into the
+system's keychain, or into a file only you can read where there is none. `dae login <provider>` adds
+another, `dae logout <provider>` forgets one. Other providers are written into the configuration:
+
+```sh
+dae config set providers.work '{"label": "Work", "base_url": "https://models.example.com/v1", "api_key_env": "WORK_KEY"}'
+dae login work
+```
+
+In a folder you have not used before it asks whether you trust the project. Until you do, the project's
+own settings can only narrow what is allowed: its allow rules, hooks, variables and MCP servers are left
+out. `-p` never asks; it goes on without them and says so.
+
+## What it may do
+
+Shift+Tab goes through the modes, `--permission-mode` starts in one, and `permissions.default_mode` in
+the settings makes it yours. A mode changes when you say so, and never what the agent is told or able
+to do, except that plan mode is announced to it.
+
+| Mode | What runs without asking |
+|---|---|
+| `auto` | everything inside the folder, edits and commands alike (the default) |
+| `ask` | reading, and commands that only read |
+| `accept-edits` | reading and changes to files; other commands are asked about |
+| `plan` | reading; everything else is refused until you approve the plan |
+
+In every mode it asks before it reads or changes files outside the folder (`--add-dir` and `/add-dir`
+add another), changes protected files (`.git`, shell profiles, its own settings), reads files that
+usually hold keys, or starts a program that acts on the whole machine. Deny rules always hold.
+`--dangerously-skip-permissions` is the only way to no questions at all; deny rules hold there too.
+
+**This is not a sandbox.** For the file tools the answer is exact. For a shell command it is a reading of
+its text, best effort: a script, a variable or a program's own configuration can reach anywhere without
+saying so. It keeps an honest agent inside the folder and asks at the right moments. It does not hold
+back a hostile one; for that, run `dae` in a container or as another user.
+
+Rules are written as Claude Code writes them: `Bash(npm test *)`, `Read(./.env)`, `Edit(docs/**)`,
+`WebFetch(domain:example.com)`, `mcp__server__tool`. Deny is stronger than ask, ask than allow. A command
+line is judged part by part: `a && b` runs by itself only when both are allowed, and one denied part
+refuses it. "Don't ask again" writes the rule into `.daedalus/settings.local.json`, which is kept out of
+git.
+
+```json
+{"permissions": {"allow": ["Bash(npm test *)"], "ask": ["Bash(git push *)"], "deny": ["Read(./.env)"]}}
+```
+
+## Settings
+
+JSON files, a later one laid over the one before. Single values: the later wins. Permission rules add up.
+
+1. `~/.claude/settings.json`
+2. `config.json` in the configuration folder: yours
+3. `.claude/settings.json`, then `.claude/settings.local.json`, in the project
+4. `.daedalus/settings.json` (shared with the project), then `.daedalus/settings.local.json` (yours)
+5. `--settings` for one run
+
+Claude Code's files are read and never written; `dae config set read_claude_settings false` leaves them
+out. `dae config --help` and `dae mcp --help` change ours.
+
+## Conversations
+
+Each is a file on this machine. Prompts you send while the agent works reach it at its next step. `!`
+runs a command of yours, `@file` attaches a file. Before a tool changes a file, the file is kept as it
+was, so `/rewind` can take back the conversation, the files, or both. A file somebody else has changed
+since is left alone and named. What a shell command changed is not covered: that is what git is for.
+
+If the engine dies, the conversation goes on with your next message.
 
 ## Installing
 
@@ -41,7 +117,21 @@ archive matches `SHA256SUMS`: `install.sh --tag desktop-v0.25.0`, `install.ps1 -
 Desktop releases after the move do not carry the client, and this repository does not publish one of
 its own yet, so the scripts' default, the newest desktop release, finds no archive there and says so.
 
-## Local guards
+## With a Daedalus server
+
+```sh
+dae login http://<host>:<port>             # pair: a code and a QR code to approve in the app or Telegram
+dae --server http://<host>:<port>          # a conversation there, its tools in this folder
+dae --profile work                         # the same, by the profile's name
+dae config set start server                # make the server what a bare `dae` opens
+```
+
+The agent, its memory, skills and model keys stay on the server; the tools of a conversation started here
+run on this machine, in the folder the client was started in, through one outbound connection. The
+client never listens on a port. The contract with the server is [`docs/contract.md`](docs/contract.md).
+`DAEDALUS_SERVER`, `DAEDALUS_PROFILE` and `--token` choose the server too.
+
+### Guards
 
 Shift+Tab cycles the guard the executor enforces on this machine. It is the operator's rule, applied
 before the server's own policy, and the server cannot override it.
@@ -63,37 +153,46 @@ be the home folder or the filesystem's root.
 
 ## Headless mode
 
-`daedalus-cli -p "prompt"` opens a conversation in the current folder, runs one turn and exits. A prompt
-on stdin is read too (`git diff | dae -p "review this"`). `-c` and `-r <session>` continue one instead.
-`--timeout 10m` stops the turn after that long.
+`dae -p "prompt"` opens a conversation in the current folder, runs one turn and exits. A prompt on stdin
+is read too (`git diff | dae -p "review this"`). `-c` and `-r <session>` continue one instead, in a copy
+with `--fork-session`; `--no-session-persistence` keeps nothing. Nobody can be asked, so what would ask is
+refused and the agent is told why: allow what the task needs with `--allowedTools "Bash(npm test *)"`.
+
+`--max-turns`, `--max-cost-usd` and `--timeout 10m` bound the run. The agent knows of the last two, and is
+asked for its answer shortly before one is reached.
+
+`--input-format stream-json` takes one message a line on stdin,
+`{"type":"user","message":{"role":"user","content":"…"}}`, and runs a turn for each.
 
 `--output-format`:
 
 - `text` (default): the final answer on stdout. With `--verbose`, the tool calls on stderr.
 - `json`: one object when the turn ends, of type `result`.
 - `stream-json`: one object per line as things happen: `init`, `text` (a piece of the answer),
-  `tool_use`, `tool_result`, `permission`, `question`, `notice`, `connection`, `device` (the turn
-  waiting for a device to reconnect, and resuming), with `--verbose` also `thinking` and `tool_output`
-  (a running command's output), and last a `result`.
+  `tool_use`, `tool_result`, `subagent`, `compaction`, `retry`, `discarded` (a reply, by its `id`, that
+  was cut off and is asked for again), `permission`, `question`, `notice`, `connection`, `device` (the
+  turn waiting for a device to reconnect, and resuming), with `--verbose` also `thinking` and
+  `tool_output` (a running command's output), and last a `result`.
 
 A `result` carries `subtype` (`success`, `error`, `unauthorized`, `unreachable`, `waiting_for_operator`,
-`timeout`, `interrupted`), `is_error`, `result` (the answer), `session_id`, `run_id`, `exit_code`,
-`duration_ms`, `tool_calls` and, on failure, `error`.
+`timeout`, `limit`, `interrupted`, `usage`), `is_error`, `result` (the answer), `session_id`, `run_id`,
+`exit_code`, `duration_ms`, `tool_calls` and, on failure, `error`. On this machine also `num_turns` (model
+requests), `total_cost_usd` (left out when a price is not known), `usage` and `permission_denials`.
 
 ### Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | the turn completed |
-| 1 | the turn failed, or another error |
-| 2 | the command line does not parse |
-| 3 | not paired, or the server refused the device's token: run `daedalus-cli login` |
-| 4 | the server could not be reached |
-| 5 | the turn waits for the operator (an approval or a question); the session stays open in the app |
+| 1 | the turn failed or reached a limit, or another error |
+| 2 | the command line does not parse, or names what is not there |
+| 3 | no key or a refused one, or a server that does not know this device: run `dae login` |
+| 4 | the provider or the server could not be reached |
+| 5 | on a server, the turn waits for the operator (an approval or a question); the session stays open in the app |
 | 124 | `--timeout` ran out; the turn was stopped |
 | 130 | interrupted (Ctrl+C, or a stop from elsewhere) |
 
-## Disconnects
+## Disconnects from a server
 
 If the connection drops mid-turn, the turn pauses on the server and the client reconnects on its own
 (1 s doubling to 30 s). A call that was running when the link dropped keeps running here and is never
@@ -113,15 +212,20 @@ before trying again.
 
 | | |
 |---|---|
-| configuration | `config.json` in the user configuration folder's `daedalus-cli/` (`DAEDALUS_CLI_CONFIG_DIR` moves it): one profile per server |
-| token | the OS keychain (Secret Service through `secret-tool`, the macOS keychain), else `credentials.json` beside the configuration, mode 0600; `DAEDALUS_CLI_CREDENTIAL_STORE=file|keychain|auto` |
+| configuration | `config.json` in the user configuration folder's `daedalus-cli/` (`DAEDALUS_CLI_CONFIG_DIR` moves it) |
+| conversations, kept files, full outputs | `~/.local/share/daedalus-cli` on Linux, the application support folder on macOS, `%LOCALAPPDATA%\daedalus-cli` on Windows; `DAEDALUS_CLI_DATA_DIR` moves it |
+| `DAE_ENGINE` | the engine to start instead of the `dae-engine` beside `dae` |
+| keys, token | the OS keychain (Secret Service through `secret-tool`, the macOS keychain), else `credentials.json` beside the configuration, mode 0600; `DAEDALUS_CLI_CREDENTIAL_STORE=file|keychain|auto` |
 | `DAEDALUS_SERVER`, `DAEDALUS_PROFILE` | override the profile's server, choose the profile |
 | `DAEDALUS_TOKEN`, `--token` | a token for this run only (the server's API token works for scripts but cannot run tools here) |
 | `DAEDALUS_CLI_LOG` | a file to write a debug log to |
 
 ## Building
 
+The engine is Rust, in `engine/`; the client looks for it beside itself, or where `DAE_ENGINE` says.
+
 ```sh
+(cd engine && cargo build --release -p dae-engine)   # then put target/release/dae-engine beside dae
 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=0.1.0" -o daedalus-cli ./cmd/daedalus-cli
 scripts/install.sh --from-source            # build and install daedalus-cli and dae into ~/.local/bin
 scripts/install.ps1 -Binary .\daedalus-cli.exe  # Windows: install, with dae.exe as a hard link

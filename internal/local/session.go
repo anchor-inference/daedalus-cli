@@ -9,13 +9,16 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/anchor-inference/daedalus-cli/internal/auth"
 	"github.com/anchor-inference/daedalus-cli/internal/config"
 	"github.com/anchor-inference/daedalus-cli/internal/engine"
 	"github.com/anchor-inference/daedalus-cli/internal/hands"
 	"github.com/anchor-inference/daedalus-cli/internal/permission"
+	"github.com/anchor-inference/daedalus-cli/internal/settings"
 	"github.com/anchor-inference/daedalus-cli/internal/tui"
 )
 
@@ -49,6 +52,12 @@ func (b *Backend) Start(ctx context.Context, r tui.StartRequest) (tui.Session, e
 	}
 	if before != "" && live && before != opened.Session.ID {
 		_ = b.closeSession(ctx, before)
+	}
+	if b.opt.Title != "" && before == "" {
+		if err := b.RenameSession(ctx, opened.Session.ID, b.opt.Title); err != nil {
+			return tui.Session{}, err
+		}
+		opened.Session.Title = b.opt.Title
 	}
 	s := b.snapshotOf(opened)
 	if r.Prompt != "" {
@@ -101,6 +110,15 @@ func globEscape(s string) string { return globMeta.ReplaceAllString(s, "[$0]") }
 
 // Sessions are those of this folder, newest first.
 func (b *Backend) Sessions(ctx context.Context, limit int) ([]tui.SessionSummary, error) {
+	return b.sessions(ctx, map[string]any{"cwd": b.opt.Cwd, "limit": limit})
+}
+
+// AllSessions are those of every folder.
+func (b *Backend) AllSessions(ctx context.Context, limit int) ([]tui.SessionSummary, error) {
+	return b.sessions(ctx, map[string]any{"limit": limit})
+}
+
+func (b *Backend) sessions(ctx context.Context, asked map[string]any) ([]tui.SessionSummary, error) {
 	p, err := b.engine(ctx)
 	if err != nil {
 		return nil, err
@@ -108,7 +126,7 @@ func (b *Backend) Sessions(ctx context.Context, limit int) ([]tui.SessionSummary
 	var found struct {
 		Sessions []engine.SessionRow `json:"sessions"`
 	}
-	if err := p.Call(ctx, "session.list", map[string]any{"cwd": b.opt.Cwd, "limit": limit}, &found); err != nil {
+	if err := p.Call(ctx, "session.list", asked, &found); err != nil {
 		return nil, err
 	}
 	current := b.SessionID()
@@ -325,16 +343,19 @@ func (b *Backend) SetModel(ctx context.Context, model, effort string) error {
 	b.mu.Lock()
 	b.session.Model, b.session.Effort = set.Model, set.Effort
 	b.mu.Unlock()
-	err := b.places.Edit(permission.ScopeUser, func(o *config.Object) error {
-		if err := o.Set("model", set.Model); err != nil || set.Effort == "" {
-			return err
-		}
-		return o.Set("effort", set.Effort)
-	})
+	err := b.KeepModel(set.Model)
+	if err == nil && set.Effort != "" {
+		err = b.places.Edit(permission.ScopeUser, func(o *config.Object) error { return o.Set("effort", set.Effort) })
+	}
 	if err != nil {
 		b.emit(tui.Notice{Level: tui.NoticeWarning, Text: "The model counts for this session; it could not be kept for the next: " + err.Error()})
 	}
 	return nil
+}
+
+// KeepModel makes a model the person's choice for new sessions.
+func (b *Backend) KeepModel(id string) error {
+	return b.places.Edit(permission.ScopeUser, func(o *config.Object) error { return o.Set("model", id) })
 }
 
 func (b *Backend) Compact(ctx context.Context, focus string) error {
@@ -498,7 +519,8 @@ func (b *Backend) Status(_ context.Context) (tui.Status, error) {
 		{Label: "Trusted", Value: map[bool]string{true: "yes", false: "no: the project's settings only narrow what is allowed"}[b.opt.Trusted]},
 		{Label: "Permissions", Value: b.policy.Mode().String()},
 	}
-	if more := b.policy.Folders()[1:]; len(more) > 0 {
+	more := slices.DeleteFunc(b.policy.Folders()[1:], func(f string) bool { return f == b.temp })
+	if len(more) > 0 {
 		items = append(items, tui.StatusItem{Label: "More folders", Value: strings.Join(more, ", ")})
 	}
 	if s.ID != "" {
@@ -616,7 +638,7 @@ func (b *Backend) MemoryFiles(ctx context.Context) ([]tui.MemoryFile, error) {
 }
 
 func (b *Backend) Permissions(context.Context) (tui.Permissions, error) {
-	out := tui.Permissions{Folders: b.policy.Folders()}
+	out := tui.Permissions{Folders: slices.DeleteFunc(b.policy.Folders(), func(f string) bool { return f == b.temp })}
 	for _, r := range b.policy.Rules() {
 		out.Rules = append(out.Rules, tui.PermissionRule{Kind: tui.RuleKind(r.Kind), Rule: r.Text, Scope: r.Scope})
 	}
@@ -758,9 +780,11 @@ func (b *Backend) PreviewSession(ctx context.Context, id string) ([]tui.Event, e
 	return b.history(out.History), nil
 }
 
-// Notify runs the Notification hooks: the screen shows the person something they may not see.
-func (b *Backend) Notify(ctx context.Context, title, message, kind string) {
-	_ = b.call(ctx, "hook.run", map[string]any{"event": "Notification", "title": title, "message": message, "notification_type": kind}, nil)
+// notifyHooks runs the Notification hooks: the person may not be looking at the screen.
+func (b *Backend) notifyHooks(message, kind string) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	_ = b.call(ctx, "hook.run", map[string]any{"event": "Notification", "message": message, "notification_type": kind}, nil)
 }
 
 func (b *Backend) Providers(ctx context.Context) ([]tui.ProviderInfo, error) {
@@ -772,34 +796,43 @@ func (b *Backend) Providers(ctx context.Context) ([]tui.ProviderInfo, error) {
 	}
 	out := make([]tui.ProviderInfo, 0, len(found.Providers))
 	for _, p := range found.Providers {
-		info := tui.ProviderInfo{ID: p.ID, Label: p.Label, Ready: p.Configured, KeyURL: p.KeyURL, NeedsKey: p.Env != ""}
+		info := tui.ProviderInfo{ID: p.ID, Label: p.Label, Ready: p.Configured, KeyURL: p.KeyURL, NeedsKey: p.Env != "", Stored: slices.Contains(b.opt.State.Providers, p.ID)}
 		if p.Env != "" && os.Getenv(p.Env) != "" {
 			info.Variable = p.Env
-		}
-		for _, id := range b.opt.State.Providers {
-			info.Stored = info.Stored || id == p.ID
 		}
 		out = append(out, info)
 	}
 	return out, nil
 }
 
-func (b *Backend) AddProvider(ctx context.Context, id, key string) error {
+// CheckProvider makes one cheap request with the key there is.
+func (b *Backend) CheckProvider(ctx context.Context, id string) error {
+	return b.check(ctx, map[string]any{"provider": id})
+}
+
+func (b *Backend) check(ctx context.Context, params map[string]any) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	params := map[string]any{"provider": id}
-	if key != "" {
-		params["key"] = key
-	}
 	var checked engine.ProviderCheck
 	if err := b.global(ctx, "providers.check", params, &checked); err != nil {
 		return err
 	}
-	if !checked.OK {
-		if checked.Error != nil {
-			return errors.New(checked.Error.Message)
-		}
+	if checked.OK {
+		return nil
+	}
+	if checked.Error == nil {
 		return errors.New("the provider did not accept it")
+	}
+	return &engine.Error{Message: checked.Error.Message, Data: engine.ErrorData{Reason: checked.Error.Reason}}
+}
+
+func (b *Backend) AddProvider(ctx context.Context, id, key string) error {
+	params := map[string]any{"provider": id}
+	if key != "" {
+		params["key"] = key
+	}
+	if err := b.check(ctx, params); err != nil {
+		return err
 	}
 	if key == "" {
 		return nil
@@ -807,11 +840,7 @@ func (b *Backend) AddProvider(ctx context.Context, id, key string) error {
 	if err := b.opt.Store.Set(account(id), key); err != nil {
 		return fmt.Errorf("the key works, but it could not be stored: %w", err)
 	}
-	known := false
-	for _, p := range b.opt.State.Providers {
-		known = known || p == id
-	}
-	if !known {
+	if !slices.Contains(b.opt.State.Providers, id) {
 		b.opt.State.Providers = append(b.opt.State.Providers, id)
 		if err := b.opt.State.Save(); err != nil {
 			return err
@@ -821,20 +850,19 @@ func (b *Backend) AddProvider(ctx context.Context, id, key string) error {
 }
 
 func (b *Backend) RemoveProvider(ctx context.Context, id string) error {
-	if err := b.opt.Store.Delete(account(id)); err != nil {
-		return err
-	}
-	kept := b.opt.State.Providers[:0]
-	for _, p := range b.opt.State.Providers {
-		if p != id {
-			kept = append(kept, p)
-		}
-	}
-	b.opt.State.Providers = kept
-	if err := b.opt.State.Save(); err != nil {
+	if err := ForgetProvider(b.opt.Store, b.opt.State, id); err != nil {
 		return err
 	}
 	return b.global(ctx, "credentials.set", map[string]any{"provider": id, "key": nil}, nil)
+}
+
+// ForgetProvider takes a provider's key out of the store.
+func ForgetProvider(store auth.Store, state *settings.State, id string) error {
+	if err := store.Delete(account(id)); err != nil && !errors.Is(err, auth.ErrNotFound) {
+		return err
+	}
+	state.Providers = slices.DeleteFunc(state.Providers, func(p string) bool { return p == id })
+	return state.Save()
 }
 
 // GuardName is the permission mode in a word.

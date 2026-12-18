@@ -48,6 +48,7 @@ func (b *Backend) askPerson(ctx context.Context, id string, event tui.Event) (an
 	b.pending[id] = a
 	b.mu.Unlock()
 	b.emit(event)
+	go b.notifyHooks("dae needs your answer", "permission_prompt")
 	defer func() {
 		b.mu.Lock()
 		delete(b.pending, id)
@@ -105,6 +106,15 @@ func (b *Backend) toolCall(ctx context.Context, c engine.ToolCall) engine.ToolRe
 	if !said.allowed {
 		return refusal(said.text)
 	}
+	if said.input != nil {
+		// A hook put another input in its place. It allowed the call, which no deny rule has to accept.
+		if p, err = b.hands.Prepare(c.CallID, c.Name, said.input); err != nil {
+			return refusal(err.Error())
+		}
+		if v := b.policy.Judge(p.Call); v.Action == permission.Refused {
+			return refusal(v.Reason)
+		}
+	}
 	r := p.Run(ctx)
 	out := engine.ToolResult{IsError: r.IsError, Meta: map[string]any{}}
 	if said.text != "" {
@@ -157,6 +167,7 @@ type question struct {
 type word struct {
 	allowed bool
 	text    string
+	input   map[string]any
 }
 
 // permit decides about a call: by the rules, by a hook, by the person.
@@ -192,7 +203,7 @@ func (b *Backend) permit(ctx context.Context, call permission.Call, q question) 
 	}
 	if d, ok := b.hookDecision(ctx, call); ok {
 		if d.Decision == "allow" {
-			return word{allowed: true}
+			return word{allowed: true, input: d.Input}
 		}
 		b.refused(call, "a hook refused it")
 		return word{text: orElse(d.Message, "A PermissionRequest hook refused this.")}

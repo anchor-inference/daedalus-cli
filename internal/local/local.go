@@ -44,14 +44,18 @@ type Options struct {
 	// Allow and Deny are rules from the command line, Folders additional working folders.
 	Allow, Deny []string
 	Folders     []string
-	// Settings are laid over the files, for this run.
-	Settings *config.Object
+	// Settings are laid over the files, for this run, and MCPServers added to those of the files, in
+	// the shape of .mcp.json.
+	Settings   *config.Object
+	MCPServers map[string]any
 
 	Model, Effort      string
 	AppendSystemPrompt string
 	MaxTurns           int
 	MaxCostUSD         float64
 	Deadline           time.Time
+	// Title names the conversation.
+	Title string
 	// Headless is a run with nobody to ask.
 	Headless  bool
 	Ephemeral bool
@@ -426,6 +430,12 @@ func (b *Backend) open(ctx context.Context, request engine.OpenSession) (engine.
 	request.Cwd, request.Trusted, request.Tools = b.opt.Cwd, b.opt.Trusted, b.tools()
 	request.AppendSystemPrompt, request.Headless, request.Ephemeral = b.opt.AppendSystemPrompt, b.opt.Headless, b.opt.Ephemeral
 	request.MaxTurns, request.MaxCostUSD = b.opt.MaxTurns, b.opt.MaxCostUSD
+	if b.opt.Settings != nil {
+		request.Settings = b.opt.Settings
+	}
+	if len(b.opt.MCPServers) > 0 {
+		request.MCPServers = map[string]any{"mcpServers": b.opt.MCPServers}
+	}
 	if !b.opt.Deadline.IsZero() {
 		request.DeadlineMs = b.opt.Deadline.UnixMilli()
 	}
@@ -463,7 +473,8 @@ func (b *Backend) adopt(p *engine.Process, opened engine.OpenedSession, err erro
 				b.snap = snapshot.Open(b.snapshotDir(opened.Session.ID))
 			}
 		}
-		b.session, b.live = opened.Session, true
+		// It may have died between its answer and here.
+		b.session, b.live = opened.Session, b.proc == p
 		b.running = ""
 		b.stream = map[string]bool{}
 		b.usage = usageOf(opened.Usage, opened.Context.Used, opened.Context.Window)
@@ -500,3 +511,7 @@ func (b *Backend) tellMode(p *engine.Process, id string) {
 }
 
 func (b *Backend) snapshotDir(id string) string { return filepath.Join(b.opt.DataDir, "snapshots", id) }
+
+// Resumable reports a conversation worth coming back to: one that is kept and in which something was
+// said.
+func (b *Backend) Resumable() bool { return b.transcript(b.SessionID()) != "" }
