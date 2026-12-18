@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/anchor-inference/daedalus-cli/internal/auth"
+	"github.com/anchor-inference/daedalus-cli/internal/config"
 	"github.com/anchor-inference/daedalus-cli/internal/engine"
 	"github.com/anchor-inference/daedalus-cli/internal/hands"
 	"github.com/anchor-inference/daedalus-cli/internal/permission"
@@ -43,6 +44,8 @@ type Options struct {
 	// Allow and Deny are rules from the command line, Folders additional working folders.
 	Allow, Deny []string
 	Folders     []string
+	// Settings are laid over the files, for this run.
+	Settings *config.Object
 
 	Model, Effort      string
 	AppendSystemPrompt string
@@ -122,7 +125,7 @@ func New(opt Options) (*Backend, error) {
 	opt.Cwd = permission.Real(opt.Cwd)
 	b := &Backend{opt: opt, pump: newPump(), asking: make(chan struct{}, 1), stream: map[string]bool{},
 		pending: map[string]*ask{}, calls: map[string]permission.Call{}, once: map[string]int{}, jobOf: map[string]string{}, opened: make(chan struct{}), done: make(chan struct{})}
-	b.places = settings.Places{Cwd: opt.Cwd, ConfigDir: opt.ConfigDir, Home: opt.Home, Trusted: opt.Trusted}
+	b.places = settings.Places{Cwd: opt.Cwd, ConfigDir: opt.ConfigDir, Home: opt.Home, Trusted: opt.Trusted, Extra: opt.Settings}
 	b.settings = settings.Load(b.places)
 
 	mode := permission.Auto

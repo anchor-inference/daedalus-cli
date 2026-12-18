@@ -40,6 +40,8 @@ type Places struct {
 	Home string
 	// Trusted lets a project widen what is allowed. A project nobody vouched for can still narrow it.
 	Trusted bool
+	// Extra are settings for this run alone, laid over all files.
+	Extra *config.Object
 }
 
 // file is one settings file.
@@ -54,13 +56,20 @@ type file struct {
 // the program to mend it, but its rules are missing, so the notice must be shown.
 func Load(p Places) Settings {
 	s := Settings{Env: map[string]string{}}
-	for _, f := range p.files() {
-		o, err := config.ReadObject(f.path)
+	files := p.files()
+	if p.Extra != nil {
+		files = append(files, file{path: "--settings", scope: permission.ScopeFlag, base: p.Cwd, ours: true})
+	}
+	for _, f := range files {
+		o, err := p.Extra, error(nil)
+		if f.scope != permission.ScopeFlag {
+			o, err = config.ReadObject(f.path)
+		}
 		if err != nil {
 			s.Notices = append(s.Notices, err.Error()+": none of its rules are in force")
 			continue
 		}
-		vouched := f.scope == permission.ScopeUser || p.Trusted
+		vouched := f.scope == permission.ScopeUser || f.scope == permission.ScopeFlag || p.Trusted
 		rules, err := o.Object("permissions")
 		if err != nil {
 			s.Notices = append(s.Notices, fmt.Sprintf("%s: %v", f.path, err))

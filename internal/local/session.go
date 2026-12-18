@@ -836,3 +836,6 @@ func (b *Backend) RemoveProvider(ctx context.Context, id string) error {
 	}
 	return b.global(ctx, "credentials.set", map[string]any{"provider": id, "key": nil}, nil)
 }
+
+// GuardName is the permission mode in a word.
+func (b *Backend) GuardName() string { return b.policy.Mode().String() }
