@@ -11,7 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -45,16 +47,25 @@ func (names) LookupNetIP(_ context.Context, _, host string) ([]netip.Addr, error
 
 func converse(t *testing.T, pages map[string]string) *conversation {
 	t.Helper()
+	handlers := map[string]http.HandlerFunc{}
+	for path, body := range pages {
+		handlers[path] = func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprint(w, body)
+		}
+	}
+	return converseWith(t, handlers)
+}
+
+func converseWith(t *testing.T, pages map[string]http.HandlerFunc) *conversation {
+	t.Helper()
 	found := chromium.Find()
 	if len(found) == 0 {
 		t.Skip("no Chromium here")
 	}
 	mux := http.NewServeMux()
-	for path, body := range pages {
-		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			fmt.Fprint(w, body)
-		})
+	for path, page := range pages {
+		mux.Handle(path, page)
 	}
 	mux.HandleFunc("/report.csv", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Disposition", `attachment; filename="report.csv"`)
@@ -291,6 +302,103 @@ func TestWhatThePersonIsAskedAbout(t *testing.T) {
 	gone := httptest.NewServer(nil)
 	gone.Close()
 	c.refused(Open, map[string]any{"url": gone.URL}, "nothing answers at "+strings.TrimPrefix(gone.URL, "http://"))
+}
+
+// A page of the internet cannot send requests to a server of the private network that is open beside it,
+// also when it hides where they come from; the server's own pages work, whatever they tell of themselves.
+func TestAnOpenedRouterIsOutOfThePagesReach(t *testing.T) {
+	var mu sync.Mutex
+	var arrived []string
+	seen := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		defer func() { arrived = nil }()
+		return arrived
+	}
+	router := func(body string, headers ...string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			if r.URL.Path != "/favicon.ico" { // the page of a refusal asks for it, and says so
+				arrived = append(arrived, r.Method+" "+r.URL.Path)
+			}
+			mu.Unlock()
+			for i := 0; i < len(headers); i += 2 {
+				w.Header().Set(headers[i], headers[i+1])
+			}
+			fmt.Fprint(w, body)
+		}
+	}
+	own := `<!doctype html><title>Router</title><link rel="stylesheet" href="/style.css"><script src="/script.js"></script>
+<h1>Settings</h1><img src="/image.svg"><iframe src="/frame"></iframe><a href="/next">Next</a>`
+	c := converseWith(t, map[string]http.HandlerFunc{
+		"router.home/":          router(own, "Content-Type", "text/html"),
+		"router.home/shy":       router(own, "Content-Type", "text/html", "Referrer-Policy", "no-referrer"),
+		"router.home/style.css": router(`h1 { color: rgb(1, 2, 3) }`, "Content-Type", "text/css"),
+		"router.home/script.js": router(`fetch("/data").then(r => r.text()).then(x => { document.title += x })`, "Content-Type", "text/javascript"),
+		"router.home/data":      router(" with data"),
+		"router.home/image.svg": router(`<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>`, "Content-Type", "image/svg+xml"),
+		"router.home/frame":     router("<p>A frame</p>", "Content-Type", "text/html"),
+		"router.home/moved": func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/next", http.StatusFound)
+		},
+		"shop.test/": func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprint(w, `<!doctype html><title>Shop</title><h1>Basket</h1>`)
+		},
+	})
+	whole := func(text string) {
+		t.Helper()
+		has(t, text, "Settings")
+		got := c.call(Eval, map[string]any{"code": `for (let i = 0; i < 100 && (!document.title.includes("data") || !document.images[0].naturalWidth); i++) await new Promise(r => setTimeout(r, 20));
+[document.title, getComputedStyle(document.querySelector("h1")).color, document.images[0].naturalWidth].join()`})
+		has(t, got, "Router with data,rgb(1, 2, 3),9")
+	}
+	c.call(Open, map[string]any{"url": "http://shop.test/"})
+	for _, path := range []string{"/", "/shy"} {
+		whole(c.call(Open, map[string]any{"url": "http://router.home" + path, "new_tab": path == "/"}))
+		whole(c.call(Open, map[string]any{"go": "reload"}))
+		seen()
+	}
+	has(t, c.call(Open, map[string]any{"url": "http://router.home/moved"}), "http://router.home/next")
+	whole(c.call(Open, map[string]any{"go": "back"}))
+	// The person reloads the page in the window without the agent's doing.
+	seen()
+	c.call(Eval, map[string]any{"code": "setTimeout(() => location.reload(), 50)"})
+	c.call(Act, steps(map[string]any{"action": "wait", "seconds": 0.5}))
+	whole(c.call(Open, map[string]any{"tab": "t2"}))
+	if !slices.Contains(seen(), "GET /shy") {
+		t.Error("the page was not loaded anew")
+	}
+
+	c.call(Open, map[string]any{"tab": "t1"})
+	seen()
+	c.call(Eval, map[string]any{"code": `const at = "http://router.home/reboot?";
+for (const policy of ["", "no-referrer"]) {
+  for (const kind of ["img", "iframe", "script"]) {
+    const e = document.createElement(kind);
+    e.referrerPolicy = policy;
+    e.src = at + kind;
+    document.body.append(e);
+  }
+  for (const method of ["GET", "POST"]) fetch(at + method, {mode: "no-cors", method, referrerPolicy: policy}).catch(() => {});
+  const form = document.createElement("form");
+  const frame = document.createElement("iframe");
+  form.action = at; form.method = "post"; form.target = frame.name = "f" + policy;
+  document.body.append(frame, form);
+  form.submit();
+}
+navigator.sendBeacon(at, "x");
+await new Promise(r => setTimeout(r, 1500)); 1`})
+	if got := seen(); len(got) != 0 {
+		t.Errorf("these arrived at the router: %v", got)
+	}
+	// Nor does the page get there by going there itself.
+	c.call(Eval, map[string]any{"code": `const m = document.createElement("meta"); m.name = "referrer"; m.content = "no-referrer"; document.head.append(m);
+setTimeout(() => { location = "http://router.home/reboot" }, 50); 1`})
+	c.call(Act, steps(map[string]any{"action": "wait", "seconds": 1.5}))
+	if got := seen(); len(got) != 0 {
+		t.Errorf("these arrived at the router: %v", got)
+	}
+	has(t, c.call(Open, map[string]any{"tab": "t1"}), "Not opened", "BrowserOpen can go there")
 }
 
 // A kept profile goes from one conversation to the next, and to one at a time.

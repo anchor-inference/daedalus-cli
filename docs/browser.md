@@ -76,10 +76,16 @@ network without a question, not a general one.
 
 Everything the browser asks for goes through a proxy inside `dae`, which looks up each name and judges the
 address it connects to. Pages of the internet cannot reach your machine or your private network, also not
-after one of those was opened, with two exceptions that every browser has: a link or a sign-in may lead there,
-and what is inside TLS cannot be told apart. Cloud metadata and link-local addresses are never opened.
-WebRTC and QUIC, which would go around the proxy, are off.
+after one of those was opened, with two exceptions: a link or a sign-in may lead to your machine, as in every
+browser, and what is inside TLS cannot be told apart. A name that was on the internet and then leads to your
+machine or your network is refused until the browser is started again. Cloud metadata and link-local addresses
+are never opened.
 
+On plain http, a server of the private network gets only requests that say which page of your network makes
+them, and those for the addresses that the agent opens. An address that you type into the window is not told
+apart from one that a page goes to, so let the agent open it.
+
+WebRTC and QUIC, which would go around the proxy, are off.
 Because of this, a proxy set in the environment (`HTTPS_PROXY`) is not used. Where the internet can only be
 reached through one, the browser reaches only local pages.
 
