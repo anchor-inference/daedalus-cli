@@ -112,15 +112,22 @@ jobs:
           path: dist
       - name: Install, update and use it on this system
         run: go run ./scripts/fakerelease dist bash scripts/test-install.sh
-      - name: The same in distributions with another or an old C library
+      # As root, who installs for everybody, and as a user, with the shells people have. Where there is
+      # no curl the script takes wget, and nowhere does it need OpenSSL or Perl.
+      - name: The same in other distributions, in every shell
         if: runner.os == 'Linux'
         run: |
           in_container() {
             go run ./scripts/fakerelease dist docker run --rm --network host -v "$PWD/scripts:/scripts:ro" -v "$PWD/dist:$PWD/dist:ro" \
-              -e DAE_RELEASES -e TEST_KEY -e TEST_VERSION -e TEST_NEXT -e TEST_ARCHIVE "$1" sh -c "$2 && exec /scripts/test-install.sh"
+              -e DAE_RELEASES -e TEST_KEY -e TEST_VERSION -e TEST_NEXT -e TEST_ARCHIVE "$1" sh -c "$2 && /scripts/test-install.sh && su tester -s /bin/sh -c /scripts/test-install.sh"
           }
-          in_container ubuntu:20.04 "apt-get -qq update && apt-get -qq install -y curl perl"
-          in_container alpine:3.20 "apk add -q curl openssl"
+          in_container ubuntu:20.04 "apt-get -qq update && apt-get -qq install -y --no-install-recommends curl zsh fish && useradd -m tester"
+          in_container debian:12-slim "apt-get -qq update && apt-get -qq install -y --no-install-recommends wget zsh fish && useradd -m tester"
+          in_container fedora:latest "dnf -q -y install zsh fish util-linux && useradd -m tester"
+          in_container alpine:3.20 "adduser -D tester"
+          in_container alpine:3.20 "apk add -q bash zsh fish && adduser -D tester"
+          # There is no Arch Linux for ARM among these images.
+          if [ "$(uname -m)" = x86_64 ]; then in_container archlinux:latest "pacman -Syq --noconfirm zsh fish && useradd -m tester"; fi
 
   draft:
     if: github.ref_type == 'tag'

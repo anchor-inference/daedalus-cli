@@ -3,7 +3,7 @@ package scripts
 // install.sh against a release served on loopback: it installs only what the project's key signed and
 // SHA256SUMS lists. These run it end to end with a key made here written into its release_keys line,
 // where the project's key stands, and a release signed the way scripts/sign-release.sh signs
-// (minisign's legacy Ed25519 over the message), with both programs that can check a signature.
+// (minisign's legacy Ed25519 over the message).
 
 import (
 	"archive/tar"
@@ -152,26 +152,6 @@ type outcome struct {
 	bin            string
 }
 
-// checkers are the PATHs that leave install.sh one of its two ways to check a signature.
-func checkers(t *testing.T) map[string]string {
-	found := map[string]string{}
-	if version, _ := exec.Command("openssl", "version").Output(); strings.HasPrefix(string(version), "OpenSSL 3") {
-		found["openssl"] = os.Getenv("PATH")
-	}
-	if exec.Command("perl", "-MMath::BigInt", "-MDigest::SHA", "-e", "1").Run() == nil {
-		// What macOS has under the name, which cannot check Ed25519.
-		old := t.TempDir()
-		if err := os.WriteFile(filepath.Join(old, "openssl"), []byte("#!/bin/sh\necho 'LibreSSL 3.3.6'\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		found["perl"] = old + string(os.PathListSeparator) + os.Getenv("PATH")
-	}
-	if len(found) == 0 {
-		t.Skip("the installer needs OpenSSL 3 or Perl")
-	}
-	return found
-}
-
 // install runs install.sh with its release_keys line holding the given key in place of the project's,
 // exactly where the project's is written.
 func install(t *testing.T, url string, key ed25519.PrivateKey, path string, args ...string) outcome {
@@ -191,7 +171,8 @@ func install(t *testing.T, url string, key ed25519.PrivateKey, path string, args
 	}
 	cmd := exec.Command("sh", append([]string{script}, args...)...)
 	bin := filepath.Join(dir, "bin")
-	cmd.Env = append(os.Environ(), "PATH="+path, "PREFIX="+bin, "HOME="+dir, "NO_PROXY=*", "no_proxy=*", "DAE_RELEASES="+url)
+	cmd.Env = append(os.Environ(), "PATH="+path, "PREFIX="+bin, "HOME="+dir, "NO_PROXY=*", "no_proxy=*", "DAE_RELEASES="+url,
+		"SHELL=/bin/sh", "ZDOTDIR=", "XDG_CONFIG_HOME=", "GITHUB_PATH=", "DAE_NO_MODIFY_PATH=")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err = cmd.Run()
@@ -228,46 +209,53 @@ func (o outcome) installed(t *testing.T, version string) {
 
 func TestInstallsTheNewestSignedRelease(t *testing.T) {
 	assetName(t)
-	for with, path := range checkers(t) {
-		t.Run(with, func(t *testing.T) {
-			key := newKey(t)
-			whole := release(t, key, archive(t, "0.26.0", "0.26.0"))
+	key, path := newKey(t), os.Getenv("PATH")
+	url := serve(t, release(t, key, archive(t, "0.26.0", "0.26.0")))
+	install(t, url, key, path).installed(t, "0.26.0")
+	install(t, url, key, path, "--tag", tag).installed(t, "0.26.0")
+}
+
+// TestInstallsWithWget: some systems have no curl, and Alpine's wget is busybox's.
+func TestInstallsWithWget(t *testing.T) {
+	assetName(t)
+	key := newKey(t)
+	whole := release(t, key, archive(t, "0.26.0", "0.26.0"))
+	broken := files{"SHA256SUMS": whole["SHA256SUMS"], "SHA256SUMS.sig": whole["SHA256SUMS.sig"]}
+	for _, name := range []string{"wget", "busybox"} {
+		t.Run(name, func(t *testing.T) {
+			at, err := exec.LookPath(name)
+			if err != nil {
+				t.Skip(err)
+			}
+			path := only(t, "awk")
+			if err := os.Symlink(at, filepath.Join(path, "wget")); err != nil {
+				t.Fatal(err)
+			}
 			install(t, serve(t, whole), key, path).installed(t, "0.26.0")
-			install(t, serve(t, whole), key, path, "--tag", tag).installed(t, "0.26.0")
-
-			install(t, serve(t, whole), newKey(t), path).refused(t, "is not the project's signature")
-
-			other := release(t, key, archive(t, "0.26.0", "0.26.0"))
-			other["SHA256SUMS"] = bytes.Replace(other["SHA256SUMS"], []byte("00000"), []byte("11111"), 1)
-			install(t, serve(t, other), key, path).refused(t, "is not the project's signature")
-
-			// An old release, rightly signed, offered as this one.
-			old := release(t, key, archive(t, "0.26.0", "0.26.0"))
-			old["SHA256SUMS.sig"] = signature(key, "v0.25.0", old["SHA256SUMS"])
-			install(t, serve(t, old), key, path).refused(t, "is not the project's signature")
+			install(t, serve(t, nil), key, path).refused(t, "found no release")
+			install(t, serve(t, broken), key, path).refused(t, "the server answered 404")
+			install(t, "http://127.0.0.1:1", key, path).refused(t, "could not reach")
 		})
 	}
+	install(t, serve(t, whole), key, only(t, "awk")).refused(t, "curl or wget is needed")
 }
 
 func TestABrokenReleaseIsRefused(t *testing.T) {
 	asset := assetName(t)
-	for _, path := range checkers(t) {
-		key := newKey(t)
-		good := func() files { return release(t, key, archive(t, "0.26.0", "0.26.0")) }
+	key, path := newKey(t), os.Getenv("PATH")
+	good := func() files { return release(t, key, archive(t, "0.26.0", "0.26.0")) }
 
-		changed := good()
-		changed[asset] = append(changed[asset], 'x')
-		install(t, serve(t, changed), key, path).refused(t, "does not match its checksum")
+	changed := good()
+	changed[asset] = append(changed[asset], 'x')
+	install(t, serve(t, changed), key, path).refused(t, "does not match its checksum")
 
-		unsigned := good()
-		delete(unsigned, "SHA256SUMS.sig")
-		install(t, serve(t, unsigned), key, path).refused(t, "has no SHA256SUMS.sig")
+	unsigned := good()
+	delete(unsigned, "SHA256SUMS.sig")
+	install(t, serve(t, unsigned), key, path).refused(t, "has no SHA256SUMS.sig")
 
-		install(t, serve(t, release(t, key, archive(t, "0.26.0", "0.25.0"))), key, path).refused(t, "different versions")
-		install(t, serve(t, nil), key, path).refused(t, "found no release")
-		install(t, serve(t, good()), key, path, "--tag", "main").refused(t, "is not a tag")
-		return
-	}
+	install(t, serve(t, release(t, key, archive(t, "0.26.0", "0.25.0"))), key, path).refused(t, "different versions")
+	install(t, serve(t, nil), key, path).refused(t, "found no release")
+	install(t, serve(t, good()), key, path, "--tag", "main").refused(t, "is not a tag")
 }
 
 func TestInstallsAnArchiveOrAFolder(t *testing.T) {

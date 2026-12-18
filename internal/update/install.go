@@ -83,7 +83,7 @@ func Replace(staged, folder string) (err error) {
 	}()
 	mark := aside + filepath.Base(staged)
 	names := []string{Engine, Client}
-	if st, statErr := os.Lstat(filepath.Join(folder, short)); statErr == nil && st.Mode().IsRegular() {
+	if sameFile(filepath.Join(folder, short), filepath.Join(folder, Client)) {
 		// The second name is the same file only as long as both are replaced.
 		if err := os.Link(filepath.Join(staged, Client), filepath.Join(staged, short)); err != nil {
 			return err
@@ -100,6 +100,19 @@ func Replace(staged, folder string) (err error) {
 		}
 	}
 	return nil
+}
+
+// sameFile reports whether short is the client itself under its second name, and not a link to it,
+// which needs no replacing. In a folder shared with other programs, /usr/local/bin for one, it may be a
+// program of somebody else's with that name. Windows has the folder to itself, and what is there by
+// this name was this client, even when the two have come apart.
+func sameFile(short, client string) bool {
+	st, err := os.Lstat(short)
+	if err != nil || !st.Mode().IsRegular() {
+		return false
+	}
+	of, err := os.Lstat(client)
+	return runtime.GOOS == "windows" || err == nil && os.SameFile(st, of)
 }
 
 // Tidy deletes what earlier updates moved aside and could not delete, because it still ran.
