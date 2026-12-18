@@ -341,10 +341,11 @@ function Install-Dae([string[]]$arguments) {
         # Its progress bar makes a download many times slower.
         $ProgressPreference = 'SilentlyContinue'
 
-        # The machine's own architecture, not this PowerShell's: an x64 PowerShell under emulation on
-        # an ARM machine reports AMD64 in PROCESSOR_ARCHITECTURE.
-        $arch = $env:PROCESSOR_ARCHITECTURE
-        try { $arch = "$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)" } catch { }
+        # The machine's own architecture, as the registry has it. An x64 PowerShell under emulation on an
+        # ARM machine, which a terminal of Git for Windows starts, is told AMD64 by its environment and by
+        # .NET's OSArchitecture too.
+        $arch = [Environment]::GetEnvironmentVariable('PROCESSOR_ARCHITECTURE', 'Machine')
+        if (-not $arch) { $arch = "$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)" }
         switch -regex ($arch) {
             '^(AMD64|X64)$' { $arch = 'amd64' }
             '^ARM64$' { $arch = 'arm64' }
