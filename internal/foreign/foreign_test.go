@@ -28,7 +28,7 @@ func read(t *testing.T, agent, id string) Reading {
 func told(messages []engine.ImportMessage) string {
 	var b strings.Builder
 	for _, m := range messages {
-		fmt.Fprintf(&b, "%s: %s", m.Role, strings.ReplaceAll(m.Text, "\n", "/"))
+		b.WriteString(strings.TrimSpace(m.Role + ": " + strings.ReplaceAll(m.Text, "\n", "/")))
 		for range m.Images {
 			b.WriteString(" +picture")
 		}
@@ -88,10 +88,10 @@ assistant: I will look at how they are added up.
   Grep {"output_mode":"content","path":"/work/project","pattern":"Total"} = invoice.go:3:func Total(items []Item) int {
 assistant: [Claude Code · sub-agent Find the callers] Which files call Total? → Only page.go calls it.
 assistant: [Claude Code · mcp__tracker__issue] {"id":7} → failed: Not found
-assistant: 
+assistant:
   Edit {"file_path":"/work/project/invoice.go","new_string":"sum += i.Price","old_string":"sum = i.Price"} = The file has been updated.
 assistant: My plan:/[x] Find the mistake/[>] Run the tests/[ ] Write a test
-assistant: 
+assistant:
   Bash {"command":"go test ./...","description":"Run the tests"} = (none)`)
 	if r.Title != "Wrong totals on the invoice page" || r.Branch != "main" || r.Model != "claude-sonnet-4-5-20250929" || r.Created.IsZero() || r.Mark == "" {
 		t.Errorf("%+v", r.Conversation)
@@ -116,11 +116,11 @@ func TestAConversationOfCodex(t *testing.T) {
 	r := read(t, "codex", "019e0000-0000-7000-8000-000000000001")
 	equal(t, told(r.Messages), `
 user: Make the date on the page the reader's own//[image: gone.png, unavailable]
-assistant: 
+assistant:
   Bash {"command":"ls"} = page.go/web/
   Bash {"command":"cd /work/project/web \u0026\u0026 git log -1 '--format=%s by %an'"} = failed: fatal: no repository
 assistant: My plan:/[x] Read page.go/[>] Use the browser's zone
-assistant: 
+assistant:
   ApplyPatch {"input":"*** Begin Patch\n*** Update File: page.go\n@@\n-old\n+new\n*** End Patch"} = Success
 assistant: [Codex · write_stdin] {"raw":"{\"session_id\": 3, \"chars"} → no result//The date is now the reader's.`)
 	if r.Model != "gpt-5.2-codex" || !r.Left.Thinking || r.Left.Pictures != 1 {
@@ -135,9 +135,9 @@ user: Rename the helper
 assistant: On it.
   Read {"file_path":"/work/project/help.go","limit":40,"offset":1} = package help +picture
   Bash {"command":"ls -la '/work/project/my files'"} = a.go
-assistant: 
+assistant:
   Edit {"file_path":"/work/project/help.go","new_string":"","old_string":"// old"} = Replaced
-assistant: 
+assistant:
   Bash {"command":"go vet ./...","description":"Vet"} = (none)`)
 }
 
