@@ -70,6 +70,20 @@ pub(crate) trait Dialect: Send + Sync + 'static {
     fn relent(&self, _body: &mut Map<String, Value>, _refusal: &str) -> bool {
         false
     }
+    /// The provider's prompt cache, when its entries can be kept by reading them.
+    fn kept_cache(&self) -> Option<&dyn KeptCache> {
+        None
+    }
+}
+
+/// A prompt cache whose entries live for a known time after they were last read.
+pub(crate) trait KeptCache: Send + Sync {
+    fn lifetime(&self) -> Duration;
+    /// Makes `body` a request that has its prompt read and nothing written. `false` when this one
+    /// has no such form.
+    fn only_read(&self, body: &mut Map<String, Value>) -> bool;
+    /// The usage told by the answer to such a request, which is not streamed.
+    fn usage(&self, answer: &Map<String, Value>) -> Map<String, Value>;
 }
 
 /// Reads one reply.
@@ -137,6 +151,32 @@ impl Native {
             events: Events::default(),
             written: String::new(),
         }
+    }
+
+    /// How long the provider keeps what it cached, when a read makes that time begin again.
+    pub fn cache_lifetime(&self) -> Option<Duration> {
+        self.inner.dialect.kept_cache().map(KeptCache::lifetime)
+    }
+
+    /// Sends `request` once more, to have its prompt read and nothing answered. Gives the usage.
+    pub async fn refresh(&self, request: &LLMRequest) -> Result<Map<String, Value>, PortError> {
+        let inner = &self.inner;
+        let name = &inner.endpoint.provider;
+        let host = Host::none();
+        let images = inner.images(&host, request).await?;
+        let mut body = inner.dialect.body(request, &images);
+        let cache = inner.dialect.kept_cache();
+        let Some(cache) = cache.filter(|cache| cache.only_read(&mut body)) else {
+            let why = "this request cannot be sent for the cache alone";
+            return Err(llm_port_error(&invalid(name, why)));
+        };
+        let response = inner.post(&host, &mut body, false).await?;
+        let answer = read_head(response, REFUSAL_LIMIT)
+            .await
+            .map_err(|error| llm_port_error(&transport_error(name, &error)))?;
+        let answer = serde_json::from_slice(&answer)
+            .map_err(|error| llm_port_error(&invalid(name, &error.to_string())))?;
+        Ok(cache.usage(&answer))
     }
 
     /// The whole reply of a streamed request: one code path for both, and a long reply does not
@@ -318,6 +358,55 @@ impl Inner {
         }
         Ok(images)
     }
+
+    /// Sends `body` and gives back the answer whose beginning says that it was taken.
+    async fn post(
+        &self,
+        host: &Host,
+        body: &mut Map<String, Value>,
+        constrained: bool,
+    ) -> Result<reqwest::Response, PortError> {
+        let name = &self.endpoint.provider;
+        let mut headers = vec![("content-type".to_owned(), "application/json".to_owned())];
+        headers.extend(self.dialect.headers(body));
+        headers.extend(self.endpoint.headers.iter().cloned());
+        let headers =
+            request_header_map(&headers).map_err(|error| llm_port_error(&invalid(name, &error)))?;
+        let url = format!(
+            "{}{}",
+            self.endpoint.base_url.trim_end_matches('/'),
+            self.dialect.path()
+        );
+        loop {
+            let payload = serde_json::to_vec(body)
+                .map_err(|error| llm_port_error(&invalid(name, &error.to_string())))?;
+            let request = with_headers(self.endpoint.client.post(&url), &headers).body(payload);
+            let response = host
+                .guarded(request.send())
+                .await?
+                .map_err(|error| llm_port_error(&transport_error(name, &error)))?;
+            let status = i64::from(response.status().as_u16());
+            if status < 300 {
+                return Ok(response);
+            }
+            let headers = header_map(response.headers());
+            let text = host
+                .guarded(read_head(response, REFUSAL_LIMIT))
+                .await?
+                .unwrap_or_default();
+            let text = String::from_utf8_lossy(&text);
+            if status == 400 && self.dialect.relent(body, &text) {
+                continue;
+            }
+            return Err(llm_port_error(&refusal(
+                name,
+                status,
+                &text,
+                &headers,
+                constrained,
+            )));
+        }
+    }
 }
 
 enum Phase {
@@ -357,52 +446,14 @@ impl NativeStream {
     }
 
     async fn send(&mut self, host: &Host) -> Result<Phase, PortError> {
-        let inner = Arc::clone(&self.inner);
-        let name = &inner.endpoint.provider;
+        let inner = &self.inner;
         let images = inner.images(host, &self.request).await?;
         let mut body = inner.dialect.body(&self.request, &images);
         if let Some(schema) = &self.schema {
             inner.dialect.constrain(&mut body, schema);
         }
-        let mut headers = vec![("content-type".to_owned(), "application/json".to_owned())];
-        headers.extend(inner.dialect.headers(&body));
-        headers.extend(inner.endpoint.headers.iter().cloned());
-        let headers =
-            request_header_map(&headers).map_err(|error| llm_port_error(&invalid(name, &error)))?;
-        let url = format!(
-            "{}{}",
-            inner.endpoint.base_url.trim_end_matches('/'),
-            inner.dialect.path()
-        );
-        loop {
-            let payload = serde_json::to_vec(&body)
-                .map_err(|error| llm_port_error(&invalid(name, &error.to_string())))?;
-            let request = with_headers(inner.endpoint.client.post(&url), &headers).body(payload);
-            let response = host
-                .guarded(request.send())
-                .await?
-                .map_err(|error| llm_port_error(&transport_error(name, &error)))?;
-            let status = i64::from(response.status().as_u16());
-            if status < 300 {
-                return Ok(Phase::Reading(response));
-            }
-            let headers = header_map(response.headers());
-            let text = host
-                .guarded(read_head(response, REFUSAL_LIMIT))
-                .await?
-                .unwrap_or_default();
-            let text = String::from_utf8_lossy(&text);
-            if status == 400 && inner.dialect.relent(&mut body, &text) {
-                continue;
-            }
-            return Err(llm_port_error(&refusal(
-                name,
-                status,
-                &text,
-                &headers,
-                self.schema.is_some(),
-            )));
-        }
+        let response = inner.post(host, &mut body, self.schema.is_some()).await?;
+        Ok(Phase::Reading(response))
     }
 
     async fn read(

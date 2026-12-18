@@ -86,6 +86,14 @@ pub const CHILD_OUTPUT_CHARS: usize = 4_000;
 /// A cached prefix shorter than this is not worth reporting as lost: providers do not cache it.
 pub const CACHE_FLOOR_TOKENS: i64 = 2_048;
 
+/// While a tool runs the cache is refreshed at this share of its entry's life: four minutes of five,
+/// as Anthropic advises…
+pub const REFRESH_AT_SHARE: f64 = 0.8;
+/// …never sooner than this share after the wait began (ten seconds)…
+pub const REFRESH_PAUSE_SHARE: f64 = 1.0 / 30.0;
+/// …and given up after this one (half a minute).
+pub const REFRESH_PATIENCE_SHARE: f64 = 0.1;
+
 /// The fill at which the conversation is made smaller; `share` is the person's own choice.
 pub fn compact_at(window: i64, share: Option<f64>) -> i64 {
     if let Some(share) = share {

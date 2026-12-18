@@ -130,7 +130,8 @@ the settings, and the search is a request of its own in `usage`.
 `Usage` is `{input, output, cache_read, cache_write, requests, cost_usd, cost_known, by_model: [{model,
 input, output, cache_read, cache_write, requests, cost_usd}], steps, duration_ms, api_duration_ms}`. `input`
 leaves out what was read from or written to the cache. `requests` counts every model request, `steps`
-only those of the main conversation: the number that says how long the agent took to get there.
+only those of the main conversation: the number that says how long the agent took to get there. Neither
+counts a refresh of the cache during a long wait, whose tokens and cost are in the sums.
 
 `Context` is `{used, window, compact_at, parts: [{name, label, tokens}]}` with the parts `system`,
 `tools`, `mcp`, `instructions`, `skills`, `agents`, `messages`, `reserved` and `free`. `mcp` is there when
@@ -161,7 +162,7 @@ payload}`; `seq` grows by one within a session while the engine runs.
 | `tool.finished` | `{id, name, output, is_error, meta?, input?, parent?, at, duration_ms}`. `input` is there when the call was run with other arguments than `tool.started` named: a hook changed them, or a slip in their form was corrected |
 | `todos.changed` | `{items: [{text, active_text, status: "pending" \| "active" \| "done"}]}` |
 | `queue.changed` | `{items: [{id, client_id, text, mode: "steer" \| "queue"}]}`: `steer` is read at the next model request, `queue` after the turn |
-| `usage.changed` | `{usage: Usage, context_used, context_window, cache_miss}`: after every model request. `cache_miss` is null when the request began with the exact bytes of the one before it, or was the first; else `{part: "system" \| "tools" \| "message" \| "model" \| "expired", index?, cause?}`: the first thing that differed (`index` of the message), `cause` being `compaction`, `eviction` or `rewind` where the engine did it on purpose. `expired` is a request that differed in nothing and still was not read from the cache |
+| `usage.changed` | `{usage: Usage, context_used, context_window, cache_miss}`: after every model request, and after a refresh of the cache while a tool runs. `cache_miss` is null when the request began with the exact bytes of the one before it, or was the first; else `{part: "system" \| "tools" \| "message" \| "model" \| "expired", index?, cause?}`: the first thing that differed (`index` of the message), `cause` being `compaction`, `eviction` or `rewind` where the engine did it on purpose. `expired` is a request that differed in nothing and still was not read from the cache |
 | `subagent.changed` | `{id, name, description, state: "running" \| "done" \| "failed" \| "stopped", tool_calls, tokens, activity, background}`; its tool calls carry the call's `id` as `parent` |
 | `compaction` | `{state: "started" \| "finished" \| "failed", reason: "manual" \| "auto", before?, after?, summary?, error?}` |
 | `jobs.changed` | `{id, state, exit_code?}`: a background job's end was put before the model |

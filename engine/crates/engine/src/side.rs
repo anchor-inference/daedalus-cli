@@ -103,6 +103,7 @@ pub fn counted(agent: &Agent, opened: &Opened) -> Arc<dyn LlmProvider> {
             llm: Arc::clone(&opened.llm),
             model: opened.model.clone(),
             counted: opened.counted.clone(),
+            cache: None,
         },
     })
 }

@@ -30,6 +30,7 @@ use crate::trace::Trace;
 use crate::transcript::{Messages, Record, last_answer, user_message};
 use crate::tuning;
 use crate::usage::Spent;
+use crate::warm::{self, Latest};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Choice {
@@ -185,6 +186,8 @@ pub struct Agent {
     pub stopped: AtomicUsize,
     /// How often its answer was sent back for not fitting the schema.
     pub corrected: AtomicUsize,
+    /// The request that was answered last, while nothing follows it.
+    pub latest: Latest,
 }
 
 impl Agent {
@@ -349,6 +352,7 @@ impl Agent {
         }
         let more = tokio::select! {
             more = self.stage.linger() => more,
+            never = warm::keep(self) => match never {},
             () = self.cancel.cancelled() => return Some(End::Interrupted),
         };
         if more {

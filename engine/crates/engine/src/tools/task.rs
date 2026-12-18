@@ -24,6 +24,7 @@ use crate::transcript::{
 };
 use crate::tuning;
 use crate::usage::Spent;
+use crate::warm::Latest;
 
 pub const NAME: &str = "Task";
 /// What works when no agent is named. The person may have put one of their own in its place.
@@ -188,6 +189,7 @@ async fn send_out(by: &Arc<Agent>, errand: Errand) -> Outcome {
         halted: OnceLock::new(),
         stopped: AtomicUsize::new(0),
         corrected: AtomicUsize::new(0),
+        latest: Latest::default(),
         definition: Some(agent),
     });
     child.changed("");

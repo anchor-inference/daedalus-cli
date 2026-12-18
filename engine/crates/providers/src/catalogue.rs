@@ -33,7 +33,7 @@ use crate::live::{self, Asker, Local, UNKNOWN_WINDOW};
 use crate::price::{Price, TokenUsage, cost};
 use crate::problem::{ProviderProblem, Reason};
 use crate::responses::{Responses, ResponsesCapabilities};
-use crate::retry::{Callbacks, Guard, Guarded, Retries, no_key, read_again};
+use crate::retry::{Callbacks, Guard, Guarded, PromptCache, Retries, no_key, read_again};
 use crate::search::{self, By, OwnSearch, SearchReport, SearchRequest};
 use crate::wire::{Dialect, Endpoint, Native};
 
@@ -277,6 +277,8 @@ pub struct Opened {
     pub llm: Arc<dyn LlmProvider>,
     /// The model it answers as, whatever a request names.
     pub model: Model,
+    /// The provider's prompt cache, where reading an entry keeps it.
+    pub cache: Option<Arc<dyn PromptCache>>,
 }
 
 /// Reads an environment variable.
@@ -499,7 +501,7 @@ impl Catalogue {
         }
         let route = provider.route(name);
         let load_image = image_loader(callbacks.load_image.clone());
-        let llm = provider.llm(&route, key.as_deref(), &model, load_image)?;
+        let (llm, native) = provider.llm(&route, key.as_deref(), &model, load_image)?;
         let guard = Guard {
             llm,
             provider: provider.id.clone(),
@@ -512,9 +514,12 @@ impl Catalogue {
             retries: self.retries,
             callbacks,
         };
+        let guarded = Guarded::new(guard);
+        let cache = native.and_then(|native| guarded.cache(native));
         Ok(Opened {
-            llm: Arc::new(Guarded::new(guard)),
+            llm: Arc::new(guarded),
             model,
+            cache,
         })
     }
 
@@ -994,17 +999,18 @@ impl Provider {
         Ok(client.insert(built).clone())
     }
 
+    /// The model's wire, and the same once more when it is one of those written here.
     fn llm(
         &self,
         route: &Route<'_>,
         key: Option<&str>,
         model: &Model,
         load_image: ImageLoader,
-    ) -> Result<Arc<dyn LlmProvider>, ProviderProblem> {
+    ) -> Result<(Arc<dyn LlmProvider>, Option<Native>), ProviderProblem> {
         let internal =
             |error: String| ProviderProblem::new(Reason::Internal, self.id.as_str(), error);
         let dialect: Box<dyn Dialect> = match route.wire {
-            Wire::Chat => return self.chat(route, key, model, load_image),
+            Wire::Chat => return Ok((self.chat(route, key, model, load_image)?, None)),
             Wire::Anthropic => Box::new(Anthropic {
                 provider: self.id.clone(),
                 capabilities: parse(route.capabilities).map_err(internal)?,
@@ -1022,12 +1028,8 @@ impl Provider {
             headers: self.headers(route, key),
             client: self.client()?,
         };
-        Ok(Arc::new(Native::new(
-            endpoint,
-            dialect,
-            load_image,
-            model.images,
-        )))
+        let native = Native::new(endpoint, dialect, load_image, model.images);
+        Ok((Arc::new(native.clone()), Some(native)))
     }
 
     fn chat(

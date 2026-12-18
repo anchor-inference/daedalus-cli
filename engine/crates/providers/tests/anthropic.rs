@@ -678,3 +678,88 @@ async fn a_wait_for_the_next_attempt_ends_when_the_run_is_stopped() {
     let ended = tokio::time::timeout(Duration::from_secs(20), both).await;
     assert!(ended.is_ok(), "the wait went on");
 }
+
+#[tokio::test]
+async fn a_refresh_is_the_same_prompt_with_no_answer_asked_for() {
+    let usage = json!({"input_tokens": 3, "cache_read_input_tokens": 40_000,
+        "cache_creation_input_tokens": 0, "output_tokens": 0});
+    let refreshed = json!({"id": "msg_2", "type": "message", "role": "assistant", "content": [],
+        "model": "claude-sonnet-5-5", "stop_reason": "max_tokens", "usage": usage});
+    let server = server(vec![
+        whole(vec![call(0, "toolu_1", &["{\"path\": \"a\"}"])], "tool_use"),
+        ResponseTemplate::new(200).set_body_json(refreshed),
+        error(
+            529,
+            json!({"error": {"type": "overloaded_error", "message": "Overloaded"}}),
+        ),
+    ])
+    .await;
+    let heard = Heard::default();
+    let opened = catalogue("anthropic", &server.uri(), json!({}))
+        .open_with(
+            "anthropic/claude-sonnet-5-5",
+            "session-1",
+            heard.callbacks(),
+        )
+        .unwrap();
+    let cache = opened.cache.as_ref().expect("Anthropic's cache is kept");
+    assert_eq!(cache.lifetime(), Duration::from_secs(300));
+
+    let mut asked = request(vec![system("Be brief."), user("Read it.")]);
+    asked.tools = vec![read_tool()];
+    let asked = extra(asked, "reasoning_effort", json!("low"));
+    reply(&opened, asked.clone()).await;
+    let used = cache.refresh(asked.clone()).await.unwrap();
+    assert_eq!((used.input, used.output), (3, 0));
+    assert_eq!((used.cache_read, used.cache_write), (40_000, 0));
+
+    let failed = cache.refresh(asked).await.unwrap_err();
+    assert_eq!(failed.reason, Reason::Overloaded);
+
+    // Sent once each, and the marks, the thinking and the effort are those of the first one.
+    let mut bodies = bodies(&server).await;
+    assert_eq!(bodies.len(), 3);
+    let first = bodies.remove(0);
+    assert!(first["messages"].to_string().contains("cache_control"));
+    for mut again in bodies {
+        assert_eq!(again["max_tokens"], 0);
+        assert_eq!(again["stream"], false);
+        again["max_tokens"] = first["max_tokens"].clone();
+        again["stream"] = json!(true);
+        assert_eq!(again, first);
+    }
+    let sent = server.received_requests().await.unwrap();
+    assert_eq!(
+        sent[1].headers["anthropic-beta"],
+        sent[0].headers["anthropic-beta"]
+    );
+    // What is not the conversation's is told by the answer alone.
+    assert_eq!(heard.usage.lock().unwrap().len(), 1);
+    assert!(heard.retries.lock().unwrap().is_empty());
+    assert!(heard.failures.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn what_cannot_be_refreshed_is_not_sent() {
+    let server = server(vec![]).await;
+    // A thinking budget is part of an output there would be none of.
+    let named = json!({"models": ["claude-haiku-4-5"]});
+    let catalogue = catalogue("anthropic", &server.uri(), named);
+    let opened = catalogue.open("anthropic/claude-haiku-4-5", "session-1");
+    let opened = opened.unwrap();
+    let cache = opened.cache.unwrap();
+    let asked = request(vec![user("Hi.")]);
+    assert!(cache.refresh(asked).await.is_err());
+    assert!(bodies(&server).await.is_empty());
+
+    // Nobody said of these that a read keeps their cache, or how long.
+    for (provider, model) in [
+        ("openrouter", "anthropic/claude-sonnet-5.5"),
+        ("openai", "gpt-6.3-astra"),
+        ("deepseek", "deepseek-v4-pro"),
+    ] {
+        let catalogue = support::catalogue(provider, &server.uri(), json!({}));
+        let opened = catalogue.open(&format!("{provider}/{model}"), "session-1");
+        assert!(opened.unwrap().cache.is_none(), "{provider}");
+    }
+}

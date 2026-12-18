@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use dae_providers::{NO_PAUSES, TokenUsage};
+use dae_providers::{NO_PAUSES, PromptCache, TokenUsage};
 use protocore::contracts::llm::{
     LLMRequest, LLMResponse, LlmError, LlmErrorKind, ProviderDeltaKind, StreamCutNotice,
 };
@@ -37,6 +37,7 @@ use crate::trace::Trace;
 use crate::transcript::{INTERRUPTED, interrupted, result_message, unanswered};
 use crate::tuning;
 use crate::usage::Spent;
+use crate::warm::{self, Last};
 use crate::weight;
 
 /// A stream that says nothing for this long is dead. A model that thinks without showing it is
@@ -73,6 +74,7 @@ struct Leg {
     model: Model,
     choice: Choice,
     counted: Counted,
+    cache: Option<Arc<dyn PromptCache>>,
     /// The core's engine, for the history it builds. Taken out at the end: the engine holds the
     /// ports, and the ports hold this.
     engine: Mutex<Option<QueryEngine>>,
@@ -141,6 +143,7 @@ impl Leg {
 
     /// A request is about to go out: remember its shape.
     fn sending(&self, request: &LLMRequest) -> Sent {
+        self.agent.latest.send_replace(None);
         let trace = Trace::of(request);
         let mut template = request.clone();
         template
@@ -159,6 +162,7 @@ impl Leg {
             before,
             miss,
             messages,
+            request: None,
             began: Instant::now(),
             whole: false,
         }
@@ -171,6 +175,17 @@ impl Leg {
             None if sent.whole => TokenUsage::default(),
             None => return,
         };
+        if let (Some(request), Some(cache)) = (sent.request.take(), &self.cache) {
+            let last = Last {
+                request,
+                choice: self.choice.clone(),
+                model: self.model.clone(),
+                cache: Arc::clone(cache),
+                began: sent.began,
+                tokens: tokens.clone(),
+            };
+            self.agent.latest.send_replace(Some(Arc::new(last)));
+        }
         let used = tokens.prompt() + tokens.output;
         let miss = {
             let mut memory = self.agent.memory.lock().unwrap();
@@ -209,6 +224,7 @@ pub async fn run(agent: &Arc<Agent>, opened: Opened, choice: &Choice) -> Ended {
         model: opened.model.clone(),
         choice: choice.clone(),
         counted: opened.counted.clone(),
+        cache: opened.cache.clone(),
         engine: Mutex::default(),
         known: Mutex::default(),
         cut: Mutex::default(),
@@ -244,6 +260,8 @@ async fn drive(leg: &Arc<Leg>, opened: Opened, choice: &Choice) -> Result<Ended,
         leg.halt.cancel();
         engine.stop();
     };
+    let warm = warm::keep(agent);
+    tokio::pin!(warm);
     let mut open = true;
     let result = loop {
         tokio::select! {
@@ -254,6 +272,7 @@ async fn drive(leg: &Arc<Leg>, opened: Opened, choice: &Choice) -> Result<Ended,
                 *leg.cut.lock().unwrap() = Some(Cut::Place);
                 halt("[stopped: the time limit was reached]");
             }
+            never = &mut warm => match never {},
             event = events.next(), if open => match event {
                 None => open = false,
                 Some(event) => {
@@ -536,6 +555,8 @@ struct Sent {
     before: Option<Trace>,
     miss: Option<Value>,
     messages: usize,
+    /// The request as it went out, where its cache can be kept.
+    request: Option<LLMRequest>,
     began: Instant,
     /// Whether the reply came to its end.
     whole: bool,
@@ -560,10 +581,11 @@ impl LlmProvider for Meter {
             if let Some(cut) = leg.gate(&request) {
                 return leg.cut(cut).await;
             }
-            let sent = leg.sending(&request);
+            let mut sent = leg.sending(&request);
             if leg.agent.who.is_some() || leg.agent.session.headless() {
                 request.extra.insert(NO_PAUSES.into(), json!(true));
             }
+            sent.request = leg.cache.is_some().then(|| request.clone());
             match self.inner.stream_with_tools(&cx, request).await {
                 Ok(inner) => Ok(Box::new(Metered {
                     inner,

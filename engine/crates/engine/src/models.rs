@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 pub use dae_providers::{Callbacks, Model, Retry};
-use dae_providers::{ProviderInfo, ProviderProblem, SearchReport, SearchRequest, TokenUsage};
+use dae_providers::{
+    PromptCache, ProviderInfo, ProviderProblem, SearchReport, SearchRequest, TokenUsage,
+};
 use protocore::contracts::llm::LlmError;
 use protocore::ports::llm::LlmProvider;
 use serde_json::{Value, json};
@@ -103,6 +105,8 @@ pub struct Opened {
     pub llm: Arc<dyn LlmProvider>,
     pub model: Model,
     pub counted: Counted,
+    /// The provider's prompt cache, where reading an entry keeps it.
+    pub cache: Option<Arc<dyn PromptCache>>,
 }
 
 /// What the provider said the last request used. The core's own account of it leaves out the price
@@ -138,6 +142,7 @@ pub fn open(
         llm: opened.llm,
         model: opened.model,
         counted,
+        cache: opened.cache,
     })
 }
 

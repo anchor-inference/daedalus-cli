@@ -73,6 +73,9 @@ pub struct Spent {
     pub api_ms: i64,
     /// Whether the main conversation asked.
     pub step: bool,
+    /// A request that only kept the cache: it costs, but nobody asked a model anything.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refresh: bool,
 }
 
 impl Spent {
@@ -85,6 +88,15 @@ impl Spent {
             cost_usd: usage.reported_cost.or(priced),
             api_ms,
             step,
+            refresh: false,
+        }
+    }
+
+    /// What it took to keep the cache. The turn did not wait for it, so it has no time.
+    pub fn refresh(model: &Model, usage: &TokenUsage) -> Self {
+        Self {
+            refresh: true,
+            ..Self::new(model, usage, 0, false)
         }
     }
 }
@@ -93,7 +105,8 @@ impl Usage {
     pub fn add(&mut self, spent: &Spent) {
         let cost = spent.cost_usd.unwrap_or(0.0);
         self.cost_known &= spent.cost_usd.is_some();
-        self.requests += 1;
+        let requests = i64::from(!spent.refresh);
+        self.requests += requests;
         self.steps += i64::from(spent.step);
         self.cost_usd += cost;
         self.api_duration_ms += spent.api_ms;
@@ -111,7 +124,7 @@ impl Usage {
         });
         let row = &mut self.by_model[at];
         add(&mut row.tokens, &spent.tokens);
-        row.requests += 1;
+        row.requests += requests;
         row.cost_usd += cost;
     }
 }

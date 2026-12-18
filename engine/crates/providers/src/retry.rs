@@ -6,6 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures::future::BoxFuture;
 use protocore::contracts::llm::{
     FinishReason, LLMObservabilityContext, LLMRequest, LLMResponse, LlmError, LlmErrorKind,
     ProviderDelta, ProviderDeltaKind as Kind, ProviderFailureReason as Failure, StreamCutNotice,
@@ -22,7 +23,7 @@ use tokio::time::Instant;
 
 use crate::price::TokenUsage;
 use crate::problem::{ProviderProblem, Reason};
-use crate::wire::declined;
+use crate::wire::{Native, declined};
 
 /// How often the loop hears from a request that waits for its next attempt. Its watchdog takes
 /// silence for a dead stream.
@@ -94,6 +95,49 @@ pub struct Callbacks {
     pub load_image: Option<ImageLoader>,
 }
 
+/// A provider's prompt cache that can be kept by reading it.
+pub trait PromptCache: Send + Sync {
+    /// How long an entry lives after the start of the last request that used it.
+    fn lifetime(&self) -> Duration;
+    /// Has the provider read the prompt of `request`, as it was sent before, and answer nothing. It
+    /// is tried once, and no callback hears of it: what it used is in the answer alone.
+    fn refresh(&self, request: LLMRequest) -> BoxFuture<'_, Result<TokenUsage, ProviderProblem>>;
+}
+
+/// The cache behind a model: a request for it is prepared as every other one is, since a different
+/// effort or model name would be another entry.
+struct Kept {
+    guard: Arc<Guard>,
+    native: Native,
+    lifetime: Duration,
+}
+
+impl PromptCache for Kept {
+    fn lifetime(&self) -> Duration {
+        self.lifetime
+    }
+
+    fn refresh(
+        &self,
+        mut request: LLMRequest,
+    ) -> BoxFuture<'_, Result<TokenUsage, ProviderProblem>> {
+        self.guard.prepare(&mut request);
+        Box::pin(async move {
+            let provider = self.guard.provider.as_str();
+            match self.native.refresh(&request).await {
+                Ok(usage) => Ok(TokenUsage::from_map(&usage)),
+                Err(error) => Err(match llm_error_of(&error) {
+                    Some(known) => ProviderProblem::from_llm(provider, known),
+                    None => {
+                        let message = error.raised().to_string();
+                        ProviderProblem::new(Reason::Internal, provider, message)
+                    }
+                }),
+            }
+        })
+    }
+}
+
 /// A model behind its wire.
 pub(crate) struct Guarded {
     inner: Arc<Guard>,
@@ -119,6 +163,16 @@ impl Guarded {
         Self {
             inner: Arc::new(guard),
         }
+    }
+
+    /// The cache of `native`, the wire behind this, when it can be kept.
+    pub fn cache(&self, native: Native) -> Option<Arc<dyn PromptCache>> {
+        let lifetime = native.cache_lifetime()?;
+        Some(Arc::new(Kept {
+            guard: Arc::clone(&self.inner),
+            native,
+            lifetime,
+        }))
     }
 }
 

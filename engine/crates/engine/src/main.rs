@@ -23,6 +23,7 @@ mod trace;
 mod transcript;
 mod tuning;
 mod usage;
+mod warm;
 mod weight;
 
 use std::path::PathBuf;
