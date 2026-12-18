@@ -473,7 +473,8 @@ func (b *Backend) adopt(p *engine.Process, opened engine.OpenedSession, err erro
 				b.snap = snapshot.Open(b.snapshotDir(opened.Session.ID))
 			}
 		}
-		b.session, b.live = opened.Session, true
+		// It may have died between its answer and here.
+		b.session, b.live = opened.Session, b.proc == p
 		b.running = ""
 		b.stream = map[string]bool{}
 		b.usage = usageOf(opened.Usage, opened.Context.Used, opened.Context.Window)

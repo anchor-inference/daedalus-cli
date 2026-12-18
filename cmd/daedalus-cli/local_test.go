@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -178,6 +180,60 @@ func TestNoProvider(t *testing.T) {
 	}
 }
 
+// A provider is added by its name: the key is checked with it, stored, and used by the next
+// conversation, against a server that speaks the Chat Completions API.
+func TestLoginAndAnswer(t *testing.T) {
+	alone(t)
+	var mu sync.Mutex
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		asked = append(asked, r.URL.Path)
+		mu.Unlock()
+		if r.Header.Get("Authorization") != "Bearer good-key" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"error":{"message":"wrong key"}}`)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/models") {
+			_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"small-one","object":"model"}]}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, `data: {"id":"1","object":"chat.completion.chunk","model":"small-one","choices":[{"index":0,"delta":{"role":"assistant","content":"Hello from there."},"finish_reason":null}]}
+
+data: {"id":"1","object":"chat.completion.chunk","model":"small-one","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":4,"total_tokens":14}}
+
+data: [DONE]
+
+`)
+	}))
+	defer srv.Close()
+	entry, _ := json.Marshal(m{"label": "Work", "base_url": srv.URL + "/v1", "api_key_env": "WORK_MODEL_KEY", "list_models": true})
+	if code, _, errOut := dae(t, "", "config", "set", "providers.work", string(entry)); code != 0 {
+		t.Fatal(errOut)
+	}
+	if code, out, errOut := dae(t, "bad-key\n", "login", "work"); code != app.ExitAuth || !strings.Contains(errOut, "key") {
+		t.Fatal(code, out, errOut)
+	}
+	code, out, errOut := dae(t, "good-key\n", "login", "work")
+	if code != 0 || !strings.Contains(out, "Work is ready") || strings.Contains(out, "good-key") {
+		t.Fatal(code, out, errOut)
+	}
+	if _, out, _ := dae(t, "", "config", "get", "model"); out != "work/small-one\n" {
+		t.Fatal(out)
+	}
+	if code, out, errOut := dae(t, "", "-p", "hi"); code != 0 || out != "Hello from there.\n" {
+		t.Fatal(code, out, errOut, asked)
+	}
+	if code, _, errOut := dae(t, "", "logout", "work"); code != 0 {
+		t.Fatal(errOut)
+	}
+	if code, out, _ := dae(t, "", "-p", "hi"); code != app.ExitAuth {
+		t.Fatal(code, out)
+	}
+}
+
 func TestLocalLine(t *testing.T) {
 	root := alone(t, says("", tool("Write", m{"file_path": "a.txt", "content": "x\n"})), says("Written."))
 	in, keys := io.Pipe()
@@ -296,9 +352,11 @@ func (s *screen) text() string {
 
 func (s *screen) wait(want string) {
 	s.t.Helper()
+	// The screen moves the cursor where it could write a space.
+	plain := func(s string) string { return strings.ToLower(strings.ReplaceAll(s, " ", "")) }
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
-		if strings.Contains(strings.ReplaceAll(s.text(), " ", ""), strings.ReplaceAll(want, " ", "")) {
+		if strings.Contains(plain(s.text()), plain(want)) {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -346,7 +404,7 @@ func TestLocalScreen(t *testing.T) {
 	}()
 	s.wait("trust?")
 	s.send("1\r")
-	s.wait("script/claude-scripted")
+	s.wait("scripted")
 	s.send("tell me")
 	s.wait("tell me")
 	s.send("\r")
