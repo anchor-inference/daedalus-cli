@@ -188,6 +188,8 @@ impl ServerConfig {
     }
 }
 
+/// The variables that hold a provider's or a search service's key: those of `providers.json`
+/// (a test holds the two lists together), and what their own programs read.
 fn is_credential(name: &str) -> bool {
     const KEYS: &[&str] = &[
         "ANTHROPIC_API_KEY",
@@ -197,6 +199,18 @@ fn is_credential(name: &str) -> bool {
         "GEMINI_API_KEY",
         "GOOGLE_API_KEY",
         "XAI_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "ZAI_API_KEY",
+        "ZHIPU_API_KEY",
+        "MOONSHOT_API_KEY",
+        "DASHSCOPE_API_KEY",
+        "GROQ_API_KEY",
+        "BRAVE_API_KEY",
+        "BRAVE_SEARCH_API_KEY",
+        "TAVILY_API_KEY",
+        "EXA_API_KEY",
+        "SERPER_API_KEY",
+        "DAEDALUS_TOKEN",
     ];
     KEYS.contains(&name) || name.starts_with("AWS_")
 }
@@ -325,6 +339,30 @@ mod tests {
         };
         assert_eq!(headers(Scope::Project), ("Bearer ".into(), "secret".into()));
         assert_eq!(headers(Scope::User), ("Bearer key".into(), "secret".into()));
+    }
+
+    #[test]
+    fn the_key_of_every_provider_is_known_for_one() {
+        let providers: Value =
+            serde_json::from_str(include_str!("../../../providers/src/providers.json")).unwrap();
+        let mut seen = 0;
+        let each = |it: &Value| {
+            it.as_array()
+                .cloned()
+                .or(it.as_object().map(|it| it.values().cloned().collect()))
+        };
+        for provider in each(&providers).unwrap() {
+            let names = match &provider["api_key_env"] {
+                Value::Array(names) => names.clone(),
+                Value::Null => continue,
+                name => vec![name.clone()],
+            };
+            for name in names {
+                assert!(is_credential(name.as_str().unwrap()), "{name}");
+                seen += 1;
+            }
+        }
+        assert!(seen > 5);
     }
 
     #[test]
