@@ -139,10 +139,13 @@ func (f *FakeLocal) Providers(ctx context.Context) ([]ProviderInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return []ProviderInfo{
-		{ID: "anthropic", Label: "Anthropic", Ready: true, Variable: "ANTHROPIC_API_KEY", Stored: f.stored["anthropic"], NeedsKey: true, KeyURL: "https://console.anthropic.com/settings/keys"},
-		{ID: "openai", Label: "OpenAI", Ready: f.stored["openai"], Stored: f.stored["openai"], NeedsKey: true, KeyURL: "https://platform.openai.com/api-keys"},
-		{ID: "openrouter", Label: "OpenRouter", Ready: f.stored["openrouter"], Stored: f.stored["openrouter"], NeedsKey: true, KeyURL: "https://openrouter.ai/keys"},
-		{ID: "ollama", Label: "Ollama", Ready: f.stored["ollama"]},
+		{ID: "chatgpt", Label: "ChatGPT Plus/Pro", Group: GroupPlan, SignsIn: true, Ready: f.stored["chatgpt"], Stored: f.stored["chatgpt"], KeyURL: "https://chatgpt.com/settings/usage"},
+		{ID: "zai-plan", Label: "GLM Coding Plan", Group: GroupPlan, Ready: f.stored["zai-plan"], Stored: f.stored["zai-plan"], NeedsKey: true, KeyURL: "https://z.ai/manage-apikey/apikey-list",
+			Note: "Z.AI says which programs the plan is for, and this one is not on its list."},
+		{ID: "anthropic", Label: "Anthropic", Group: GroupAPI, Ready: true, Variable: "ANTHROPIC_API_KEY", Stored: f.stored["anthropic"], NeedsKey: true, KeyURL: "https://console.anthropic.com/settings/keys"},
+		{ID: "openai", Label: "OpenAI", Group: GroupAPI, Ready: f.stored["openai"], Stored: f.stored["openai"], NeedsKey: true, KeyURL: "https://platform.openai.com/api-keys"},
+		{ID: "openrouter", Label: "OpenRouter", Group: GroupAPI, Ready: f.stored["openrouter"], Stored: f.stored["openrouter"], NeedsKey: true, KeyURL: "https://openrouter.ai/keys"},
+		{ID: "ollama", Label: "Ollama", Group: GroupLocal, Ready: f.stored["ollama"]},
 	}, nil
 }
 
@@ -155,6 +158,44 @@ func (f *FakeLocal) AddProvider(ctx context.Context, id, key string) error {
 	defer f.mu.Unlock()
 	f.stored[id] = true
 	return nil
+}
+
+// fakeSignIn ends when the address is pasted.
+type fakeSignIn struct {
+	f    *FakeLocal
+	id   string
+	done chan struct{}
+}
+
+func (f *FakeLocal) SignIn(_ context.Context, id string) (SignInAttempt, error) {
+	return &fakeSignIn{f, id, make(chan struct{}, 1)}, nil
+}
+
+func (s *fakeSignIn) URL() string {
+	return "https://auth.example.com/authorize?client_id=dynamic_agent_client&state=fake"
+}
+
+func (s *fakeSignIn) Paste(address string) error {
+	if !strings.HasPrefix(address, "http://127.0.0.1") {
+		return errors.New("paste the whole address the browser ended at")
+	}
+	s.done <- struct{}{}
+	return nil
+}
+
+func (s *fakeSignIn) Wait(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-s.done:
+		return s.f.AddProvider(ctx, s.id, "")
+	}
+}
+
+func (s *fakeSignIn) Close() {}
+
+func (f *FakeLocal) AddServer(_ context.Context, address, _ string) (string, error) {
+	return "", errors.New("the server does not answer: " + address)
 }
 
 func (f *FakeLocal) RemoveProvider(ctx context.Context, id string) error {

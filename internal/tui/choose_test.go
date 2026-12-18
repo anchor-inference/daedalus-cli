@@ -36,8 +36,16 @@ func TestAStartQuestionIsAnsweredWithArrowsOrANumber(t *testing.T) {
 	if m = newChooser(3); !press(m, digit('2')) || m.chosen != 1 {
 		t.Errorf("the number chose %d", m.chosen)
 	}
-	if m = newChooser(12); press(m, digit('2')) || m.cursor != 1 || m.chosen != -1 {
-		t.Error("with twelve rows a digit only moves")
+	if m = newChooser(12); press(m, digit('1'), digit('1')) || m.chosen != -1 || !press(m, enter) || m.chosen != 10 {
+		t.Errorf("with twelve rows typing searches; it chose %d", m.chosen)
+	}
+	if m = newChooser(12); press(m, digit('q'), enter) || m.chosen != -1 {
+		t.Error("something was chosen where nothing matches")
+	}
+	m = newChooser(3)
+	m.q.Back = true
+	if !press(m, esc) || !m.back {
+		t.Error("esc did not go back")
 	}
 	if m = newChooser(3); !press(m, down, esc) || m.chosen != -1 {
 		t.Error("esc chose something")
@@ -53,7 +61,7 @@ func TestAStartQuestionFitsItsWindow(t *testing.T) {
 		t.Errorf("%d rows in a window of 16", len(rows))
 	}
 	text := ansi.Strip(view)
-	if !strings.Contains(text, "31. row 31") || strings.Contains(text, "\x1b") {
+	if !strings.Contains(text, "row 31") || strings.Contains(text, "\x1b") {
 		t.Errorf("the chosen row is out of sight, or an escape came through:\n%s", text)
 	}
 	for _, row := range strings.Split(text, "\n") {

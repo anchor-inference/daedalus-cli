@@ -52,9 +52,10 @@ dae
 ```
 
 The first time it asks two things, both answered with the arrow keys: whether you trust this folder, and
-who provides the model. A key that is already in your environment (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, …)
-or a model server running on this machine is found by itself. A key you type is checked and goes into the
-system's keychain.
+where the models come from. That can be a subscription you already have (ChatGPT, GLM, Kimi, MiniMax, OpenCode
+Go and more), an API key, or a model server of your own: [all providers](docs/providers.md). A key that is
+already in your environment (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, …) or a server running on this machine is
+found by itself. A key you type is checked and goes into the system's keychain.
 
 Then say what you want done. A few things worth knowing from the start:
 
@@ -136,6 +137,7 @@ release, and `dae config set update_check false` ends that.
 ## Documentation
 
 - [Using dae](docs/usage.md): first start, conversations, worktrees, where things are kept
+- [Where the models come from](docs/providers.md): subscriptions, API keys, local models, effort and context
 - [Installing](docs/installing.md): options, updating, uninstalling, how a release is checked
 - [What the agent may do](docs/permissions.md): modes, rules, settings files
 - [Headless mode](docs/headless.md): scripts and CI

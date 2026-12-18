@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/anchor-inference/daedalus-cli/internal/chatgpt"
 	"github.com/anchor-inference/daedalus-cli/internal/config"
 	"github.com/anchor-inference/daedalus-cli/internal/glob"
 	"github.com/anchor-inference/daedalus-cli/internal/permission"
@@ -317,6 +318,8 @@ type State struct {
 	// Providers are those with a key in the credential store. The store cannot be listed on every
 	// system, so their names are kept here.
 	Providers []string `json:"providers,omitempty"`
+	// ChatGPT is what this program is registered as with the person's account.
+	ChatGPT chatgpt.Account `json:"chatgpt,omitzero"`
 
 	path string
 }
@@ -327,8 +330,23 @@ func LoadState(configDir string) *State {
 	if o, err := config.ReadObject(s.path); err == nil {
 		o.Get("trusted", &s.Trusted)
 		o.Get("providers", &s.Providers)
+		o.Get("chatgpt", &s.ChatGPT)
 	}
 	return s
+}
+
+// KeepChatGPT writes the registration alone: another program may have changed the rest of the file
+// since this one read it.
+func (s *State) KeepChatGPT(a chatgpt.Account) error {
+	s.ChatGPT = a
+	o, err := config.ReadObject(s.path)
+	if err != nil {
+		o, _ = config.ParseObject(nil)
+	}
+	if err := o.Set("chatgpt", a); err != nil {
+		return err
+	}
+	return o.Write(s.path, 0o600)
 }
 
 // Save writes it.

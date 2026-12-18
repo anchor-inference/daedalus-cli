@@ -502,6 +502,23 @@ func byProvider(models []ModelOption, sep string) (sorted []ModelOption, groups 
 }
 
 // openModels lists the models; left and right change the effort of the one pointed at.
+// Detail says in a row what a model is, what it costs and how much it can read.
+func (o ModelOption) Detail(separator string) string {
+	cost := price(o.Price)
+	switch {
+	case o.Plan:
+		cost = "in the plan"
+	case o.free():
+		cost = "free"
+	}
+	window := ""
+	if o.ContextWindow > 0 {
+		window = formatTokens(o.ContextWindow) + " context"
+	}
+	parts := slices.DeleteFunc([]string{o.Description, cost, window}, func(s string) bool { return s == "" })
+	return strings.Join(parts, " "+separator+" ")
+}
+
 func (m *Model) openModels(line string) tea.Cmd {
 	p := &picker{title: "Model", loading: true, footer: "enter to choose " + m.theme.Glyphs.Separator + " ←/→ for the effort " + m.theme.Glyphs.Separator + " esc to cancel"}
 	type choice struct {
@@ -529,27 +546,7 @@ func (m *Model) openModels(line string) tea.Cmd {
 			if i := slices.Index(o.Efforts, m.session.Effort); i >= 0 {
 				c.effort = i
 			}
-			cost := price(o.Price)
-			switch {
-			case o.Plan:
-				cost = "in the plan"
-			case o.free():
-				cost = "free"
-			}
-			window := ""
-			if o.ContextWindow > 0 {
-				window = formatTokens(o.ContextWindow) + " context"
-			}
-			var detail []string
-			for _, d := range []string{o.Description, cost, window} {
-				if d != "" {
-					detail = append(detail, d)
-				}
-			}
-			if len(detail) == 0 {
-				detail = []string{o.ID}
-			}
-			item := pickItem{label: firstOf(o.Label, o.ID), detail: strings.Join(detail, " "+m.theme.Glyphs.Separator+" "), value: c, group: groups[at], find: o.ID, right: label(m, c)}
+			item := pickItem{label: firstOf(o.Label, o.ID), detail: firstOf(o.Detail(m.theme.Glyphs.Separator), o.ID), value: c, group: groups[at], find: o.ID, right: label(m, c)}
 			if o.ID == m.session.Model {
 				item.label += " " + m.theme.Glyphs.Check
 				p.cursor = len(p.items)

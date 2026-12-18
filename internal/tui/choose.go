@@ -25,6 +25,8 @@ type StartQuestion struct {
 	Title   string
 	Body    []string
 	Choices []Choice
+	// Back is true where Esc goes back to the question before.
+	Back    bool
 	Version string
 	// Dir is the folder of the settings, where the person's theme is.
 	Dir string
@@ -33,8 +35,11 @@ type StartQuestion struct {
 // ErrNotChosen is a question left with Esc or Ctrl+C.
 var ErrNotChosen = errors.New("nothing was chosen")
 
-// Choose asks a question in place, without taking the screen: arrows, a number or Enter answer it. It
-// leaves one line of what was chosen behind.
+// ErrBack is a question with Back that was left with Esc.
+var ErrBack = errors.New("back to the question before")
+
+// Choose asks a question in place, without taking the screen: arrows, a number or Enter answer it. More
+// than nine rows are searched by typing. It leaves one line of what was chosen behind.
 func Choose(ctx context.Context, in io.Reader, out io.Writer, q StartQuestion) (int, error) {
 	m := &chooser{q: q, dark: true, chosen: -1, width: 80, height: 24}
 	if q.Dir != "" {
@@ -49,6 +54,9 @@ func Choose(ctx context.Context, in io.Reader, out io.Writer, q StartQuestion) (
 		}
 		return 0, err
 	}
+	if m.back {
+		return 0, ErrBack
+	}
 	if m.chosen < 0 {
 		return 0, ErrNotChosen
 	}
@@ -56,14 +64,16 @@ func Choose(ctx context.Context, in io.Reader, out io.Writer, q StartQuestion) (
 }
 
 type chooser struct {
-	q             StartQuestion
+	q StartQuestion
+	// filter narrows the rows; cursor counts those that are left.
+	filter        string
 	theme         *theme.Theme
 	name          string
 	custom        map[string]theme.Custom
 	dark          bool
 	cursor        int
 	chosen        int
-	left          bool
+	left, back    bool
 	width, height int
 }
 
@@ -82,33 +92,89 @@ func (m *chooser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.dark = msg.IsDark()
 		m.dress()
 	case tea.KeyPressMsg:
-		switch key := msg.String(); key {
-		case "up", "k", "ctrl+p":
-			m.cursor = step(m.cursor, -1, len(m.q.Choices))
-		case "down", "j", "ctrl+n":
-			m.cursor = step(m.cursor, 1, len(m.q.Choices))
-		case "pgup", "home":
+		rows := m.rows()
+		key := msg.String()
+		if m.searches() {
+			if msg.Text != "" && msg.Mod&^tea.ModShift == 0 {
+				m.filter, m.cursor = m.filter+msg.Text, 0
+				return m, nil
+			}
+		} else {
+			switch key {
+			case "k":
+				key = "up"
+			case "j":
+				key = "down"
+			case "q":
+				key = "ctrl+c"
+			}
+		}
+		switch key {
+		case "up", "ctrl+p":
+			m.cursor = step(m.cursor, -1, len(rows))
+		case "down", "ctrl+n":
+			m.cursor = step(m.cursor, 1, len(rows))
+		case "pgup":
+			m.cursor = step(m.cursor, -10, len(rows))
+		case "pgdown":
+			m.cursor = step(m.cursor, 10, len(rows))
+		case "home":
 			m.cursor = 0
-		case "pgdown", "end":
-			m.cursor = len(m.q.Choices) - 1
+		case "end":
+			m.cursor = max(len(rows)-1, 0)
+		case "backspace":
+			r := []rune(m.filter)
+			m.filter, m.cursor = string(r[:max(len(r)-1, 0)]), 0
+		case "ctrl+u":
+			m.filter, m.cursor = "", 0
 		case "enter":
-			m.chosen = m.cursor
+			if len(rows) > 0 {
+				m.chosen = rows[m.cursor]
+				return m, tea.Quit
+			}
+		case "esc":
+			m.left, m.back = true, m.q.Back
 			return m, tea.Quit
-		case "esc", "ctrl+c", "ctrl+d", "q":
+		case "ctrl+c", "ctrl+d":
 			m.left = true
 			return m, tea.Quit
 		default:
-			// With more than nine rows a digit could be the first of two, and only moves there.
-			if len(key) == 1 && key[0] >= '1' && key[0] <= '9' && int(key[0]-'0') <= len(m.q.Choices) {
-				m.cursor = int(key[0] - '1')
-				if len(m.q.Choices) <= 9 {
-					m.chosen = m.cursor
-					return m, tea.Quit
-				}
+			if len(key) == 1 && key[0] >= '1' && int(key[0]-'0') <= len(rows) {
+				m.chosen = int(key[0] - '1')
+				return m, tea.Quit
 			}
+		}
+	case tea.PasteMsg:
+		if m.searches() {
+			m.filter, m.cursor = m.filter+printableLine(msg.Content), 0
 		}
 	}
 	return m, nil
+}
+
+// searches reports whether there are too many rows to choose by a digit.
+func (m *chooser) searches() bool { return len(m.q.Choices) > 9 }
+
+// rows are the numbers of the choices that match the search.
+func (m *chooser) rows() []int {
+	var out []int
+	for i, c := range m.q.Choices {
+		if c.Matches(m.filter) {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// Matches reports whether all words of a search are in a row.
+func (c Choice) Matches(search string) bool {
+	text := strings.ToLower(c.Label + " " + c.Note)
+	for _, word := range strings.Fields(strings.ToLower(search)) {
+		if !strings.Contains(text, word) {
+			return false
+		}
+	}
+	return true
 }
 
 func (m *chooser) View() tea.View {
@@ -137,30 +203,50 @@ func (m *chooser) View() tea.View {
 		}
 	}
 	body = append(body, "")
-	// What the frame, the hint and the text above leave of the window.
-	shown := max(min(m.height-len(body)-6, len(m.q.Choices)), 3)
-	first := min(max(m.cursor-shown/2, 0), max(len(m.q.Choices)-shown, 0))
-	widest := 0
-	for _, c := range m.q.Choices {
-		widest = max(widest, ansi.StringWidth(c.Label))
+	if m.searches() {
+		field := t.Fg(t.Palette.Text).Render(m.filter) + t.Style().Reverse(true).Render(" ")
+		if m.filter == "" {
+			field += t.Faint().Render("type to search")
+		}
+		body = append(body, row(t.Dim().Render(g.Prompt+" ")+field), "")
 	}
-	for i := first; i < min(first+shown, len(m.q.Choices)); i++ {
-		c := m.q.Choices[i]
-		number := padLeft(itoa(i+1), len(itoa(len(m.q.Choices)))) + ". "
+	rows := m.rows()
+	if len(rows) == 0 {
+		body = append(body, row(t.Dim().Render("Nothing matches")))
+	}
+	// What the frame, the hint and the text above leave of the window.
+	shown := max(min(m.height-len(body)-6, len(rows)), 3)
+	first := min(max(m.cursor-shown/2, 0), max(len(rows)-shown, 0))
+	widest := 0
+	for _, i := range rows {
+		widest = max(widest, ansi.StringWidth(m.q.Choices[i].Label))
+	}
+	// A long name must not push the notes of all others out of sight.
+	widest = min(widest, room*3/5)
+	for i := first; i < min(first+shown, len(rows)); i++ {
+		c := m.q.Choices[rows[i]]
+		number := ""
+		if !m.searches() {
+			number = itoa(i+1) + ". "
+		}
 		label, lead, style := c.Label, "  ", t.Fg(t.Palette.Text)
 		if i == m.cursor {
 			lead, style = g.Pointer+" ", t.Fg(t.Palette.Suggestion).Bold(true)
 		}
 		line := style.Render(lead) + t.Dim().Render(number) + style.Render(label)
 		if c.Note != "" {
-			line += strings.Repeat(" ", widest-ansi.StringWidth(label)+2) + t.Faint().Render(c.Note)
+			line += strings.Repeat(" ", max(widest-ansi.StringWidth(label), 0)+2) + t.Faint().Render(c.Note)
 		}
 		body = append(body, " "+ansi.Truncate(line, width-5, g.Ellipsis))
 	}
 	body = append(body, "")
 	hint := "↑↓ to move " + g.Separator + " enter to choose " + g.Separator + " esc to leave"
+	if m.q.Back {
+		hint = strings.Replace(hint, "to leave", "to go back", 1)
+	}
+	if len(rows) > shown {
+		hint = itoa(m.cursor+1) + " of " + itoa(len(rows)) + " " + g.Separator + " " + hint
+	}
 	lines := append(card(t, title, body, width), "  "+t.Faint().Render(hint))
 	return tea.NewView("\n" + strings.Join(lines, "\n") + "\n")
 }
-
-func padLeft(s string, n int) string { return strings.Repeat(" ", max(n-len(s), 0)) + s }

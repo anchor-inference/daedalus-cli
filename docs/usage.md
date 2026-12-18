@@ -4,17 +4,13 @@
 
 <p align="center"><img alt="The first question: is this a project you created or trust?" src="images/start.png" width="720"></p>
 
-The first time, `dae` asks who provides the model. Providers whose key is already in the environment
-(`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, …) and model servers that answer on this machine (Ollama, LM
-Studio) stand first. A key you type is not shown, is checked with one cheap request and goes into the
-system's keychain, or into a file only you can read where there is none. `dae login <provider>` adds
-another, `dae logout <provider>` forgets one; `/login` and `/logout` do the same in a conversation, and
-`/doctor` shows there what `dae doctor` prints. Other providers are written into the configuration:
-
-```sh
-dae config set providers.work '{"label": "Work", "base_url": "https://models.example.com/v1", "api_key_env": "WORK_KEY"}'
-dae login work
-```
+The first time, `dae` asks where the models come from: a subscription (ChatGPT, GLM, Kimi, MiniMax, OpenCode
+Go and others), an API key, or a model server of your own. Providers whose key is already in the environment
+(`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, …) and servers that answer on this machine (Ollama, LM Studio) stand
+first. A key you type is not shown, is checked with one cheap request and goes into the system's keychain, or
+into a file only you can read where there is none. `dae login` adds another, `dae logout <provider>` forgets
+one; `/login` and `/logout` do the same in a conversation, and `/doctor` shows there what `dae doctor` prints.
+[All providers, models, effort, and when a conversation is summarised](providers.md).
 
 In a folder you have not used before it asks whether you trust the project. Until you do, the project's
 own settings can only narrow what is allowed: its allow rules, hooks, variables and MCP servers are left
@@ -29,7 +25,8 @@ is asked for it, and only when that costs at most a fiftieth of the turn; `/conf
 Each is a file on this machine. Prompts you send while the agent works reach it at its next step. `!`
 runs a command of yours, `@file` attaches a file. Before a tool changes a file, the file is kept as it
 was, so `/rewind` can take back the conversation, the files, or both, or put a summary in place of what
-was said before a prompt, or from it on. A file somebody else has changed since is left alone and named. What a shell command changed is not covered: that is what git is for.
+was said before a prompt, or from it on. Text under the mouse that unfolds is underlined: a click shows the
+rest. A file somebody else has changed since is left alone and named. What a shell command changed is not covered: that is what git is for.
 
 `dae -w [name]` works in a git worktree: the last commit once more in a folder of its own, under the
 program's data, on the branch `worktree-<name>`. What is not committed here is not in it. On leaving, a

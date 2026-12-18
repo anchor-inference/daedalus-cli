@@ -271,9 +271,6 @@ impl Server {
     fn at_once(&self, method: &str, value: &Value) -> Option<Answer> {
         let answer = match method {
             "initialize" => params(value.clone()).and_then(|asked| self.initialize(asked)),
-            "providers.list" => self
-                .engine()
-                .map(|engine| json!({"providers": engine.catalogue.providers()})),
             "credentials.set" => self.engine().map(|engine| {
                 let key = value["key"].as_str().map(str::to_owned);
                 let provider = value["provider"].as_str().unwrap_or_default();
@@ -356,6 +353,12 @@ impl Server {
     async fn later(&self, method: &str, value: Value) -> Answer {
         match method {
             "models.list" => self.models(&value).await,
+            "providers.list" => {
+                let engine = self.engine()?;
+                // A local server is ready when it answers, and nobody may have asked it yet.
+                models::refresh(&engine.catalogue).await;
+                Ok(json!({"providers": engine.catalogue.providers()}))
+            }
             "session.open" => self.open(params(value)?, false).await,
             "session.history" => {
                 let asked: Named = params(value)?;

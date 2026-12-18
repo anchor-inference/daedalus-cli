@@ -692,10 +692,20 @@ func (m *Model) scrollBy(delta int) {
 // openBrowser shows an address in the browser of this machine. Through SSH that would be the wrong
 // machine, so the address is copied instead.
 func (m *Model) openBrowser(url string) tea.Cmd {
-	if os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != "" {
+	if overSSH() {
 		m.flash("Copied the link")
 		return tea.Batch(tea.SetClipboard(url), m.tick())
 	}
+	m.flash("Opening " + url)
+	return tea.Batch(m.tick(), func() tea.Msg {
+		if err := runBrowser(m.ctx, url); err != nil {
+			return resultMsg{op: "open " + url, err: err}
+		}
+		return nil
+	})
+}
+
+func runBrowser(ctx context.Context, url string) error {
 	name, args := "xdg-open", []string{url}
 	switch runtime.GOOS {
 	case "darwin":
@@ -703,13 +713,7 @@ func (m *Model) openBrowser(url string) tea.Cmd {
 	case "windows":
 		name, args = "rundll32", []string{"url.dll,FileProtocolHandler", url}
 	}
-	m.flash("Opening " + url)
-	return tea.Batch(m.tick(), func() tea.Msg {
-		ctx, cancel := context.WithTimeout(m.ctx, 10*time.Second)
-		defer cancel()
-		if err := exec.CommandContext(ctx, name, args...).Run(); err != nil {
-			return resultMsg{op: "open " + url, err: err}
-		}
-		return nil
-	})
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, name, args...).Run()
 }

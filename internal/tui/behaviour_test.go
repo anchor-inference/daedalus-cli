@@ -338,7 +338,7 @@ func TestTheStatusLineGetsTheSessionAndMayNotMoveTheCursor(t *testing.T) {
 }
 
 type keeper struct {
-	*Fake
+	*FakeLocal
 	keys  map[string]string
 	asked []string
 }
@@ -363,7 +363,7 @@ func (k *keeper) RemoveProvider(_ context.Context, id string) error {
 
 func TestLoginOfALocalAgentNeverShowsTheKey(t *testing.T) {
 	h := newHarness(t, 100, 30)
-	k := &keeper{Fake: h.fake, keys: map[string]string{}}
+	k := &keeper{FakeLocal: &FakeLocal{Fake: h.fake}, keys: map[string]string{}}
 	h.m.backend = k
 	h.typeText("/login")
 	h.key("enter")
@@ -385,16 +385,59 @@ func TestLoginOfALocalAgentNeverShowsTheKey(t *testing.T) {
 	if got := h.m.store.History("/work/project"); slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "sk-") }) {
 		t.Fatalf("the key is in the prompt history: %q", got)
 	}
-	h.key("x")
+	h.key("ctrl+d")
 	h.contains("Forget the stored key")
 	h.key("n")
 	if k.keys["one"] == "" {
 		t.Fatal("another key than y forgot the key")
 	}
-	h.key("x", "y")
+	h.key("ctrl+d", "y")
 	if k.keys["one"] != "" {
 		t.Fatal("the key was kept")
 	}
+}
+
+func TestLoginHasThreeGroupsAndSignsInInTheBrowser(t *testing.T) {
+	h := newHarness(t, 100, 40)
+	// Over SSH the link is copied and no browser is started.
+	t.Setenv("SSH_CONNECTION", "a b c d")
+	k := NewFakeLocal("/work/project")
+	h.m.backend = k
+	h.typeText("/login")
+	h.key("enter")
+	h.golden("login")
+	// The letters search, also those that mean something elsewhere.
+	h.typeText("glm")
+	h.contains("GLM Coding Plan")
+	h.contains("not on its list")
+	h.lacks("OpenRouter")
+	h.key("ctrl+u", "backspace", "backspace", "backspace")
+	h.typeText("chatgpt")
+	h.later = "signed"
+	h.key("enter")
+	h.contains("Sign in to ChatGPT")
+	h.contains("client_id=dynamic_agent_client")
+	h.send(pasteMsg("what is this"))
+	h.key("enter")
+	h.contains("paste the whole address")
+	h.send(pasteMsg("http://127.0.0.1:1455/auth/callback?code=sesame\n"))
+	h.lacks("sesame")
+	h.key("enter")
+	h.send(<-h.late)
+	h.contains("You are signed in")
+	if !k.stored["chatgpt"] {
+		t.Fatal("the sign-in was not kept")
+	}
+
+	h.typeText("another server")
+	h.key("enter")
+	h.typeText("10.0.0.5:9000")
+	h.key("enter")
+	h.contains("wants no key")
+	h.key("enter")
+	h.contains("does not answer: 10.0.0.5:9000")
+	h.key("esc")
+	h.contains("Local models")
 }
 
 // paired is an agent on this machine that is paired with a server as well.

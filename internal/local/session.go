@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/anchor-inference/daedalus-cli/internal/auth"
+	"github.com/anchor-inference/daedalus-cli/internal/chatgpt"
 	"github.com/anchor-inference/daedalus-cli/internal/config"
 	"github.com/anchor-inference/daedalus-cli/internal/engine"
 	"github.com/anchor-inference/daedalus-cli/internal/hands"
@@ -23,8 +24,8 @@ import (
 )
 
 var (
-	_ tui.Everything     = (*Backend)(nil)
-	_ tui.ProviderKeeper = (*Backend)(nil)
+	_ tui.Everything = (*Backend)(nil)
+	_ tui.OwnAgent   = (*Backend)(nil)
 )
 
 // Start opens a session: a new one, the last of this folder, a named one, or a copy of one.
@@ -147,6 +148,8 @@ func (b *Backend) Send(ctx context.Context, prompt tui.Prompt) error {
 	if err != nil {
 		return err
 	}
+	// The minute's round does not run while a laptop sleeps.
+	b.renew(time.Minute)
 	if prompt.ClientID == "" {
 		prompt.ClientID = b.newID("prompt")
 	}
@@ -873,9 +876,14 @@ func (b *Backend) Providers(ctx context.Context) ([]tui.ProviderInfo, error) {
 	if err := b.global(ctx, "providers.list", nil, &found); err != nil {
 		return nil, err
 	}
+	own := b.ownServers()
 	out := make([]tui.ProviderInfo, 0, len(found.Providers))
 	for _, p := range found.Providers {
-		info := tui.ProviderInfo{ID: p.ID, Label: p.Label, Ready: p.Configured, KeyURL: p.KeyURL, NeedsKey: p.Env != "", Stored: slices.Contains(b.opt.State.Providers, p.ID)}
+		info := tui.ProviderInfo{ID: p.ID, Label: p.Label, Group: p.Group, Ready: p.Configured, KeyURL: p.KeyURL, Note: p.Note, NeedsKey: p.Env != "", SignsIn: p.SignIn != "",
+			Stored: slices.Contains(b.opt.State.Providers, p.ID), Own: own[p.ID]}
+		if p.ID == chatGPT {
+			info.KeyURL = chatgpt.UsagePage
+		}
 		if p.Env != "" && os.Getenv(p.Env) != "" {
 			info.Variable = p.Env
 		}
@@ -919,18 +927,34 @@ func (b *Backend) AddProvider(ctx context.Context, id, key string) error {
 	if err := b.opt.Store.Set(account(id), key); err != nil {
 		return fmt.Errorf("the key works, but it could not be stored: %w", err)
 	}
-	if !slices.Contains(b.opt.State.Providers, id) {
-		b.opt.State.Providers = append(b.opt.State.Providers, id)
-		if err := b.opt.State.Save(); err != nil {
-			return err
-		}
+	if err := b.rememberProvider(id); err != nil {
+		return err
 	}
 	return b.global(ctx, "credentials.set", params, nil)
 }
 
+func (b *Backend) rememberProvider(id string) error {
+	if slices.Contains(b.opt.State.Providers, id) {
+		return nil
+	}
+	b.opt.State.Providers = append(b.opt.State.Providers, id)
+	return b.opt.State.Save()
+}
+
 func (b *Backend) RemoveProvider(ctx context.Context, id string) error {
-	if err := ForgetProvider(b.opt.Store, b.opt.State, id); err != nil {
+	var err error
+	if id == chatGPT {
+		err = b.chatgpt.end(ctx)
+	} else {
+		err = ForgetProvider(b.opt.Store, b.opt.State, id)
+	}
+	if errors.Is(err, ErrNotTold) {
+		b.emit(tui.Notice{Level: tui.NoticeWarning, Text: "ChatGPT could not be told of it. " + ErrNotTold.Error() + "."})
+	} else if err != nil {
 		return err
+	}
+	if b.ownServers()[id] {
+		return b.editServers(func(servers *config.Object) error { servers.Delete(id); return nil })
 	}
 	return b.global(ctx, "credentials.set", map[string]any{"provider": id, "key": nil}, nil)
 }

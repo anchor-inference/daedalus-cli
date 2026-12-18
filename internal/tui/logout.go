@@ -32,7 +32,11 @@ func (m *Model) secretsKept(ctx context.Context) ([]secretKept, error) {
 			if p.Variable != "" {
 				after += " " + p.Variable + " is set, and its key is used from now on."
 			}
-			out = append(out, secretKept{id: p.ID, label: p.Label, detail: "its key", after: after,
+			detail := "its key"
+			if p.SignsIn {
+				detail, after = "the sign-in", "You are signed out of "+p.Label+"."
+			}
+			out = append(out, secretKept{id: p.ID, label: p.Label, detail: detail, after: after,
 				forget: func(ctx context.Context) error { return keeper.RemoveProvider(ctx, p.ID) }})
 		}
 	}

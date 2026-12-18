@@ -1,0 +1,40 @@
+╭─ Daedalus ───────────────────────────────────────────────────────────────╮
+│                                                                          │
+│   ▚▖ ▟▙ ▗▞   claude-sonnet · medium · http://127.0.0.1:8765              │
+│   ▝▜▛▘▝▜▛▘   /work/project                                               │
+│     ▜▄▄▛     / commands  @ files  ! shell  ? shortcuts                   │
+│                                                                          │
+╰──────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Providers
+
+  Where the models come from. One is enough; keys are kept in this machine's credential store.
+
+  ❯  type to search
+
+  Subscriptions
+  ❯ ChatGPT Plus/Pro
+    GLM Coding Plan
+
+  API keys
+    Anthropic                                                                              ✔ ready
+    OpenAI                                                                                 ✔ ready
+    OpenRouter
+
+  Local models
+    Ollama
+    Another server (OpenAI-compatible)
+
+  Your plan pays for the models. You sign in in the browser; there is no key.
+  What is left of it: https://chatgpt.com/settings/usage
+
+  enter to sign in · esc to close

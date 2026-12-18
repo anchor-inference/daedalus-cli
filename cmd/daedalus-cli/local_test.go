@@ -288,6 +288,15 @@ data: [DONE]
 	if code, out, _ := dae(t, "", "-p", "hi"); code != app.ExitAuth {
 		t.Fatal(code, out)
 	}
+	// The same server by its address alone, found through the questions: local models, the last row.
+	providers := strings.NewReplacer("http://", "", ":", "-", ".", "-").Replace(srv.URL)
+	code, out, errOut = dae(t, "3\n6\n"+strings.TrimPrefix(srv.URL, "http://")+"\ngood-key\n", "login")
+	if code != 0 || !strings.Contains(out, "Subscriptions") || !strings.Contains(out, providers+" is ready") || strings.Contains(out, "good-key") {
+		t.Fatal(code, out, errOut)
+	}
+	if code, out, errOut := dae(t, "", "-p", "hi"); code != 0 || out != "Hello from there.\n" {
+		t.Fatal(code, out, errOut)
+	}
 }
 
 func TestLocalLine(t *testing.T) {

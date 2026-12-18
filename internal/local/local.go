@@ -11,11 +11,13 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/anchor-inference/daedalus-cli/internal/auth"
+	"github.com/anchor-inference/daedalus-cli/internal/chatgpt"
 	"github.com/anchor-inference/daedalus-cli/internal/config"
 	"github.com/anchor-inference/daedalus-cli/internal/engine"
 	"github.com/anchor-inference/daedalus-cli/internal/hands"
@@ -76,6 +78,7 @@ type Backend struct {
 	opt      Options
 	places   settings.Places
 	settings settings.Settings
+	chatgpt  *signIn
 	policy   *permission.Policy
 	hands    *hands.Hands
 	temp     string
@@ -135,6 +138,7 @@ func New(opt Options) (*Backend, error) {
 		pending: map[string]*ask{}, calls: map[string]permission.Call{}, once: map[string]int{}, jobOf: map[string]string{}, opened: make(chan struct{}), done: make(chan struct{})}
 	b.places = settings.Places{Cwd: opt.Cwd, ConfigDir: opt.ConfigDir, Home: opt.Home, Trusted: opt.Trusted, Extra: opt.Settings}
 	b.settings = settings.Load(b.places)
+	b.chatgpt = newSignIn(opt.Store, opt.State, opt.ConfigDir, opt.Version)
 
 	mode := permission.Auto
 	if b.settings.Mode != "" {
@@ -202,6 +206,7 @@ func New(opt Options) (*Backend, error) {
 	for _, n := range b.settings.Notices {
 		b.emit(tui.Notice{Level: tui.NoticeWarning, Text: n})
 	}
+	go b.keepSignedIn()
 	return b, nil
 }
 
@@ -287,7 +292,20 @@ func (r recorder) After(path string) {
 // credentials are the keys in the store, by provider.
 func (b *Backend) credentials() map[string]string {
 	keys := map[string]string{}
-	for _, id := range b.opt.State.Providers {
+	for _, id := range slices.Clone(b.opt.State.Providers) {
+		if id == chatGPT {
+			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+			token, err := b.chatgpt.token(ctx)
+			cancel()
+			if errors.Is(err, chatgpt.ErrSignInAgain) {
+				b.signedOut(err)
+				continue
+			}
+			if token != "" {
+				keys[id] = token
+				continue
+			}
+		}
 		key, err := b.opt.Store.Get(account(id))
 		if err != nil {
 			b.emit(tui.Notice{Level: tui.NoticeWarning, Text: fmt.Sprintf("The key of %s could not be read from the %s: %v", id, b.opt.Store.Backend(), err)})
@@ -363,6 +381,11 @@ func (b *Backend) engine(ctx context.Context) (*engine.Process, error) {
 func (b *Backend) watch(p *engine.Process) {
 	<-p.Done()
 	b.mu.Lock()
+	if b.proc != p {
+		// It was ended here, to start another.
+		b.mu.Unlock()
+		return
+	}
 	b.proc, b.live = nil, false
 	closed, run, id := b.closed, b.running, b.session.ID
 	b.running = ""
@@ -410,10 +433,22 @@ func (b *Backend) ready(ctx context.Context) (*engine.Process, string, error) {
 	if live {
 		return p, id, nil
 	}
-	if _, err := b.open(ctx, engine.OpenSession{Resume: id}); err != nil {
-		return nil, "", fmt.Errorf("take the conversation up again: %w", err)
+	if b.opt.Ephemeral || b.transcript(id) != "" {
+		if _, err := b.open(ctx, engine.OpenSession{Resume: id}); err != nil {
+			return nil, "", fmt.Errorf("take the conversation up again: %w", err)
+		}
+		return p, id, nil
 	}
-	return p, id, nil
+	// Nothing was said in it yet, so there is nothing to take up: a new one in its place.
+	b.mu.Lock()
+	fresh := engine.OpenSession{Model: b.session.Model, Effort: b.session.Effort}
+	b.mu.Unlock()
+	opened, err := b.open(ctx, fresh)
+	if err != nil {
+		return nil, "", err
+	}
+	b.emit(tui.SessionUpdated{Info: b.info(opened.Session)})
+	return p, opened.Session.ID, nil
 }
 
 // call asks the engine something about the open session.

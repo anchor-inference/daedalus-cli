@@ -118,29 +118,12 @@ func (t *terminal) secret(prompt string) (string, error) {
 	})
 }
 
-// choose asks for a number from 1 to n; empty is def, when that is not zero.
-func (t *terminal) choose(prompt string, n, def int) (int, error) {
-	for {
-		s, err := t.line(prompt)
-		if err != nil {
-			return 0, err
-		}
-		if s == "" && def > 0 {
-			return def, nil
-		}
-		if i, err := strconv.Atoi(s); err == nil && i >= 1 && i <= n {
-			return i, nil
-		}
-		fmt.Fprintf(t.out, "  a number from 1 to %d, please\n", n)
-	}
-}
-
 // pick asks a question with a few answers and gives the number of the one chosen, from 1: with arrows
 // on a terminal, in lines to a screen reader or a terminal without cursor control.
 func (t *terminal) pick(q tui.StartQuestion) (int, error) {
-	dir, _ := config.Dir()
-	if t.interactive() && !strings.EqualFold(os.Getenv("TERM"), "dumb") && !(&tui.FileStore{Dir: dir}).LoadPrefs().ScreenReader {
-		q.Dir, q.Version = dir, version
+	if t.draws() {
+		q.Dir, _ = config.Dir()
+		q.Version = version
 		n, err := tui.Choose(t.ctx, t.in, t.out, q)
 		if errors.Is(err, tui.ErrNotChosen) {
 			return 0, errLeft
@@ -154,10 +137,53 @@ func (t *terminal) pick(q tui.StartQuestion) (int, error) {
 	if len(q.Body) > 0 {
 		fmt.Fprintln(t.out)
 	}
-	for i, c := range q.Choices {
-		fmt.Fprintln(t.out, strings.TrimRight(fmt.Sprintf("  %2d. %-22s %s", i+1, c.Label, c.Note), " "))
+	if q.Back {
+		q.Choices = append(slices.Clone(q.Choices), tui.Choice{Label: "Go back"})
 	}
-	return t.choose("\n  [1] > ", len(q.Choices), 1)
+	// A long list is not read out whole: a part of the name finds the rows.
+	const most = 20
+	search := ""
+	for {
+		shown := 0
+		for i, c := range q.Choices {
+			if !c.Matches(search) {
+				continue
+			}
+			if shown++; shown <= most {
+				fmt.Fprintln(t.out, strings.TrimRight(fmt.Sprintf("  %2d. %-22s %s", i+1, c.Label, c.Note), " "))
+			}
+		}
+		prompt := "\n  a number > "
+		if len(q.Choices) > most {
+			if shown > most {
+				fmt.Fprintf(t.out, "  … and %d more\n", shown-most)
+			}
+			prompt = "\n  a number, or a part of the name > "
+		}
+		s, err := t.line(prompt)
+		if err != nil {
+			return 0, err
+		}
+		n, err := strconv.Atoi(s)
+		switch {
+		case err == nil && n == len(q.Choices) && q.Back:
+			return 0, tui.ErrBack
+		case err == nil && n >= 1 && n <= len(q.Choices):
+			return n, nil
+		case s == "" && len(q.Choices) <= most:
+			return 1, nil
+		case err != nil && len(q.Choices) > most:
+			search = s
+		default:
+			fmt.Fprintf(t.out, "  a number from 1 to %d, please\n", len(q.Choices))
+		}
+	}
+}
+
+// draws reports whether questions are asked with arrows on this terminal.
+func (t *terminal) draws() bool {
+	dir, _ := config.Dir()
+	return t.interactive() && !strings.EqualFold(os.Getenv("TERM"), "dumb") && !(&tui.FileStore{Dir: dir}).LoadPrefs().ScreenReader
 }
 
 // localOptions are what every command about this machine's agent needs.
@@ -387,82 +413,176 @@ func firstRun(ctx context.Context, t *terminal, b *local.Backend, o local.Option
 	return addProvider(ctx, t, b, providers, "")
 }
 
-// addProvider lets a person choose a provider, or takes the one named, gets its key and checks it.
+// addProvider lets a person choose a provider, or takes the one named, gets what it needs and checks it.
 func addProvider(ctx context.Context, t *terminal, b *local.Backend, providers []tui.ProviderInfo, id string) error {
-	// Those that are ready come first: a key in the environment, a server on this machine.
-	slices.SortStableFunc(providers, func(a, b tui.ProviderInfo) int {
-		rank := func(p tui.ProviderInfo) int {
-			switch {
-			case p.Ready:
-				return 0
-			case p.KeyURL != "":
-				return 1
-			}
-			return 2
-		}
-		return rank(a) - rank(b)
-	})
-	for {
+	if id != "" {
 		at := slices.IndexFunc(providers, func(p tui.ProviderInfo) bool { return p.ID == id })
-		if id != "" && at < 0 {
-			var names []string
-			for _, p := range providers {
-				names = append(names, p.ID)
-			}
-			return usageError{fmt.Errorf("there is no provider %q; the known ones are %s. Others are written into config.json under `providers`", id, strings.Join(names, ", "))}
+		if at < 0 {
+			return usageError{unknownProvider(providers, id)}
 		}
-		if id == "" {
-			q := tui.StartQuestion{Title: "Who provides the model?", Body: []string{"The agent runs on this machine, with your own key or a model server of yours."}}
-			for _, p := range providers {
-				q.Choices = append(q.Choices, tui.Choice{Label: p.Label, Note: p.State()})
-			}
-			n, err := t.pick(q)
-			if err != nil {
-				return err
-			}
-			at = n - 1
+		if err := connect(ctx, t, b, &providers[at]); err != nil {
+			return err
 		}
-		p := providers[at]
-		err := connect(ctx, t, b, p)
-		if err == nil {
+		return chooseModel(ctx, t, b, providers[at])
+	}
+	for {
+		p, err := whichProvider(t, tui.GroupProviders(providers))
+		if err != nil {
+			return err
+		}
+		if err = connect(ctx, t, b, &p); err == nil {
 			return chooseModel(ctx, t, b, p)
 		}
-		if errors.Is(err, errLeft) || ctx.Err() != nil || id != "" {
+		if errors.Is(err, errLeft) || ctx.Err() != nil {
 			return err
 		}
 		fmt.Fprintf(t.out, "\n  That did not work: %v\n", err)
 	}
 }
 
-func connect(ctx context.Context, t *terminal, b *local.Backend, p tui.ProviderInfo) error {
-	key := ""
-	if p.Variable != "" {
-		answer, err := t.line(fmt.Sprintf("\n  Use the key in %s? [Y/n] ", p.Variable))
+func unknownProvider(providers []tui.ProviderInfo, id string) error {
+	var lines []string
+	for _, g := range tui.GroupProviders(providers) {
+		var names []string
+		for _, p := range g.Providers {
+			if p.ID != tui.OwnServer {
+				names = append(names, p.ID)
+			}
+		}
+		lines = append(lines, "  "+g.Title+": "+strings.Join(names, ", "))
+	}
+	return fmt.Errorf("there is no provider %q. The known ones are:\n%s\nA server of your own is added with `dae login`, under Local models", id, strings.Join(lines, "\n"))
+}
+
+// whichProvider asks how the models are to be paid for, and then for the provider.
+func whichProvider(t *terminal, groups []tui.ProviderGroup) (tui.ProviderInfo, error) {
+	for {
+		q := tui.StartQuestion{Title: "Where do the models come from?", Body: []string{"The agent runs on this machine. /login adds more later."}}
+		for _, g := range groups {
+			c := tui.Choice{Label: g.Title, Note: g.Note}
+			// Those that are ready come first in a group.
+			if len(g.Providers) > 0 && g.Providers[0].Ready {
+				c.Note = g.Providers[0].Label + " is ready"
+			}
+			q.Choices = append(q.Choices, c)
+		}
+		n, err := t.pick(q)
+		if err != nil {
+			return tui.ProviderInfo{}, err
+		}
+		g := groups[n-1]
+		q = tui.StartQuestion{Title: g.Title, Back: true}
+		for _, p := range g.Providers {
+			q.Choices = append(q.Choices, tui.Choice{Label: p.Label, Note: p.State()})
+		}
+		n, err = t.pick(q)
+		if err == nil {
+			return g.Providers[n-1], nil
+		}
+		if !errors.Is(err, tui.ErrBack) {
+			return tui.ProviderInfo{}, err
+		}
+	}
+}
+
+// connect gets what a provider needs and tries it. A server of the person's own is known by its id
+// afterwards.
+func connect(ctx context.Context, t *terminal, b *local.Backend, p *tui.ProviderInfo) error {
+	if p.Note != "" {
+		fmt.Fprintf(t.out, "\n  %s\n", p.Note)
+	}
+	switch {
+	case p.ID == tui.OwnServer:
+		address, err := t.line("\n  Its address, such as http://127.0.0.1:8000/v1: ")
 		if err != nil {
 			return err
 		}
-		if a := strings.ToLower(answer); a != "" && a != "y" && a != "yes" {
-			p.Variable = ""
-		}
-	}
-	if p.NeedsKey && p.Variable == "" {
-		if p.KeyURL != "" {
-			fmt.Fprintf(t.out, "\n  A key for %s is made at %s\n", p.Label, p.KeyURL)
-		}
-		var err error
-		if key, err = t.secret("  Key (not shown while you type): "); err != nil {
+		key, err := t.secret("  Key (not shown while you type; enter if it wants none): ")
+		if err != nil {
 			return err
 		}
-		if key == "" {
-			return errors.New("no key was given")
+		fmt.Fprintln(t.out, "  Asking it for its models…")
+		if p.ID, err = b.AddServer(ctx, address, key); err != nil {
+			p.ID = tui.OwnServer
+			return err
 		}
-	}
-	fmt.Fprintln(t.out, "  Checking…")
-	if err := b.AddProvider(ctx, p.ID, key); err != nil {
-		return err
+		p.Label = p.ID
+	case p.SignsIn:
+		if err := signIn(ctx, t, b, *p); err != nil {
+			return err
+		}
+	default:
+		key, err := askKey(t, *p)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(t.out, "  Checking…")
+		if err := b.AddProvider(ctx, p.ID, key); err != nil {
+			return err
+		}
 	}
 	fmt.Fprintf(t.out, "  %s is ready.\n", p.Label)
 	return nil
+}
+
+// askKey is the key a provider needs, or "" when it needs none or has one in the environment.
+func askKey(t *terminal, p tui.ProviderInfo) (string, error) {
+	if p.Variable != "" {
+		answer, err := t.line(fmt.Sprintf("\n  Use the key in %s? [Y/n] ", p.Variable))
+		if err != nil {
+			return "", err
+		}
+		if a := strings.ToLower(answer); a == "" || a == "y" || a == "yes" {
+			return "", nil
+		}
+	}
+	if !p.NeedsKey {
+		return "", nil
+	}
+	if p.KeyURL != "" {
+		fmt.Fprintf(t.out, "\n  A key for %s is made at %s\n", p.Label, p.KeyURL)
+	}
+	key, err := t.secret("  Key (not shown while you type): ")
+	if err == nil && key == "" {
+		err = errors.New("no key was given")
+	}
+	return key, err
+}
+
+// signIn opens the browser and waits for it.
+func signIn(ctx context.Context, t *terminal, b *local.Backend, p tui.ProviderInfo) error {
+	attempt, err := b.SignIn(ctx, p.ID)
+	if err != nil {
+		return err
+	}
+	defer attempt.Close()
+	if tui.OpenPage(ctx, attempt.URL()) == nil {
+		fmt.Fprintf(t.out, "\n  Sign in to %s in the browser. If no page opened, open this one:\n\n%s\n", p.Label, attempt.URL())
+	} else {
+		fmt.Fprintf(t.out, "\n  Sign in to %s on this page, in any browser:\n\n%s\n", p.Label, attempt.URL())
+	}
+	if t.draws() {
+		err := tui.AwaitSignIn(ctx, t.in, t.out, attempt)
+		if errors.Is(err, tui.ErrNotChosen) {
+			return errLeft
+		}
+		return err
+	}
+	for {
+		address, err := t.line("\n  Press enter when the browser says it is done. If it ends at a page that does not load, paste the address of that page: ")
+		if err != nil {
+			return err
+		}
+		if address == "" {
+			break
+		}
+		if err := attempt.Paste(address); err == nil {
+			break
+		} else {
+			fmt.Fprintf(t.out, "  %v\n", err)
+		}
+	}
+	return attempt.Wait(ctx)
 }
 
 // chooseModel keeps a model of the provider just added as the person's, when the one that would be
@@ -487,10 +607,9 @@ func chooseModel(ctx context.Context, t *terminal, b *local.Backend, p tui.Provi
 	}
 	n := 1
 	if len(own) > 1 {
-		shown := own[:min(len(own), 12)]
 		q := tui.StartQuestion{Title: "Which model?", Body: []string{"/model changes it later."}}
-		for _, m := range shown {
-			q.Choices = append(q.Choices, tui.Choice{Label: orID(m)})
+		for _, m := range own {
+			q.Choices = append(q.Choices, tui.Choice{Label: orID(m), Note: m.Detail("·")})
 		}
 		if n, err = t.pick(q); err != nil {
 			return err
@@ -643,8 +762,15 @@ func localLogout(ctx context.Context, id string, stdout, stderr io.Writer) int {
 	if !slices.Contains(o.State.Providers, id) {
 		return fail(stderr, usageError{fmt.Errorf("no key of %q is stored; stored are: %s", id, orNone(strings.Join(o.State.Providers, ", ")))})
 	}
-	if err := local.ForgetProvider(o.Store, o.State, id); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	err = local.SignOut(ctx, o.Store, o.State, o.ConfigDir, version, id)
+	if err != nil {
 		return fail(stderr, err)
+	}
+	if id == "chatgpt" {
+		fmt.Fprintln(stdout, "You are signed out of ChatGPT.")
+		return 0
 	}
 	fmt.Fprintf(stdout, "The key of %s is gone from the %s. It still works until you revoke it with the provider.\n", id, o.Store.Backend())
 	return 0

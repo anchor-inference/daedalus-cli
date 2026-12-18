@@ -41,6 +41,9 @@ func (c *testClock) advance(d time.Duration) {
 var testEpoch = time.Date(2026, 11, 2, 14, 30, 0, 0, time.UTC)
 
 type harness struct {
+	// later is a question to the backend that waits for the person: its answer comes through late.
+	later string
+	late  chan tea.Msg
 	t     testing.TB
 	m     *Model
 	fake  *Fake
@@ -95,6 +98,14 @@ func (h *harness) run(cmd tea.Cmd, depth int) {
 		}
 	case tea.QuitMsg:
 		h.m.quitting = true
+	case loadMsg:
+		_, next := h.m.Update(msg)
+		if msg.kind != h.later {
+			h.run(next, depth+1)
+			return
+		}
+		h.late = make(chan tea.Msg, 1)
+		go func() { h.late <- next() }()
 	default:
 		if isProgramMsg(msg) {
 			return

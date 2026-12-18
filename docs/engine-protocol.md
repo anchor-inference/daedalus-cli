@@ -43,7 +43,7 @@ Errors use JSON-RPC's `error` with a `code`, a `message` a person can read, and 
 |---|---|
 | `initialize` | `{protocol: 1, client: {name, version}, config_dir, data_dir, log_file?, credentials: {<provider id>: <key>}}` → `{protocol: 1, engine: {version, core_version}}` |
 | `credentials.set` | `{provider, key}` (`key: null` forgets it) → `{}` |
-| `providers.list` | → `{providers: [{id, label, wire, configured, env, key_url}]}`: every provider that could be used, and whether it has a credential |
+| `providers.list` | → `{providers: [{id, label, wire, configured, env, key_url, group, sign_in, note}]}`: every provider that could be used, and whether it has a credential. `group` is `plan`, `api` or `local`. With `sign_in` (`chatgpt`) the client signs the person in and hands over the access token as the key, again whenever it has a new one. Local servers are asked first, for at most a second and a half |
 | `providers.check` | `{provider, key?}` → `{ok, models?, error?}`: one cheap authenticated request; `models` is how many the provider lists, where it says |
 | `models.list` | `{session_id?}` → `{default, small, models: [Model]}`: the models of configured providers; with a session, of those its folder configures too. Those that list their own are asked again when their list is old, for at most a second and a half |
 | `session.open` | `{cwd, trusted, resume?: <id>, continue?: bool, fork?: bool, model?, effort?, tools: [ToolSpec], append_system_prompt?, headless?, ephemeral?, max_turns?, max_cost_usd?, deadline_ms?, answer_schema?, settings?, mcp_servers?}` → `{session: SessionInfo, history: [Event], queue, todos, usage, context}` |
@@ -60,6 +60,7 @@ Errors use JSON-RPC's `error` with a `code`, a `message` a person can read, and 
 | `queue.withdraw` | `{session_id, id}` → `{text}` |
 | `session.set_model` | `{session_id, model, effort?}` → `{model, effort}`; from the next request on |
 | `session.set_guard` | `{session_id, guard}` → `{}`: so the prompt can say plan mode is on |
+| `session.set_compaction` | `{session_id, compaction: {auto?: bool, at?: number} \| null}` → `Context`: when this conversation is summarised by itself, kept with it; `at` is a share of the window from 0.1 to 1, or a number of tokens from 20000. `null` goes back to `compaction` of the configuration |
 | `session.compact` | `{session_id, focus?, prompt_id?}` → `{}`; progress comes as events. With `prompt_id` what came before that prompt is summarised, and the prompt and everything after it stay as they are; not while a turn runs, nor when the prompt is in a summary itself |
 | `session.context` | `{session_id}` → `Context`: what fills the window, by part |
 | `session.usage` | `{session_id}` → `Usage` |
@@ -120,10 +121,10 @@ the schema leaves one reading: a number in a string, a JSON text where an object
 single item where a list belongs.
 
 `Model` is `{id, label, provider, context_window, max_output_tokens, efforts: [string],
-default_effort, images, search, price: {input, output, cache_read, cache_write} | null}`, prices in dollars
+default_effort, images, search, plan, price: {input, output, cache_read, cache_write} | null}`, prices in dollars
 per million tokens. `id` is `<provider>/<model>`. `search` says that the
 provider can search the web itself: `WebSearch` is offered to such a model without a search service in
-the settings, and the search is a request of its own in `usage`.
+the settings, and the search is a request of its own in `usage`. `plan` says that a subscription pays for it.
 
 `SessionInfo` is `{id, title, cwd, branch, model, effort, created_at}`.
 

@@ -428,10 +428,10 @@ func TestNothingOfTheBackendIsHidden(t *testing.T) {
 	if _, ok := b.(tui.Everything); !ok {
 		t.Fatal("a backend with everything lost some of it under the bridge")
 	}
-	if _, ok := b.(tui.ProviderKeeper); ok {
+	if _, ok := b.(tui.OwnAgent); ok {
 		t.Fatal("a backend without keys of its own got them under the bridge")
 	}
-	if _, ok := Wrap(tui.NewFakeLocal("/work"), Options{}).(tui.ProviderKeeper); !ok {
+	if _, ok := Wrap(tui.NewFakeLocal("/work"), Options{}).(tui.OwnAgent); !ok {
 		t.Fatal("the keys of an agent on this machine are hidden under the bridge")
 	}
 	if _, ok := b.(tui.Doctor); !ok {
