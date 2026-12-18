@@ -240,6 +240,128 @@ func TestRebindingIsJudgedOnTheAddressDialled(t *testing.T) {
 	}
 }
 
+// Opening a page of this machine opens it to the names that are always this machine, not to every name
+// that comes to lead here: a page of the internet could otherwise have its own name do so.
+func TestANameThatTurnsToThisMachineIsRefused(t *testing.T) {
+	s := newSetup(t)
+	before := s.p.Redirect
+	s.p.Redirect = func(a netip.AddrPort) netip.AddrPort {
+		if a.Addr().IsLoopback() {
+			return s.private.addr()
+		}
+		return before(a)
+	}
+	c := proxied(s.p)
+	post := func(url, origin string) int {
+		t.Helper()
+		r, _ := http.NewRequest("POST", url, strings.NewReader("x"))
+		r.Header.Set("Origin", origin)
+		resp, err := c.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	s.p.Open(s.p.Judge(t.Context(), "http://localhost:3000/"))
+	if code := post("http://127.0.0.1:8000/", "http://localhost:3000"); code != 200 {
+		t.Fatalf("another port of this machine: %d", code)
+	}
+	if code, _ := get(t, c, "http://rebind.test/"); code != 200 {
+		t.Fatal("the page did not come")
+	}
+	s.p.tr.CloseIdleConnections()
+	s.res.set("rebind.test", "127.0.0.1")
+	s.res.set("new.rebind.test", "127.0.0.1")
+	hits := s.private.hits.Load()
+	for _, u := range []string{"http://rebind.test/secret", "http://new.rebind.test/secret"} {
+		s.p.Expect(u)
+		if code, body := get(t, c, u); code != 403 {
+			t.Errorf("%s: %d %q", u, code, body)
+		}
+		if code := post(u, "http://rebind.test"); code != 403 {
+			t.Errorf("POST %s: %d", u, code)
+		}
+	}
+	if n := s.private.hits.Load() - hits; n != 0 {
+		t.Errorf("%d requests arrived", n)
+	}
+	if v := s.p.Judge(t.Context(), "http://rebind.test/"); v.Decision != Deny || v.Reason != ReasonRebound {
+		t.Errorf("a name that was on the internet: %+v", v)
+	}
+
+	// A name that leads here from the start can be opened, by that name and for this machine only.
+	v := s.p.Judge(t.Context(), "http://new.rebind.test/")
+	if v.Decision != Ask || v.Reason != ReasonLocal {
+		t.Fatalf("a name of this machine: %+v", v)
+	}
+	s.p.Open(v)
+	s.p.Expect("http://new.rebind.test/")
+	if code, body := get(t, c, "http://new.rebind.test/"); code != 200 {
+		t.Errorf("after it was opened: %d %q", code, body)
+	}
+	s.res.set("new.rebind.test", "10.255.254.1")
+	if v := s.p.Judge(t.Context(), "http://new.rebind.test/"); v.Decision != Ask || v.Reason != ReasonPrivate {
+		t.Errorf("the same name on the private network: %+v", v)
+	}
+	s.res.set("new.rebind.test", "203.0.113.10")
+	if v := s.p.Judge(t.Context(), "http://new.rebind.test/"); v.Reason != ReasonRebound {
+		t.Errorf("the same name on the internet: %+v", v)
+	}
+
+	// What the wall knows goes with the pages to the browser that takes this one's place.
+	next, _ := newWall(t, map[string][]string{"rebind.test": {"127.0.0.1"}})
+	next.Take(s.p)
+	if v := next.Judge(t.Context(), "http://rebind.test/"); v.Reason != ReasonRebound {
+		t.Errorf("after the browser was started again: %+v", v)
+	}
+}
+
+// A request that names nobody reaches the private network only where the browser itself was sent there.
+func TestWhereTheBrowserIsSentIsLetThroughOnce(t *testing.T) {
+	s := newSetup(t)
+	s.private.srv.Config.Handler = http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		rw.Header().Set("Referrer-Policy", "strict-origin, no-referrer")
+		if r.URL.Path == "/start" {
+			http.Redirect(rw, r, "/landed", http.StatusFound)
+		}
+	})
+	s.public.srv.Config.Handler = http.RedirectHandler("http://private.test/from-outside", http.StatusFound)
+	s.p.Open(s.p.Judge(t.Context(), "http://private.test/"))
+	c := proxied(s.p)
+	s.p.Expect("http://PRIVATE.test:80/a b?q=ä#part")
+	if code, _ := get(t, c, "http://private.test/a%20b?q=%C3%A4"); code != 200 {
+		t.Errorf("the address it was sent to: %d", code)
+	}
+	if code, _ := get(t, c, "http://private.test/a%20b?q=%C3%A4"); code != 403 {
+		t.Errorf("the same once more: %d", code)
+	}
+	s.p.Expect("http://private.test/start")
+	if code, _ := get(t, c, "http://private.test/landed"); code != 403 {
+		t.Errorf("another address: %d", code)
+	}
+	if code, _ := get(t, c, "http://private.test/start"); code != 200 {
+		t.Errorf("where the server sent it on: %d", code)
+	}
+	s.p.Expect("http://public.test/")
+	if code, _ := get(t, c, "http://public.test/"); code != 403 {
+		t.Errorf("where the internet sent it: %d", code)
+	}
+
+	// The browser's word may come after the request.
+	r, _ := http.NewRequest("GET", "http://private.test/late", nil)
+	r.Header.Set("Upgrade-Insecure-Requests", "1")
+	time.AfterFunc(50*time.Millisecond, func() { s.p.Expect("http://private.test/late") })
+	resp, err := c.Do(r)
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("%v %v", resp, err)
+	}
+	resp.Body.Close()
+	if policy := resp.Header.Get("Referrer-Policy"); policy != "same-origin" {
+		t.Errorf("the page's own requests would name nobody: %q", policy)
+	}
+}
+
 // What was opened on the private network is not open to every page of the internet that is open beside it.
 func TestAPageOfTheInternetDoesNotReachWhatWasOpenedInside(t *testing.T) {
 	s := newSetup(t)
@@ -268,7 +390,11 @@ func TestAPageOfTheInternetDoesNotReachWhatWasOpenedInside(t *testing.T) {
 		headers []string
 		want    int
 	}{
-		{nil, 200},
+		{nil, 403},
+		{[]string{"Upgrade-Insecure-Requests", "1"}, 403},
+		{[]string{"Referer", "http://public.test/"}, 403},
+		{[]string{"Referer", "http://private.test/a"}, 200},
+		{[]string{"Referer", "http://localhost:3000/"}, 200},
 		{[]string{"Sec-Fetch-Site", "cross-site", "Sec-Fetch-Mode", "navigate", "Sec-Fetch-Dest", "document"}, 200},
 		{[]string{"Sec-Fetch-Site", "cross-site", "Sec-Fetch-Mode", "navigate", "Sec-Fetch-Dest", "iframe"}, 403},
 		{[]string{"Sec-Fetch-Site", "cross-site", "Sec-Fetch-Mode", "no-cors", "Sec-Fetch-Dest", "image"}, 403},

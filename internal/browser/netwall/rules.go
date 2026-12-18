@@ -42,6 +42,7 @@ const (
 	ReasonUnresolvable = "unresolvable" // the name has no address
 	ReasonScheme       = "scheme"       // file:, data:, blob:, javascript:, chrome: and the rest
 	ReasonMixed        = "mixed"        // a name that answers with a public address and a private one at once
+	ReasonRebound      = "rebound"      // a name that went from the internet to what is not on it, or back
 	ReasonForeign      = "foreign"      // a page of the internet asks for what is not on it
 	ReasonBadTarget    = "bad_target"   // not a host and port the proxy can make sense of
 )
@@ -162,6 +163,8 @@ func (v Verdict) Message() string {
 		return where + " is on the private network; it opens once BrowserOpen was allowed to go there"
 	case ReasonMixed:
 		return v.Host + " answers with a public address and a private one at once, which is what a rebinding attack looks like"
+	case ReasonRebound:
+		return v.Host + " changed between the internet and this machine or the private network, which is what a rebinding attack looks like"
 	case ReasonLinkLocal:
 		return where + " is a link-local address"
 	case ReasonMetadata:
@@ -175,7 +178,7 @@ func (v Verdict) Message() string {
 	case ReasonScheme:
 		return "the browser opens only http and https addresses"
 	case ReasonForeign:
-		return v.Host + " is not on the internet, and a page from there asked for it"
+		return v.Host + " is not on the internet, and it was asked for by a page from there or by one that does not say where it is from. BrowserOpen can go there"
 	case ReasonBadTarget:
 		return where + " is not a destination the browser can open"
 	}

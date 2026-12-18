@@ -14,6 +14,7 @@ import (
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,6 +29,10 @@ const (
 	dialTimeout = 10 * time.Second
 	lookupTime  = 5 * time.Second
 	halfClose   = 30 * time.Second
+	// expectTime is how long an address the browser was sent to may take to ask for it, and lateTime how
+	// long a request waits for the news that the browser was.
+	expectTime = 10 * time.Second
+	lateTime   = 500 * time.Millisecond
 )
 
 // Resolver is the name lookup the wall trusts. *net.Resolver is one; tests give a fake, since the
@@ -53,13 +58,16 @@ type Wall struct {
 	tr    *http.Transport
 	slots chan struct{}
 
-	mu      sync.Mutex
-	local   bool            // this machine was opened
-	hosts   map[string]bool // hosts of the private network that were
-	inside  map[string]bool // hosts that were reached and are on one of the two
-	refused map[string]string
-	tunnels map[net.Conn]bool
-	closed  bool
+	mu    sync.Mutex
+	local bool              // this machine was opened
+	hosts map[string]string // names that were opened, and the reason they were asked about
+	// inside has every host that was let through, and whether it is on this machine or the private
+	// network. A name stays on the side where it was first.
+	inside   map[string]bool
+	expected map[string]time.Time // by addressKey
+	refused  map[string]string
+	tunnels  map[net.Conn]bool
+	closed   bool
 }
 
 // Listen starts the proxy. Start the browser with Args, and Close the wall when it has exited.
@@ -69,7 +77,8 @@ func (w *Wall) Listen() error {
 		return err
 	}
 	w.ln, w.port = ln, ln.Addr().(*net.TCPAddr).Port
-	w.slots, w.hosts, w.inside, w.refused, w.tunnels = make(chan struct{}, maxTunnels), map[string]bool{}, map[string]bool{}, map[string]string{}, map[net.Conn]bool{}
+	w.slots, w.tunnels = make(chan struct{}, maxTunnels), map[net.Conn]bool{}
+	w.hosts, w.inside, w.expected, w.refused = map[string]string{}, map[string]bool{}, map[string]time.Time{}, map[string]string{}
 	w.tr = &http.Transport{
 		// Never the environment's proxy: the wall is the way out, not a hop before another one.
 		Proxy: nil,
@@ -109,9 +118,10 @@ func (w *Wall) Listen() error {
 			r.Out.Header.Del("Proxy-Connection")
 			r.Out.Header.Del("Proxy-Authorization")
 		},
-		Transport:     w.tr,
-		FlushInterval: -1, // server-sent events and long polls reach the page as they come
-		ErrorLog:      quiet,
+		Transport:      w.tr,
+		ModifyResponse: w.answered,
+		FlushInterval:  -1, // server-sent events and long polls reach the page as they come
+		ErrorLog:       quiet,
 		ErrorHandler: func(rw http.ResponseWriter, r *http.Request, err error) {
 			var blocked *blockedError
 			if errors.As(err, &blocked) {
@@ -133,13 +143,20 @@ func (w *Wall) Listen() error {
 				http.Error(rw, "this takes the requests of a browser only", http.StatusBadRequest)
 				return
 			}
-			if w.foreign(r.Header) {
+			own := w.arrives(r)
+			if !own && w.foreign(r.Header) {
 				// A new connection says itself where it leads, a kept one is known.
 				if w.isInside(r.URL.Hostname()) {
-					refuse(rw, Verdict{Decision: Deny, Reason: ReasonForeign, Host: normalHost(r.URL.Hostname())})
-					return
+					if own = w.arrivesLate(r); !own {
+						refuse(rw, Verdict{Decision: Deny, Reason: ReasonForeign, Host: normalHost(r.URL.Hostname())})
+						return
+					}
+				} else {
+					r = r.WithContext(context.WithValue(r.Context(), foreignKey{}, true))
 				}
-				r = r.WithContext(context.WithValue(r.Context(), foreignKey{}, true))
+			}
+			if own {
+				r = r.WithContext(context.WithValue(r.Context(), ownKey{}, true))
 			}
 			forward.ServeHTTP(rw, r)
 		})}
@@ -164,17 +181,16 @@ func (w *Wall) Close() {
 }
 
 // Open lets the browser reach the place a verdict asked about, until it ends. For this machine that is
-// every port of it, since the page on one port gets its data from another; on the private network it
-// is the one host.
+// every port of it, since the page on one port gets its data from another, by the names and numbers that
+// are always this machine and by the name that was asked for; on the private network it is the one host.
 func (w *Wall) Open(v Verdict) {
+	if v.Reason != ReasonLocal && v.Reason != ReasonPrivate {
+		return
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	switch v.Reason {
-	case ReasonLocal:
-		w.local = true
-	case ReasonPrivate:
-		w.hosts[v.Host] = true
-	}
+	w.local = w.local || v.Reason == ReasonLocal
+	w.hosts[v.Host], w.inside[v.Host] = v.Reason, true
 }
 
 // Take opens what is open in another wall, when one browser takes the place of another.
@@ -187,18 +203,98 @@ func (w *Wall) Take(from *Wall) {
 	w.local, w.hosts, w.inside = local, hosts, inside
 }
 
+// Expect says that the browser itself is about to go to an address: the agent sends it there, or a page
+// is loaded anew. The request for it names nobody, like one that a page of the internet hides its name
+// from, and plain http to the private network carries nothing else that tells the two apart. It counts for
+// one request.
+func (w *Wall) Expect(address string) {
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme != "http" {
+		return
+	}
+	now := time.Now()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	maps.DeleteFunc(w.expected, func(_ string, until time.Time) bool { return now.After(until) })
+	w.expected[addressKey(u)] = now.Add(expectTime)
+}
+
+// arrives reports the request for an address that was expected.
+func (w *Wall) arrives(r *http.Request) bool {
+	if r.Method != http.MethodGet {
+		return false
+	}
+	key := addressKey(r.URL)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	until, ok := w.expected[key]
+	delete(w.expected, key)
+	return ok && time.Now().Before(until)
+}
+
+// arrivesLate is arrives for a request that may have overtaken the browser's word about it. Only
+// documents ask for an upgrade to https.
+func (w *Wall) arrivesLate(r *http.Request) bool {
+	if r.Header.Get("Upgrade-Insecure-Requests") == "" {
+		return false
+	}
+	for end := time.Now().Add(lateTime); time.Now().Before(end); {
+		select {
+		case <-r.Context().Done():
+			return false
+		case <-time.After(10 * time.Millisecond):
+		}
+		if w.arrives(r) {
+			return true
+		}
+	}
+	return false
+}
+
+// addressKey is an address as Expect compares it: Chromium spells some of what it is given differently.
+func addressKey(u *url.URL) string {
+	port, _ := PortOf(u)
+	query, err := url.PathUnescape(u.RawQuery)
+	if err != nil {
+		query = u.RawQuery
+	}
+	return net.JoinHostPort(normalHost(u.Hostname()), strconv.Itoa(port)) + path.Clean("/"+u.Path) + "?" + query
+}
+
+// answered looks at what a host that is not on the internet answers.
+func (w *Wall) answered(r *http.Response) error {
+	if !w.isInside(r.Request.URL.Hostname()) {
+		return nil
+	}
+	// Where it sends the browser's own request on to, the browser goes itself.
+	if own, _ := r.Request.Context().Value(ownKey{}).(bool); own && r.StatusCode/100 == 3 {
+		if to, err := r.Location(); err == nil {
+			w.Expect(to.String())
+		}
+	}
+	// A page that has its requests name nobody could not load its own parts here. With this policy they
+	// name the page to its own server, and to others still nobody.
+	policy := strings.Split(strings.Join(r.Header.Values("Referrer-Policy"), ","), ",")
+	if strings.EqualFold(strings.TrimSpace(policy[len(policy)-1]), "no-referrer") {
+		r.Header.Set("Referrer-Policy", "same-origin")
+	}
+	return nil
+}
+
 // foreign reports that a page of the internet makes the request: what was opened on this machine and the
 // private network is for the agent and for the pages there, not for whatever other page is open beside
-// them. A browser says who asks in Origin and Sec-Fetch-Site. Going to an address in the window is not
-// meant: a sign-in on the internet returns to a developer's own server that way, and the page that sent
-// it cannot read the answer.
+// them. A browser says who asks in Sec-Fetch-Site, but not to a server on plain http that is not this
+// machine; there Origin and Referer have to say it, and a page can leave out its Referer, so a request
+// that names nobody counts as foreign. Going to an address of this machine in the window is not meant: a
+// sign-in on the internet returns to a developer's own server that way, and the page that sent it cannot
+// read the answer.
 func (w *Wall) foreign(h http.Header) bool {
 	if h.Get("Sec-Fetch-Mode") == "navigate" && h.Get("Sec-Fetch-Dest") == "document" {
 		return false
 	}
 	from := h.Get("Origin")
 	if from == "" {
-		if h.Get("Sec-Fetch-Site") != "cross-site" {
+		if site := h.Get("Sec-Fetch-Site"); site != "" && site != "cross-site" {
 			return false
 		}
 		from = h.Get("Referer")
@@ -207,18 +303,21 @@ func (w *Wall) foreign(h http.Header) bool {
 	if err != nil {
 		return true
 	}
-	host := normalHost(u.Hostname()) // empty for the origin "null"
+	host := normalHost(u.Hostname()) // empty for the origin "null" and for nobody
 	return !Local(host) && !w.isInside(host)
 }
 
-// isInside reports a host that connections were made to and that is not on the internet.
+// isInside reports a host that was let through and that is not on the internet.
 func (w *Wall) isInside(host string) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.inside[normalHost(host)]
 }
 
-type foreignKey struct{}
+type (
+	foreignKey struct{}
+	ownKey     struct{}
+)
 
 // Refused is why the last connection to host and port was not made, or nothing. Chromium reports a
 // refused tunnel as ERR_TUNNEL_CONNECTION_FAILED, which says nothing to anybody.
@@ -309,6 +408,13 @@ func (w *Wall) judge(ctx context.Context, host string, port int) Verdict {
 	if public && inside && v.Decision != Deny {
 		v.Decision, v.Reason = Deny, ReasonMixed
 	}
+	w.mu.Lock()
+	was, known := w.inside[host]
+	w.mu.Unlock()
+	// The page that such a name gave belongs to whoever answered first, and must not read what answers now.
+	if known && was != inside && v.Decision != Deny {
+		v.Decision, v.Reason = Deny, ReasonRebound
+	}
 	if v.Decision == Allow {
 		v.Addrs, v.Inside = addrs, inside
 	}
@@ -336,15 +442,20 @@ func (w *Wall) judgeAddr(host string, a netip.Addr, port int) (Decision, string)
 		switch {
 		case port == w.port:
 			return Deny, ReasonBadTarget // a page cannot use the proxy to reach the proxy
-		case local:
-			return Allow, ""
+		case opened == ReasonLocal, local && (Local(host) || isNumber(host)):
+			return Allow, "" // any other name that leads here is the choice of whoever owns the name
 		}
 		return Ask, ReasonLocal
 	}
-	if c == classPrivate && !opened {
+	if c == classPrivate && opened != ReasonPrivate {
 		return Ask, ReasonPrivate
 	}
 	return Allow, ""
+}
+
+func isNumber(host string) bool {
+	_, err := netip.ParseAddr(host)
+	return err == nil
 }
 
 // ownAddress reports an address of one of this machine's interfaces: a service that listens on all of
@@ -421,9 +532,7 @@ func (w *Wall) dial(ctx context.Context, host string, port int) (net.Conn, Verdi
 	w.mu.Lock()
 	if v.Allowed() {
 		delete(w.refused, key)
-		if v.Inside {
-			w.inside[v.Host] = true
-		}
+		w.inside[v.Host] = v.Inside
 	} else if len(w.refused) < 1000 {
 		w.refused[key] = v.Message()
 	}

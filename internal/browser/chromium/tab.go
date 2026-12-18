@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -255,6 +256,17 @@ func (t *Tab) event(e cdp.Event) {
 		}
 		t.life[p.Name] = true
 		t.broadcastLocked()
+	case "Page.frameStartedNavigating":
+		// Only the person, the agent and the page itself load a page anew: another page that sends it to
+		// its own address once more is not called a reload.
+		var p struct {
+			FrameID string `json:"frameId"`
+			Type    string `json:"navigationType"`
+			URL     string `json:"url"`
+		}
+		if json.Unmarshal(e.Params, &p) == nil && p.FrameID == t.TargetID && strings.HasPrefix(p.Type, "reload") {
+			t.Browser.Wall.Expect(p.URL)
+		}
 	case "Page.frameNavigated":
 		// A page that comes back whole from the browser's memory loads nothing, and no event says that it
 		// is there but this one.
@@ -381,6 +393,7 @@ type Arrival struct {
 // Navigate opens an address and waits until the page is there to read, at most timeout.
 func (t *Tab) Navigate(ctx context.Context, url string, timeout time.Duration) (Arrival, error) {
 	return t.travel(ctx, timeout, func(ctx context.Context) (string, string, error) {
+		t.Browser.Wall.Expect(url)
 		var r struct {
 			LoaderID  string `json:"loaderId"`
 			ErrorText string `json:"errorText"`
@@ -402,7 +415,8 @@ func (t *Tab) History(ctx context.Context, delta int, timeout time.Duration) (Ar
 			var h struct {
 				CurrentIndex int `json:"currentIndex"`
 				Entries      []struct {
-					ID int `json:"id"`
+					ID  int    `json:"id"`
+					URL string `json:"url"`
 				} `json:"entries"`
 			}
 			if err := t.Call(ctx, "Page.getNavigationHistory", nil, &h); err != nil {
@@ -412,6 +426,7 @@ func (t *Tab) History(ctx context.Context, delta int, timeout time.Duration) (Ar
 			if i < 0 || i >= len(h.Entries) {
 				return "", "", errors.New("there is no page to go to in that direction")
 			}
+			t.Browser.Wall.Expect(h.Entries[i].URL)
 			if err := t.Call(ctx, "Page.navigateToHistoryEntry", map[string]any{"entryId": h.Entries[i].ID}, nil); err != nil {
 				return "", "", err
 			}
