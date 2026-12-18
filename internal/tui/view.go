@@ -431,6 +431,9 @@ func (m *Model) statusLine() string {
 	parts = append(parts, place)
 	line := t.Dim().Render(strings.Join(parts, " "+g.Separator+" "))
 	line += t.Dim().Render(" "+g.Separator+" ") + m.connLabel()
+	if mark := m.remoteMark(); mark != "" {
+		line += t.Dim().Render(" "+g.Separator+" ") + mark
+	}
 	return ansi.Truncate(line, m.width-2, g.Ellipsis)
 }
 

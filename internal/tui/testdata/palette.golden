@@ -4,7 +4,6 @@
 
 
 
-
 ╭──────────────────────────────────────────────────────────────╮
 │ ✻ Welcome to Daedalus!                                       │
 │                                                              │
@@ -22,9 +21,10 @@
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ > /co                                                                                            │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-  /copy             Copy the last answer to the clipboard
-  /cost             Show the session's token use
-  /config           Settings: theme, editor mode, fullscreen, thinking
-  /compact [focus]  Summarise the conversation to free context
-  /context          Show how full the context window is
-  /resume           Resume a session
+  /copy                         Copy the last answer to the clipboard
+  /cost                         Show the session's token use
+  /config                       Settings: theme, editor mode, fullscreen, thinking
+  /compact [focus]              Summarise the conversation to free context
+  /context                      Show how full the context window is
+  /resume                       Resume a session
+  /remote-control [name | off]  Show this session in the Daedalus app and answer it from there

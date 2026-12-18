@@ -112,6 +112,7 @@ Flags of a conversation:
   --timeout DURATION          with -p: stop the turn after this long (exit 124)
   --guard LEVEL               ask, auto (default) or plan; Shift+Tab cycles it
   --permission-mode LEVEL     the same as --guard
+  --remote-control [NAME]     show the session in the Daedalus app and answer it from there (--rc)
   --plain                     line mode instead of the full screen
   --server URL, --profile NAME, --token TOKEN
 
@@ -279,6 +280,13 @@ func permute(fs *flag.FlagSet, args []string) []string {
 		if f == nil {
 			continue
 		}
+		if _, ok := f.Value.(*optional); ok {
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				flags[len(flags)-1] = a + "=" + args[i+1]
+				i++
+			}
+			continue
+		}
 		if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && bf.IsBoolFlag() {
 			continue
 		}
@@ -289,6 +297,22 @@ func permute(fs *flag.FlagSet, args []string) []string {
 	}
 	return append(flags, rest...)
 }
+
+// optional is a flag that may stand alone or take a value after it. Package flag has only one of the two,
+// so permute joins the value to the flag.
+type optional struct{ value *string }
+
+func (o *optional) String() string { return "" }
+
+func (o *optional) Set(s string) error {
+	if s == "true" {
+		s = "" // how package flag says that the flag stood alone
+	}
+	o.value = &s
+	return nil
+}
+
+func (o *optional) IsBoolFlag() bool { return true }
 
 func signalContext() (context.Context, context.CancelFunc) {
 	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -314,6 +338,11 @@ func cmdMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.StringVar(&resume, "resume", "", "")
 	fs.StringVar(&permission, "permission-mode", "", "")
 	fs.DurationVar(&timeout, "timeout", 0, "")
+	var remoteName optional
+	fs.Var(&remoteName, "remote-control", "")
+	fs.Var(&remoteName, "rc", "")
+	// Not in the help: the scripted agent of the tests, for trying the interface without a model.
+	scripted := fs.Bool("fake-backend", false, "")
 	help := fs.Bool("h", false, "")
 	fs.BoolVar(help, "help", false, "")
 	if err := fs.Parse(permute(fs, args)); err != nil {
@@ -354,6 +383,15 @@ func cmdMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return app.ExitUsage
 	}
 
+	if *scripted {
+		ctx, cancel := signalContext()
+		defer cancel()
+		if err := runFake(ctx, g, startRequest(resume, cont, prompt), remoteName.value); err != nil {
+			return fail(stderr, err)
+		}
+		return 0
+	}
+
 	e, err := setup(g, true)
 	if errors.Is(err, app.ErrNotPaired) && !print && isTerminal(stdin) && isTerminalWriter(stdout) {
 		// A first start on a machine that knows its server but has no token pairs right here, with
@@ -389,7 +427,7 @@ func cmdMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return h.Run(ctx, prompt)
 	}
 	req := startRequest(resume, cont, prompt)
-	if err := runScreen(ctx, b, e, req, plain || !isTerminal(stdin) || !isTerminalWriter(stdout), stdin, stdout); err != nil {
+	if err := runScreen(ctx, b, e, req, remoteName.value, plain || !isTerminal(stdin) || !isTerminalWriter(stdout), stdin, stdout); err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", name(), err)
 		return app.ExitCodeFor(err)
 	}

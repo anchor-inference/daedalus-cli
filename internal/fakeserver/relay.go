@@ -102,7 +102,7 @@ func (s *Server) relayHandler(w http.ResponseWriter, r *http.Request) {
 		bound = append(bound, map[string]string{"session_id": ss.ID, "cwd": ss.Cwd})
 	}
 	welcome, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "device.welcome",
-		"params": map[string]any{"device_id": "dev-1", "contract": 1, "server_version": "test", "bound": bound}})
+		"params": map[string]any{"device_id": "dev-1", "contract": 2, "server_version": "test", "bound": bound}})
 	if err := conn.Write(ctx, websocket.MessageText, welcome); err != nil {
 		return
 	}

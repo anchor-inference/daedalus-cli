@@ -47,6 +47,8 @@ type Options struct {
 	Platform string
 	Store    Store
 	Start    StartRequest
+	// Remote, when set, turns remote control on at the start; the text is the session's name, or empty.
+	Remote *string
 	// Now is the clock; tests fix it so frames are reproducible.
 	Now func() time.Time
 	// Editor is the external editor for Ctrl+G; empty reads $VISUAL and $EDITOR.
@@ -251,7 +253,7 @@ func (m *Model) now() time.Time { return m.options.Now() }
 
 // Init starts the session and the event reader.
 func (m *Model) Init() tea.Cmd {
-	cmds := []tea.Cmd{m.startSession(m.options.Start), m.readEvents(), m.detectBranch(), m.loadCommands()}
+	cmds := []tea.Cmd{m.startSession(m.options.Start), m.readEvents(), m.detectBranch(), m.loadCommands(), m.startRemote()}
 	if m.options.Dark == nil {
 		cmds = append(cmds, tea.RequestBackgroundColor)
 	}
@@ -360,7 +362,7 @@ func (m *Model) tick() tea.Cmd {
 func (m *Model) animating() bool {
 	now := m.now()
 	return m.running || m.compacting || m.conn == Connecting || m.conn == Reconnecting ||
-		m.hasLiveTool() || now.Before(m.toastUntil) || now.Before(m.hintUntil)
+		m.hasLiveTool() || m.remoteWaiting() || now.Before(m.toastUntil) || now.Before(m.hintUntil)
 }
 
 func (m *Model) hasLiveTool() bool {
@@ -445,6 +447,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case commitMsg:
 		m.commitPending = false
 		return m, m.commit()
+	case remoteMsg:
+		return m, msg(m)
 	case dialogMsg:
 		if m.dialog != nil {
 			return m, m.dialog.update(m, msg)

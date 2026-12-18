@@ -290,7 +290,7 @@ func cmdResume(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return fail(stderr, err)
 	}
 	defer b.Close()
-	if err := runScreen(ctx, b, e, startRequest(id, false, ""), *plain || !isTerminal(stdin), stdin, stdout); err != nil {
+	if err := runScreen(ctx, b, e, startRequest(id, false, ""), nil, *plain || !isTerminal(stdin), stdin, stdout); err != nil {
 		return fail(stderr, err)
 	}
 	return 0
@@ -352,8 +352,8 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return app.ExitCodeFor(err)
 	}
-	if me.Server.Contract != device.Protocol {
-		check("contract", fmt.Errorf("the server speaks contract %d, this client %d", me.Server.Contract, device.Protocol), "")
+	if me.Server.Contract != device.Contract {
+		check("contract", fmt.Errorf("the server speaks contract %d, this client %d", me.Server.Contract, device.Contract), "")
 	} else {
 		check("contract", nil, strconv.Itoa(me.Server.Contract))
 	}

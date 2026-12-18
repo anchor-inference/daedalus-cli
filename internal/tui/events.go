@@ -112,6 +112,8 @@ func (m *Model) applyEvent(event Event, replay bool) tea.Cmd {
 				m.flash("Answered in the " + e.Via)
 			}
 		}
+	case RemoteChanged:
+		m.remoteChanged(e.Status)
 	case QuestionAsked:
 		if replay {
 			return nil
@@ -121,6 +123,9 @@ func (m *Model) applyEvent(event Event, replay bool) tea.Cmd {
 	case QuestionResolved:
 		if d, ok := m.dialog.(*questionDialog); ok && d.question.ID == e.ID {
 			m.dialog = nil
+			if e.Via != "" && e.Via != "cli" {
+				m.flash("Answered in the " + e.Via)
+			}
 		}
 	case TodosChanged:
 		m.todos = e.Items

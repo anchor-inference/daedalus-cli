@@ -23,6 +23,7 @@ var builtins = []Command{
 	{Name: "model", Description: "Choose the model and its effort"},
 	{Name: "config", Description: "Settings: theme, editor mode, fullscreen, thinking", Aliases: []string{"settings"}},
 	{Name: "status", Description: "Show the server, device, session and model"},
+	remoteBuiltin,
 	{Name: "login", Description: "Pair this terminal with the server"},
 	{Name: "theme", Description: "Change the colour theme"},
 	{Name: "vim", Description: "Toggle vim editing in the prompt"},
@@ -127,6 +128,8 @@ func (m *Model) runSlash(line string) tea.Cmd {
 		m.dialog = m.contextPanel()
 	case "status":
 		return m.openStatus()
+	case remoteBuiltin.Name:
+		return m.remoteCommand(args)
 	case "login":
 		return m.openLogin()
 	case "exit":
