@@ -276,7 +276,7 @@ func (b *Backend) Start(ctx context.Context, req tui.StartRequest) (tui.Session,
 		if err := b.opt.Executor.CheckRoot(b.opt.Cwd); err != nil {
 			return tui.Session{}, err
 		}
-		ref, err := c.CreateSession(ctx, client.NewSession{Kind: Kind, Cwd: b.opt.Cwd, Autotitle: req.Prompt != "", Title: titleFor(req.Prompt, b.opt.Cwd), Guard: b.guardName()})
+		ref, err := c.CreateSession(ctx, client.NewSession{Kind: Kind, Cwd: b.opt.Cwd, Autotitle: req.Prompt != "", Title: titleFor(req.Prompt, b.opt.Cwd), Guard: b.GuardName()})
 		if err != nil {
 			return tui.Session{}, err
 		}
@@ -304,7 +304,8 @@ func titleFor(prompt, cwd string) string {
 	return filepath.Base(cwd)
 }
 
-func (b *Backend) guardName() string {
+// GuardName is the local guard in a word.
+func (b *Backend) GuardName() string {
 	if b.opt.Guard == nil {
 		return "auto"
 	}
@@ -393,7 +394,7 @@ func (b *Backend) ShownSessions() []device.SessionGuard {
 	if id == "" {
 		return nil
 	}
-	return []device.SessionGuard{{SessionID: id, Guard: b.guardName()}}
+	return []device.SessionGuard{{SessionID: id, Guard: b.GuardName()}}
 }
 
 // snapshot turns a session read into what the screen draws.
@@ -833,7 +834,12 @@ func (b *Backend) Send(ctx context.Context, p tui.Prompt) error {
 	if p.ClientID == "" {
 		p.ClientID = randomHex(8)
 	}
-	_, err := b.opt.Client.Send(ctx, id, client.SendBody{Text: p.Text, FollowUp: p.Mode == tui.SendQueue, ClientMessageID: p.ClientID})
+	text := p.Text
+	for i := len(p.Context) - 1; i >= 0; i-- {
+		// The server has no field for what goes along with a message, so it is put before the text.
+		text = "<" + p.Context[i].Title + ">\n" + p.Context[i].Text + "\n</" + p.Context[i].Title + ">\n\n" + text
+	}
+	_, err := b.opt.Client.Send(ctx, id, client.SendBody{Text: text, FollowUp: p.Mode == tui.SendQueue, ClientMessageID: p.ClientID})
 	return err
 }
 
@@ -1175,4 +1181,23 @@ func SaveLogin(store auth.Store, cfg *config.File, profile, server string, appro
 	p.DeviceName = approved.Device.Name
 	cfg.Put(profile, p)
 	return cfg.Save()
+}
+
+// FinalAnswer is the turn's answer as the transcript has it: the streamed deltas are live only, and a
+// drop part way would leave a streamed copy short.
+func (b *Backend) FinalAnswer(ctx context.Context, sid, run string) string {
+	d, err := b.opt.Client.Session(ctx, sid, 40)
+	if err != nil {
+		return ""
+	}
+	for i := len(d.Messages) - 1; i >= 0; i-- {
+		m := d.Messages[i]
+		if m.Role == "assistant" && strings.TrimSpace(m.Text) != "" && (run == "" || m.RunID == "" || m.RunID == run) {
+			return m.Text
+		}
+		if m.Role == "user" && !m.Internal {
+			break
+		}
+	}
+	return ""
 }

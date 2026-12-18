@@ -44,9 +44,10 @@ Errors use JSON-RPC's `error` with a `code`, a `message` a person can read, and 
 | `providers.list` | → `{providers: [{id, label, wire, configured, env, key_url}]}`: every provider that could be used, and whether it has a credential |
 | `providers.check` | `{provider, key?}` → `{ok, models?, error?}`: one cheap authenticated request; `models` is how many the provider lists, where it says |
 | `models.list` | → `{default, small, models: [Model]}`: the models of configured providers. Those that list their own are asked again when their list is old, for at most a second and a half |
-| `session.open` | `{cwd, trusted, resume?: <id>, continue?: bool, fork?: bool, model?, effort?, tools: [ToolSpec], append_system_prompt?, headless?, ephemeral?, max_turns?, max_cost_usd?, deadline_ms?}` → `{session: SessionInfo, history: [Event], queue, todos, usage, context}` |
+| `session.open` | `{cwd, trusted, resume?: <id>, continue?: bool, fork?: bool, model?, effort?, tools: [ToolSpec], append_system_prompt?, headless?, ephemeral?, max_turns?, max_cost_usd?, deadline_ms?, settings?, mcp_servers?}` → `{session: SessionInfo, history: [Event], queue, todos, usage, context}` |
 | `session.close` | `{session_id}` → `{}`: what still runs is interrupted |
 | `session.list` | `{cwd?, query?, limit?}` → `{sessions: [{id, title, cwd, branch, created_at, updated_at, messages, last_prompt, cost_usd}]}`, newest first |
+| `session.history` | `{session_id}` → `{history: [Event]}`: a saved conversation read from its file, for a preview. The session is not opened: no hook and no MCP server starts |
 | `session.rename`, `session.delete` | `{session_id, title}` / `{session_id}` → `{}` |
 | `session.messages` | `{session_id, after?: int}` → `{messages: [Message], next: int}`: the core's message records, for export and for mirroring the conversation in the app |
 | `session.rewind` | `{session_id, prompt_id, summarize?: bool}` → `{session, history}`: cuts the conversation before that prompt; with `summarize` the cut part is replaced by a summary of it |
@@ -78,6 +79,12 @@ exit_code?, tail}` is a notification from the client: a background job, which li
 changed. A job that ended is told to the model at its next request, with `tail` (the last lines of
 its output); when no turn is running, one is started for it, with `turn.started` and no
 `user.message`. A job the model itself just read to its end, or killed, should not be reported.
+
+`settings` is an object with the keys of the settings files, laid over all of them; `mcp_servers` has
+the shape of `.mcp.json`, `{mcpServers: {<name>: {…}}}`, and its servers replace those of the same
+name. Both come from the command line (`--settings`, `--mcp-config`), which is the person's own word:
+they count whether or not the folder is `trusted`, for this session and the ones `session.clear`
+makes of it.
 
 `max_turns` counts the model requests of one turn, without the subagents'. `max_cost_usd` is for the
 session, subagents included. `deadline_ms` is a moment, in milliseconds since the epoch. Of the two

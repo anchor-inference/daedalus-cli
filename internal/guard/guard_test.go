@@ -3,6 +3,7 @@ package guard
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -28,6 +29,16 @@ func TestReadOnlyCommands(t *testing.T) {
 		"FOO=1 env",
 		"timeout 5 ls",
 		"bash -c 'ls -1'",
+		"cat <<EOF\nx\nEOF",
+		"cat <<'EOF'\n$(rm x) `rm y` it's\nEOF",
+		"/usr/bin/grep -n x a.go",
+		"sed -n '10,20p;30p' a.go",
+		"sed -E 's/(a|b)/x/g' a.go",
+		"sed -n '/^func /p' a.go",
+		"command -v go",
+		"git -c color.ui=never --no-pager diff --stat",
+		"wc -l < a.txt",
+		"date +%s",
 	}
 	for _, c := range readOnly {
 		if !ReadOnlyCommand(c) {
@@ -53,7 +64,6 @@ func TestReadOnlyCommands(t *testing.T) {
 		"echo `rm x`",
 		"echo $(rm x)",
 		"ls & rm x",
-		"cat <<EOF\nx\nEOF",
 		". ./script.sh",
 		"python3 -c 'print(1)'",
 		"awk '{print > \"x\"}' f",
@@ -64,6 +74,29 @@ func TestReadOnlyCommands(t *testing.T) {
 		"xargs rm < list",
 		"go env -w GOFLAGS=x",
 		"'unterminated",
+		"command rm -rf x",
+		"env -S'rm x'",
+		"git diff --output=f",
+		"git -c core.fsmonitor=./x status",
+		"git grep -O./x y",
+		"sed '1e rm x' f",
+		"sed 'w out' f",
+		"sed 's/a/b/w out' f",
+		"sed -f script f",
+		"rg --pre ./x foo",
+		"tree -o out",
+		"PATH=. ls",
+		"export GIT_EXTERNAL_DIFF=x; git diff",
+		"./ls",
+		"xxd -r a b",
+		"date -s now",
+		"sort --compress-program=./x f",
+		"sort -uo f f",
+		"sort -{o,u} f",
+		"x=-delete; find . $x",
+		"nohup ls",
+		"cat <<EOF\n$(rm x)\nEOF",
+		"ls <> x",
 	}
 	for _, c := range writes {
 		if ReadOnlyCommand(c) {
@@ -153,5 +186,47 @@ func TestLevelCycleAndNames(t *testing.T) {
 	}
 	if got := Similar(Action{Kind: Exec, Command: "npm test --watch"}); got != "npm test *" {
 		t.Errorf("similar: %q", got)
+	}
+}
+
+func TestSplit(t *testing.T) {
+	texts := func(command string) string {
+		commands, ok := Split(command)
+		if !ok {
+			return "?"
+		}
+		var out []string
+		for _, c := range commands {
+			text := c.Text
+			if c.Data {
+				text = "[" + text + "]"
+			}
+			for _, r := range c.Redirects {
+				text += " {" + r.Op + " " + r.Target + "}"
+			}
+			out = append(out, text)
+		}
+		return strings.Join(out, " | ")
+	}
+	cases := map[string]string{
+		`cd a && npm  test -- "x y" 2>&1 | tail -5`:                 `cd a | npm test -- "x y" {>& 1} | tail -5`,
+		`FOO=1 make build > out.txt`:                                `make build {> out.txt}`,
+		`for f in a b; do rm "$f"; done`:                            `[for f in a b] | rm "$f"`,
+		`if ! test -f x; then touch x; fi`:                          `test -f x | touch x`,
+		`echo $(git rev-parse HEAD)`:                                `echo $(git rev-parse HEAD) | git rev-parse HEAD`,
+		"git commit -m \"$(cat <<'EOF'\nIt's (done\nEOF\n)\" && ls": "git commit -m \"$(cat <<'EOF'\nIt's (done\nEOF\n)\" | ls | cat {<< EOF}",
+		"python3 - <<PY\nprint('a && b')\nPY\nls":                   "python3 - {<< PY} | ls",
+		"sleep 5 & ls":           "sleep 5 | ls",
+		"a `b`":                  "?",
+		"case x in a) rm;; esac": "?",
+	}
+	for command, want := range cases {
+		if got := texts(command); got != want {
+			t.Errorf("%q:\n got %s\nwant %s", command, got, want)
+		}
+	}
+	inner, _ := Split(`sudo -n true; bash -lc 'rm x && ls'`)
+	if len(inner) != 2 || len(inner[1].Inner) != 2 || inner[1].Inner[0].Text != "rm x" {
+		t.Errorf("sh -c: %+v", inner)
 	}
 }

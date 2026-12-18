@@ -2,12 +2,13 @@ package guard
 
 import (
 	"path"
+	"regexp"
 	"strings"
 )
 
 // ReadOnlyCommand reports whether a shell command only reads: every program in it is one that cannot
 // change a file, run with no option that would make it, and no output is redirected anywhere but
-// /dev/null. It answers false whenever it is unsure (a backtick, a here-document, a program it does
+// /dev/null. It answers false whenever it is unsure (a backtick, a `case`, a program it does
 // not know), because plan mode runs what this calls read-only without asking and a wrong yes writes
 // to the operator's disk.
 //
@@ -19,40 +20,16 @@ func ReadOnlyCommand(command string) bool { return readOnly(command, 0) }
 const maxNesting = 4
 
 func readOnly(command string, depth int) bool {
-	if depth > maxNesting {
-		return false
-	}
-	toks, subs, ok := tokenize(command)
+	commands, ok := split(command, depth)
 	if !ok {
 		return false
 	}
-	for _, sub := range subs {
-		if !readOnly(sub, depth+1) {
+	for _, c := range commands {
+		if !c.ReadOnly {
 			return false
 		}
 	}
-	var simple []token
-	flush := func() bool {
-		ok := simpleReadOnly(simple, depth)
-		simple = simple[:0]
-		return ok
-	}
-	for _, t := range toks {
-		if t.op {
-			switch t.text {
-			case "|", "||", "&&", ";", "(", ")":
-				if !flush() {
-					return false
-				}
-				continue
-			case "&":
-				// Something left running after the call returns is not a read the call can vouch for.
-				return false
-			}
-		}
-		simple = append(simple, t)
-	}
-	return flush()
+	return true
 }
 
 // shellWords are the control words that carry no program of their own.
@@ -65,14 +42,14 @@ var shellWords = map[string]bool{
 var harmless = map[string]bool{
 	":": true, "true": true, "false": true, "exit": true, "return": true, "break": true, "continue": true,
 	"shift": true, "cd": true, "pwd": true, "echo": true, "printf": true, "test": true, "[": true, "[[": true, "]]": true,
-	"set": true, "export": true, "local": true, "read": true, "wait": true, "unset": true,
+	"set": true, "read": true, "wait": true, "unset": true,
 	"ls": true, "cat": true, "head": true, "tail": true, "wc": true, "grep": true, "egrep": true, "fgrep": true,
-	"rg": true, "ag": true, "which": true, "type": true, "command": true, "whoami": true, "id": true, "date": true,
-	"uname": true, "hostname": true, "printenv": true, "file": true, "stat": true, "du": true, "df": true,
-	"tree": true, "realpath": true, "readlink": true, "dirname": true, "basename": true, "diff": true, "cmp": true,
+	"which": true, "type": true, "whoami": true, "id": true,
+	"uname": true, "printenv": true, "stat": true, "du": true, "df": true,
+	"realpath": true, "readlink": true, "dirname": true, "basename": true, "diff": true, "cmp": true,
 	"comm": true, "cut": true, "tr": true, "nl": true, "column": true, "fold": true, "rev": true, "tac": true,
-	"od": true, "xxd": true, "hexdump": true, "strings": true, "sha1sum": true, "sha256sum": true,
-	"sha512sum": true, "md5sum": true, "cksum": true, "base64": true, "jq": true, "seq": true, "expr": true,
+	"od": true, "hexdump": true, "strings": true, "sha1sum": true, "sha256sum": true,
+	"sha512sum": true, "md5sum": true, "cksum": true, "jq": true, "seq": true, "expr": true,
 	"paste": true, "join": true, "look": true, "locale": true, "nproc": true, "free": true, "uptime": true,
 	"ps": true, "lsof": true, "sleep": true, "shasum": true,
 }
@@ -85,62 +62,93 @@ var gitReads = map[string]bool{
 	"help": true, "rev-list": true, "show-ref": true, "check-ignore": true,
 }
 
-func simpleReadOnly(toks []token, depth int) bool {
-	words := make([]string, 0, len(toks))
-	for i := 0; i < len(toks); i++ {
-		t := toks[i]
-		if !t.op {
-			words = append(words, t.text)
-			continue
-		}
-		// A redirection and its target.
-		if i+1 >= len(toks) || toks[i+1].op {
-			return false
-		}
-		target := toks[i+1].text
-		i++
-		switch t.text {
-		case "<", "<&":
-		case ">&":
-			if target != "-" && strings.Trim(target, "0123456789") != "" {
-				return false
-			}
-		case ">", ">>", ">|", "&>", "&>>":
-			if target != "/dev/null" {
-				return false
-			}
-		default:
-			return false
-		}
-	}
-	// Control words and assignments come first and carry no program.
-	for len(words) > 0 && (shellWords[words[0]] || isAssignment(words[0])) {
-		words = words[1:]
-	}
-	if len(words) == 0 {
-		return true
-	}
-	if words[0] == "for" {
-		// `for name in words`: the words are data, and the body follows the next separator.
-		return true
-	}
-	return programReadOnly(words, depth)
-}
-
 func programReadOnly(words []string, depth int) bool {
 	prog := path.Base(words[0])
+	if prog != words[0] && !systemProgram(words[0]) {
+		// ./ls is whatever somebody called ls.
+		return false
+	}
 	args := words[1:]
+	if optionSensitive[prog] {
+		// These programs have an option that writes or runs something. One spelt by an expansion
+		// (`$x`, `-{o,u}`) is not there to be read.
+		for _, a := range args {
+			if strings.HasPrefix(a, "$") || strings.HasPrefix(a, "{") || strings.HasPrefix(a, "-") && strings.ContainsAny(a, "${*?[") {
+				return false
+			}
+		}
+	}
+	has := func(prefixes ...string) bool {
+		for _, a := range args {
+			for _, p := range prefixes {
+				if strings.HasPrefix(a, p) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	// short reports a one-letter option, alone or in a cluster ("-uo out").
+	short := func(letter string) bool {
+		for _, a := range args {
+			if len(a) > 1 && a[0] == '-' && a[1] != '-' && strings.Contains(a[1:], letter) {
+				return true
+			}
+		}
+		return false
+	}
+	operands := func() int {
+		n := 0
+		for _, a := range args {
+			if !strings.HasPrefix(a, "-") {
+				n++
+			}
+		}
+		return n
+	}
 	switch prog {
-	case "env", "timeout", "nice", "nohup", "time":
+	case "env", "timeout", "nice", "time":
 		// They run the rest as a command of its own.
+		if prog == "env" && (short("S") || has("--s")) {
+			return false // `env -S 'rm x'` hides a whole command in one option
+		}
 		rest := args
 		for len(rest) > 0 && (strings.HasPrefix(rest[0], "-") || isAssignment(rest[0]) || (prog == "timeout" && isDuration(rest[0]))) {
+			if isAssignment(rest[0]) && steers(rest[0]) {
+				return false
+			}
 			rest = rest[1:]
 		}
 		if len(rest) == 0 {
 			return prog == "env"
 		}
 		return programReadOnly(rest, depth)
+	case "command":
+		if len(args) > 0 && (args[0] == "-v" || args[0] == "-V") {
+			return true
+		}
+		return len(args) > 0 && !strings.HasPrefix(args[0], "-") && programReadOnly(args, depth)
+	case "export", "local":
+		for _, a := range args {
+			if isAssignment(a) && steers(a) {
+				return false
+			}
+		}
+		return true
+	case "rg":
+		return !has("--pre", "--hostname-bin")
+	case "tree":
+		return !short("o")
+	case "date":
+		return !short("s") && !has("--s")
+	case "hostname":
+		return operands() == 0 && !has("-F", "--file", "-b")
+	case "file":
+		return !short("C") && !has("--compile")
+	case "xxd":
+		return !short("r") && operands() <= 1
+	case "base64":
+		return !has("-o", "--output") // macOS writes to a file with -o
 	case "bash", "sh", "zsh", "dash":
 		for i, a := range args {
 			if a == "-c" && i+1 < len(args) {
@@ -154,28 +162,13 @@ func programReadOnly(words []string, depth int) bool {
 	case "git":
 		return gitReadOnly(args)
 	case "sed":
-		for _, a := range args {
-			if a == "-i" || strings.HasPrefix(a, "-i") || strings.HasPrefix(a, "--in-place") {
-				return false
-			}
-		}
-		return true
+		return sedReadOnly(args)
 	case "sort":
-		for _, a := range args {
-			if a == "-o" || strings.HasPrefix(a, "-o") || strings.HasPrefix(a, "--output") {
-				return false
-			}
-		}
-		return true
+		// getopt takes any unambiguous beginning of a long option: --o is --output.
+		return !short("o") && !has("--o", "--co")
 	case "uniq":
 		// A second operand is an output file.
-		operands := 0
-		for _, a := range args {
-			if !strings.HasPrefix(a, "-") {
-				operands++
-			}
-		}
-		return operands <= 1
+		return operands() <= 1
 	case "find":
 		for _, a := range args {
 			switch a {
@@ -204,20 +197,115 @@ func programReadOnly(words []string, depth int) bool {
 	return harmless[prog]
 }
 
-func gitReadOnly(args []string) bool {
-	// Global options before the subcommand: -C <dir>, -c <name=value> (a read-only config for the
-	// one command), --no-pager and the like.
-	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
-		if (args[0] == "-C" || args[0] == "-c") && len(args) > 1 {
-			args = args[2:]
-			continue
+// optionSensitive are the programs below whose options decide whether they only read.
+var optionSensitive = map[string]bool{
+	"env": true, "rg": true, "tree": true, "date": true, "hostname": true, "file": true, "xxd": true,
+	"base64": true, "git": true, "sed": true, "sort": true, "uniq": true, "find": true, "go": true,
+}
+
+// systemProgram reports a program named by its whole path in a folder only the system writes to.
+func systemProgram(p string) bool {
+	dir := path.Dir(p)
+	return dir == "/bin" || dir == "/usr/bin" || dir == "/usr/local/bin"
+}
+
+// steers reports an assignment that changes which program a name means or makes a reading program
+// run another one: `PATH=. ls`, `GIT_EXTERNAL_DIFF=x git diff`, `LESSOPEN`.
+func steers(assignment string) bool {
+	name, _, _ := strings.Cut(assignment, "=")
+	switch name {
+	case "PATH", "IFS", "ENV", "HOME", "PAGER", "EDITOR", "VISUAL", "SHELLOPTS", "PROMPT_COMMAND",
+		"RIPGREP_CONFIG_PATH", "GREP_OPTIONS", "FPATH", "CDPATH", "GOFLAGS", "GOENV", "TMPDIR":
+		return true
+	}
+	for _, p := range []string{"LD_", "DYLD_", "GIT_", "BASH_", "LESS", "XDG_"} {
+		if strings.HasPrefix(name, p) {
+			return true
 		}
-		args = args[1:]
+	}
+	return false
+}
+
+// sedStep is one command of a sed script that prints, deletes or substitutes: an optional address or
+// two, then the command. `w`, `e`, the `w` and `e` flags of `s`, and anything this does not
+// recognise write files or run programs.
+var sedStep = regexp.MustCompile(`^\s*(?:(?:\d+|\$|/(?:[^/\\]|\\.)*/)(?:\s*,\s*(?:[+~]?\d+|\$|/(?:[^/\\]|\\.)*/))?)?\s*!?\s*` +
+	`(?:[pPdDqQnNgGhHx=l]?|s/(?:[^/\\]|\\.)*/(?:[^/\\]|\\.)*/[gpiIm0-9]*|s\|(?:[^|\\]|\\.)*\|(?:[^|\\]|\\.)*\|[gpiIm0-9]*|` +
+	`s#(?:[^#\\]|\\.)*#(?:[^#\\]|\\.)*#[gpiIm0-9]*)\s*(?:;|\n|$)`)
+
+func sedReadOnly(args []string) bool {
+	var scripts []string
+	explicit := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-n" || a == "-E" || a == "-r" || a == "-u" || a == "-s" || a == "-z" || a == "-nE" || a == "-En" || a == "-nr" ||
+			a == "--quiet" || a == "--silent" || a == "--regexp-extended":
+		case a == "-e" && i+1 < len(args):
+			i++
+			explicit = true
+			scripts = append(scripts, args[i])
+		case a == "-ne" && i+1 < len(args):
+			i++
+			explicit = true
+			scripts = append(scripts, args[i])
+		case strings.HasPrefix(a, "-") && a != "-":
+			return false
+		case !explicit && len(scripts) == 0:
+			scripts = append(scripts, a)
+		}
+	}
+	for _, s := range scripts {
+		for s != "" {
+			at := sedStep.FindStringIndex(s)
+			if at == nil || at[1] == 0 {
+				return false
+			}
+			s = s[at[1]:]
+		}
+	}
+	return len(scripts) > 0
+}
+
+// quietConfig are the settings `git -c` may change for one reading command: most others can name a
+// program to run (core.pager, core.fsmonitor, diff.external, alias.*).
+func quietConfig(setting string) bool {
+	s := strings.ToLower(setting)
+	return strings.HasPrefix(s, "color.") || strings.HasPrefix(s, "core.quotepath=") || s == "core.pager=cat" || strings.HasPrefix(s, "log.")
+}
+
+func gitReadOnly(args []string) bool {
+	// Global options before the subcommand.
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		switch {
+		case args[0] == "-C" && len(args) > 1:
+			args = args[2:]
+		case args[0] == "-c" && len(args) > 1 && quietConfig(args[1]):
+			args = args[2:]
+		case args[0] == "--no-pager" || args[0] == "-P" || args[0] == "--no-optional-locks" || args[0] == "--version":
+			args = args[1:]
+			if len(args) == 0 {
+				return true
+			}
+		default:
+			return false
+		}
 	}
 	if len(args) == 0 {
 		return false
 	}
 	sub, rest := args[0], args[1:]
+	for _, a := range rest {
+		// --output writes a file; --ext-diff, --textconv and grep's -O run a program.
+		for _, p := range []string{"--ou", "--ext", "--textc", "--op", "--filters"} {
+			if strings.HasPrefix(a, p) {
+				return false
+			}
+		}
+		if sub == "grep" && strings.HasPrefix(a, "-O") {
+			return false
+		}
+	}
 	if gitReads[sub] {
 		return true
 	}
@@ -291,201 +379,4 @@ func splitWords(command string) ([]string, bool) {
 		out[i] = t.text
 	}
 	return out, true
-}
-
-type token struct {
-	text string
-	op   bool
-}
-
-// tokenize splits a POSIX shell command into words and operators, and returns the bodies of its
-// command substitutions for the caller to check on their own. It refuses (ok false) backticks,
-// process substitution and here-documents: they are rare in what an agent runs, and following them
-// properly is more grammar than a guard should trust itself with.
-func tokenize(s string) (toks []token, subs []string, ok bool) {
-	var word strings.Builder
-	inWord := false
-	flushWord := func() {
-		if inWord {
-			toks = append(toks, token{text: word.String()})
-			word.Reset()
-			inWord = false
-		}
-	}
-	emitOp := func(op string) {
-		flushWord()
-		toks = append(toks, token{text: op, op: true})
-	}
-	rs := []rune(s)
-	n := len(rs)
-	// substitution reads a balanced $( ... ) starting at the '(' at i and returns the index of its
-	// closing parenthesis, or -1.
-	substitution := func(i int) int {
-		depth := 0
-		quote := rune(0)
-		for j := i; j < n; j++ {
-			c := rs[j]
-			switch {
-			case quote == '\'':
-				if c == '\'' {
-					quote = 0
-				}
-			case quote == '"':
-				if c == '\\' {
-					j++
-				} else if c == '"' {
-					quote = 0
-				}
-			case c == '\\':
-				j++
-			case c == '\'' || c == '"':
-				quote = c
-			case c == '(':
-				depth++
-			case c == ')':
-				depth--
-				if depth == 0 {
-					return j
-				}
-			}
-		}
-		return -1
-	}
-	for i := 0; i < n; i++ {
-		c := rs[i]
-		switch {
-		case c == '\\':
-			if i+1 < n {
-				if rs[i+1] != '\n' {
-					word.WriteRune(rs[i+1])
-					inWord = true
-				}
-				i++
-			}
-		case c == '\'':
-			inWord = true
-			j := i + 1
-			for j < n && rs[j] != '\'' {
-				j++
-			}
-			if j >= n {
-				return nil, nil, false
-			}
-			word.WriteString(string(rs[i+1 : j]))
-			i = j
-		case c == '"':
-			inWord = true
-			j := i + 1
-			for ; j < n && rs[j] != '"'; j++ {
-				switch {
-				case rs[j] == '\\' && j+1 < n:
-					j++
-					word.WriteRune(rs[j])
-				case rs[j] == '`':
-					return nil, nil, false
-				case rs[j] == '$' && j+1 < n && rs[j+1] == '(':
-					end := substitution(j + 1)
-					if end < 0 {
-						return nil, nil, false
-					}
-					if !(j+2 < n && rs[j+2] == '(') {
-						subs = append(subs, string(rs[j+2:end]))
-					}
-					word.WriteString(string(rs[j : end+1]))
-					j = end
-				default:
-					word.WriteRune(rs[j])
-				}
-			}
-			if j >= n {
-				return nil, nil, false
-			}
-			i = j
-		case c == '`':
-			return nil, nil, false
-		case c == '$' && i+1 < n && rs[i+1] == '(':
-			end := substitution(i + 1)
-			if end < 0 {
-				return nil, nil, false
-			}
-			// $(( )) is arithmetic, data and not a command.
-			if !(i+2 < n && rs[i+2] == '(') {
-				subs = append(subs, string(rs[i+2:end]))
-			}
-			word.WriteString(string(rs[i : end+1]))
-			inWord = true
-			i = end
-		case c == '#' && !inWord:
-			for i < n && rs[i] != '\n' {
-				i++
-			}
-			i--
-		case c == ' ' || c == '\t':
-			flushWord()
-		case c == '\n' || c == ';':
-			if c == ';' && i+1 < n && rs[i+1] == ';' {
-				return nil, nil, false // case arms
-			}
-			emitOp(";")
-		case c == '|':
-			if i+1 < n && rs[i+1] == '|' {
-				emitOp("||")
-				i++
-			} else if i+1 < n && rs[i+1] == '&' {
-				return nil, nil, false
-			} else {
-				emitOp("|")
-			}
-		case c == '&':
-			switch {
-			case i+1 < n && rs[i+1] == '&':
-				emitOp("&&")
-				i++
-			case i+2 < n && rs[i+1] == '>' && rs[i+2] == '>':
-				emitOp("&>>")
-				i += 2
-			case i+1 < n && rs[i+1] == '>':
-				emitOp("&>")
-				i++
-			default:
-				emitOp("&")
-			}
-		case c == '(' || c == ')':
-			if c == '(' && inWord {
-				return nil, nil, false // a function definition or an array
-			}
-			emitOp(string(c))
-		case c == '>' || c == '<':
-			// A word of digits right before is the descriptor the redirection applies to.
-			if inWord && strings.Trim(word.String(), "0123456789") == "" {
-				word.Reset()
-				inWord = false
-			} else {
-				flushWord()
-			}
-			if i+1 < n && rs[i+1] == '(' {
-				return nil, nil, false // process substitution
-			}
-			op := string(c)
-			if i+1 < n {
-				next := rs[i+1]
-				switch {
-				case c == '>' && (next == '>' || next == '|' || next == '&'):
-					op += string(next)
-					i++
-				case c == '<' && next == '<':
-					return nil, nil, false // here-document or here-string
-				case c == '<' && next == '&':
-					op += "&"
-					i++
-				}
-			}
-			toks = append(toks, token{text: op, op: true})
-		default:
-			word.WriteRune(c)
-			inWord = true
-		}
-	}
-	flushWord()
-	return toks, subs, true
 }

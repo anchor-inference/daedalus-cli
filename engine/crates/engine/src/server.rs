@@ -270,6 +270,11 @@ impl Server {
         match method {
             "models.list" => self.models().await,
             "session.open" => self.open(params(value)?).await,
+            "session.history" => {
+                let asked: Named = params(value)?;
+                let found = Journal::look(&self.engine()?.data_dir, &asked.session_id)?;
+                Ok(json!({"history": found.screen}))
+            }
             "session.close" => {
                 let asked: Named = params(value)?;
                 let session = self.session(&asked.session_id)?;
