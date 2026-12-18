@@ -51,8 +51,8 @@ cd ~/src/project
 dae
 ```
 
-The first time it asks two things, both answered with the arrow keys: whether you trust this folder, and
-where the models come from. That can be a subscription you already have (ChatGPT, GLM, Kimi, MiniMax, OpenCode
+The first time it asks three things, all answered with the arrow keys: whether you trust this folder, where
+the models come from, and whether you want the standard settings. Where the models come from can be a subscription you already have (ChatGPT, GLM, Kimi, MiniMax, OpenCode
 Go and more), an API key, or a model server of your own: [all providers](docs/providers.md). A key that is
 already in your environment (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, …) or a server running on this machine is
 found by itself. A key you type is checked and goes into the system's keychain.
@@ -66,12 +66,13 @@ Then say what you want done. A few things worth knowing from the start:
 | `!command` | run a command yourself, where the agent sees what came out |
 | `Shift+Tab` | how much it may do without asking |
 | `Esc` | stop it; press it twice to go back to an earlier prompt, files included |
+| `/components` | what `dae` can do beyond the plain agent: switch it on and off, or install more |
 | `?` | all the keys |
 
 ```sh
 dae "why does the build fail?"         # open with a first message
 dae -c                                 # go on with the latest conversation here
-dae -r                                 # choose one to go on with
+dae -r                                 # choose one to go on with, also one of another agent
 dae -p "which tests are slow?"         # one answer on stdout, for scripts
 git diff | dae -p "review this"
 ```
@@ -94,12 +95,42 @@ folder. Outside the folder, in files with keys and in your shell's settings it a
 **Everything can be taken back.** Each file is kept as it was before the agent changed it. `/rewind`
 returns the files, the conversation, or both, to any of your prompts.
 
+**It works toward a goal.** `/goal all tests of the store pass`, and it goes on turn after turn until a judge,
+a model of its own, has seen that it is so. [Goals](docs/goal.md)
+
+**It asks without stopping.** What it can go on without it leaves for you as a question and works on. You
+answer when you like. [Questions](docs/questions.md)
+
+**It can prove what it says.** For a claim such as "the tests pass" it has a tool that runs the command and
+judges by how it ended, not by what the agent makes of it: `✔ Verified · 12 tests` or `✘ Not verified`.
+`/status` lists them.
+
+**It remembers.** How you want the work done and what was decided in a project is there in the next
+conversation, each fact in a file you can read and change. [Memory](docs/memory.md)
+
+**It works when no terminal is open.** A development server it started stays up, "every weekday at nine, run
+the tests" does that, and a loop repeats a prompt while you watch. One small process does this, and one switch
+ends it. [In the background](docs/background.md)
+
 **Subagents** work side by side, each with a context of its own, on parts of a task or in the background.
 
 <p align="center"><img alt="Three subagents review the code, the tests and the README at the same time" src="docs/images/agents.png" width="720"></p>
 
-**At home beside Claude Code.** It reads `CLAUDE.md` and `AGENTS.md`, skills, agents, hooks, MCP servers and
-permission rules where you already have them, and never writes to them.
+**A web search that works at once**, without a key. Add Brave, Tavily, Exa, Serper and others with yours, or
+install a SearXNG of your own. [The web](docs/web.md)
+
+**A browser, if you want one.** It opens the page it has just built, clicks through it and reads the console. It
+uses the Chrome you have, with a profile of its own. [The browser](docs/browser.md)
+
+**Secrets it can use and not see.** The command gets the password; the model and the conversation do not.
+[Secrets](docs/secrets.md)
+
+**Skills and packages.** A few good skills come with it. Ask it to install another, or add a package that was
+made for Claude Code: `dae add obra/superpowers`. [Skills](docs/skills.md), [packages](docs/packages.md)
+
+**At home beside other agents.** It reads `CLAUDE.md` and `AGENTS.md`, skills, agents, hooks, MCP servers and
+permission rules where you already have them, and never writes to them. It also goes on with a conversation you
+began in Claude Code, Codex, Grok or pi. [How](docs/import.md)
 
 **Made for scripts too.** `dae -p` with text, JSON or a stream of events, an answer that fits a JSON schema,
 limits on time, turns and money, and [exit codes](docs/headless.md#exit-codes) that mean something.
@@ -132,7 +163,9 @@ not hold back a hostile one. For code you do not trust, start it in a container.
 how rules are written: [permissions](docs/permissions.md).
 
 Nothing is collected. Besides your provider, `dae` contacts GitHub once a day to see whether there is a newer
-release, and `dae config set update_check false` ends that.
+release, and `dae config set update_check false` ends that. When the agent searches the web, the query goes to
+the service that answers: one you have set up, your provider, or else [Keenable](docs/web.md#who-searches).
+What you install is downloaded from where it is published.
 
 ## Documentation
 
@@ -140,6 +173,12 @@ release, and `dae config set update_check false` ends that.
 - [Where the models come from](docs/providers.md): subscriptions, API keys, local models, effort and context
 - [Installing](docs/installing.md): options, updating, uninstalling, how a release is checked
 - [What the agent may do](docs/permissions.md): modes, rules, settings files
+- [Components](docs/components.md): what can be switched off or installed
+- [Goals](docs/goal.md), [questions that can wait](docs/questions.md), [memory](docs/memory.md)
+- [In the background](docs/background.md): programs that stay, schedules, loops
+- [The web](docs/web.md), [the browser](docs/browser.md)
+- [Skills](docs/skills.md), [packages](docs/packages.md), [secrets](docs/secrets.md)
+- [Going on with a conversation of another agent](docs/import.md)
 - [Headless mode](docs/headless.md): scripts and CI
 - [With a Daedalus server](docs/server.md)
 - [The benchmark](docs/benchmark.md): method, tasks, results
