@@ -466,6 +466,8 @@ fn a_goal_set_in_the_middle_of_another_turn_survives_its_interruption() {
     );
 
     // Taken out of the queue, it is no goal: the agent never heard of it.
+    // The call that was interrupted must not be taken for that of this turn.
+    client.forget();
     client.answer = false;
     client.send(&id, "Wait again");
     client.until(|m| m["method"] == "tool.call");

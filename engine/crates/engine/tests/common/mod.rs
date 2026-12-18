@@ -218,6 +218,11 @@ impl Client {
         self.give_up("it did not come in time")
     }
 
+    /// Leave out of the next waits what has come so far.
+    pub fn forget(&mut self) {
+        self.waiting.clear();
+    }
+
     fn give_up(&self, what: &str) -> ! {
         let tail = &self.seen[self.seen.len().saturating_sub(12)..];
         panic!("{what}; the last messages were {tail:#?}")
