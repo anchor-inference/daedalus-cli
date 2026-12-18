@@ -1,0 +1,44 @@
+[workspace]
+members = ["crates/engine", "crates/providers", "crates/extend"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+# The agent loop. Pinned to a release: the engine follows the core, it does not change it.
+protocore = { git = "https://github.com/anchor-inference/protocore-rust", tag = "v2.0.0b9" }
+protocore-openai = { git = "https://github.com/anchor-inference/protocore-rust", tag = "v2.0.0b9" }
+dae-providers = { path = "crates/providers" }
+dae-extend = { path = "crates/extend" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "io-util", "io-std", "process", "fs"] }
+futures = "0.3"
+async-trait = "0.1"
+thiserror = "2"
+tracing = "0.1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "stream", "json", "gzip"] }
+bytes = "1"
+base64 = "0.22"
+uuid = { version = "1", features = ["v4", "v7"] }
+wiremock = "0.6"
+tempfile = "3"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
