@@ -259,7 +259,7 @@ func openLocal(ctx context.Context, c *chat, t terminal) (*session, error) {
 		c.mode = c.guard
 	}
 	if c.mode != "" {
-		mode, err := permission.ParseMode(c.mode)
+		mode, err := permission.ParseMode(c.mode, c.bypass)
 		if err != nil {
 			return nil, usageError{err}
 		}

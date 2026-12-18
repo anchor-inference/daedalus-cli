@@ -1000,3 +1000,51 @@ func ForgetProvider(store auth.Store, state *settings.State, id string) error {
 
 // GuardName is the permission mode in a word.
 func (b *Backend) GuardName() string { return b.policy.Mode().String() }
+
+// ownFolders are those every conversation in this folder may work in beside it.
+func (b *Backend) ownFolders() []string { return append([]string{b.temp}, b.settings.Folders...) }
+
+// onlyHere is whether a rule stands in no settings file.
+func onlyHere(scope string) bool {
+	return scope == permission.ScopeSession || scope == permission.ScopeFlag
+}
+
+// Grants is what the conversation may do by now, as far as no settings say it.
+func (b *Backend) Grants() tui.AgentGrants {
+	g := tui.AgentGrants{Mode: b.GuardName(), Bypass: b.opt.Bypass}
+	own := []string{b.opt.Cwd}
+	for _, f := range b.ownFolders() {
+		own = append(own, permission.Real(f))
+	}
+	for _, f := range b.policy.Folders() {
+		if !slices.Contains(own, f) {
+			g.Folders = append(g.Folders, f)
+		}
+	}
+	for _, r := range b.policy.Rules() {
+		if onlyHere(r.Scope) {
+			g.Rules = append(g.Rules, tui.PermissionRule{Kind: tui.RuleKind(r.Kind), Rule: r.Text, Scope: r.Scope})
+		}
+	}
+	return g
+}
+
+// Regrant puts what a conversation had in another process in the place of what this one was started
+// with. It comes before the conversation is opened.
+func (b *Backend) Regrant(g tui.AgentGrants) error {
+	mode, err := permission.ParseMode(g.Mode, g.Bypass)
+	if err != nil {
+		return err
+	}
+	rules := slices.DeleteFunc(b.policy.Rules(), func(r permission.Rule) bool { return onlyHere(r.Scope) })
+	for _, one := range g.Rules {
+		r, ok := permission.Parse(permission.Kind(one.Kind), one.Rule, one.Scope, b.opt.Cwd)
+		if !ok {
+			return fmt.Errorf("%q is not a permission rule", one.Rule)
+		}
+		rules = append(rules, r)
+	}
+	b.opt.Bypass = g.Bypass
+	b.policy.Reset(mode, append(b.ownFolders(), g.Folders...), rules)
+	return nil
+}

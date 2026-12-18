@@ -332,6 +332,6 @@ func askedMode(text, folder string) (string, error) {
 	if text == "" {
 		return permission.Auto.String(), nil
 	}
-	m, err := permission.ParseMode(text)
+	m, err := permission.ParseMode(text, false)
 	return m.String(), err
 }

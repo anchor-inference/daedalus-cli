@@ -62,10 +62,22 @@ func (f followed) SetGuard(ctx context.Context, g tui.Guard) error {
 	return f.Backend.SetGuard(ctx, g)
 }
 
+func (f followed) AddRule(ctx context.Context, r tui.PermissionRule) error {
+	defer f.hub.Look()
+	return f.Backend.AddRule(ctx, r)
+}
+func (f followed) RemoveRule(ctx context.Context, r tui.PermissionRule) error {
+	defer f.hub.Look()
+	return f.Backend.RemoveRule(ctx, r)
+}
+func (f followed) AddFolder(ctx context.Context, path string) error {
+	defer f.hub.Look()
+	return f.Backend.AddFolder(ctx, path)
+}
 // follow lets other terminals look into the conversation, until ctx ends. It comes before the
 // conversation is opened.
 func (s *session) follow(ctx context.Context, kind tui.AgentKind, title string) {
-	s.hub = agents.NewHub(s.local, s.local.GuardName, true)
+	s.hub = agents.NewHub(s.local, s.local.Grants, true)
 	s.Backend = followed{s.local, s.hub}
 	if os.Getenv("CI") != "" && kind == agents.Terminal {
 		return
@@ -108,21 +120,26 @@ const forgotten = 30 * time.Minute
 func (s *session) live(ctx context.Context, id string, request tui.StartRequest, in io.Reader) error {
 	ctx, leave := context.WithCancel(ctx)
 	defer leave()
-	var task agents.Task
-	if err := json.NewDecoder(in).Decode(&task); err != nil && !errors.Is(err, io.EOF) {
+	var errand agents.Errand
+	if err := json.NewDecoder(in).Decode(&errand); err != nil && !errors.Is(err, io.EOF) {
 		return err
 	}
 	control, err := remoteControl(s.Backend, s.globals)
+	if errand.Grants != nil {
+		if err := s.local.Regrant(*errand.Grants); err != nil {
+			return err
+		}
+	}
 	if err != nil {
 		return err
 	}
 	defer control.Close()
-	s.hub = agents.NewHub(control, s.local.GuardName, false)
+	s.hub = agents.NewHub(control, s.local.Grants, false)
 	opened, err := s.hub.Start(ctx, request)
 	if err != nil {
 		return err
 	}
-	if err := task.Begin(ctx, control, opened); err != nil {
+	if err := errand.Task.Begin(ctx, control, opened); err != nil {
 		return err
 	}
 	station, err := s.station(agents.StationOptions{ID: id, Kind: agents.Background})
@@ -475,8 +492,8 @@ func cmdAgents(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// held finds the agent in the background that has the conversation somebody wants to go on with: that
-// one is opened where it is, since only one process can have it.
+// held finds the agent in the background whose conversation somebody wants to go on with. One that has a
+// process is opened where it is, since only one can have the conversation.
 func (s *session) held(ctx context.Context, request tui.StartRequest) (agents.Row, bool) {
 	if s.local == nil || request.Fork || request.Resume == "" && !request.Continue {
 		return agents.Row{}, false

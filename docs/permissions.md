@@ -16,7 +16,8 @@ In every mode it asks before it reads or changes files outside the folder (`--ad
 add another), changes protected files (`.git`, shell profiles, its own settings), reads files that
 usually hold keys, or starts a program that acts on the whole machine, among them `dae` itself when it
 installs a skill, a package or an MCP server. Deny rules always hold.
-`--dangerously-skip-permissions` is the only way to no questions at all; deny rules hold there too.
+`--dangerously-skip-permissions` is the only way to no questions at all; deny rules hold there too. With
+`--permission-mode` beside it the conversation begins in that mode, and shift+tab reaches the other.
 
 **This is not a sandbox.** For the file tools the answer is exact. For a shell command it is a reading of
 its text, best effort: a script, a variable or a program's own configuration can reach anywhere without

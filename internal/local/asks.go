@@ -187,7 +187,7 @@ func (b *Backend) toolCall(ctx context.Context, c engine.ToolCall) engine.ToolRe
 // limit is what the definition of the subagent that calls leaves of the session's mode. A word this
 // program does not know leaves the least.
 func limit(c engine.ToolCall) permission.Mode {
-	m, err := permission.ParseMode(c.Mode)
+	m, err := permission.ParseMode(c.Mode, false)
 	if err != nil {
 		return permission.Plan
 	}

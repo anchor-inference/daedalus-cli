@@ -416,13 +416,16 @@ func TestSealedFilesAreNeverTouched(t *testing.T) {
 
 func TestParseMode(t *testing.T) {
 	for in, want := range map[string]Mode{"": Auto, "acceptEdits": AcceptEdits, "accept-edits": AcceptEdits, "default": Ask, "plan": Plan} {
-		if got, err := ParseMode(in); err != nil || got != want {
+		if got, err := ParseMode(in, false); err != nil || got != want {
 			t.Errorf("%q: %v %v", in, got, err)
 		}
 	}
 	for _, in := range []string{"bypassPermissions", "yolo"} {
-		if _, err := ParseMode(in); err == nil {
+		if _, err := ParseMode(in, false); err == nil {
 			t.Errorf("%q accepted", in)
 		}
+	}
+	if got, err := ParseMode("bypass", true); err != nil || got != Bypass {
+		t.Errorf("bypass, where it is allowed: %v %v", got, err)
 	}
 }

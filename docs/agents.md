@@ -13,6 +13,10 @@ In a conversation, `/agents` opens the same screen, and `/background` lets the c
 without you: the terminal is free, and the agent takes up what it was doing. A command that runs at that moment
 is stopped, and the agent is told so. `/background run all the tests` gives it something to do as well.
 
+It goes on with what the conversation has at that moment: the model, the permission mode, the folders and rules you
+added or took back. The same holds whenever it is started again later. `dae -r` gives them back too, unless the
+command line says what the agent may do.
+
 ## The screen
 
 It lists what lives on this machine now: the conversations open in terminals, the agents in the background and

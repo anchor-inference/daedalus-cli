@@ -158,7 +158,7 @@ func Remove(ctx context.Context, c *service.Client, id string) (Removed, error) 
 	return out, err
 }
 
-// Holder is the background agent that has a conversation, if one does.
+// Holder is the background agent whose conversation this is, if it is one's. It may have no process.
 func Holder(ctx context.Context, c *service.Client, session string) (Row, bool) {
 	if session == "" || !c.On() {
 		return Row{}, false
@@ -167,7 +167,7 @@ func Holder(ctx context.Context, c *service.Client, session string) (Row, bool) 
 	if c.Ask(ctx, ID+".list", nil, &rows) != nil {
 		return Row{}, false
 	}
-	i := slices.IndexFunc(rows, func(r Row) bool { return r.Session == session && r.Kind == Background && r.Address != "" })
+	i := slices.IndexFunc(rows, func(r Row) bool { return r.Session == session && r.Kind == Background })
 	if i < 0 {
 		return Row{}, false
 	}

@@ -26,7 +26,7 @@ const (
 	AcceptEdits
 	// Plan changes no file, and asks for each command that may.
 	Plan
-	// Bypass asks nothing at all. Only a flag at the start turns it on.
+	// Bypass asks nothing at all. Only a flag at the start allows it.
 	Bypass
 )
 
@@ -34,8 +34,8 @@ var modeNames = []string{"auto", "ask", "accept-edits", "plan", "bypass"}
 
 func (m Mode) String() string { return modeNames[m] }
 
-// ParseMode reads a mode by our name or by Claude Code's.
-func ParseMode(s string) (Mode, error) {
+// ParseMode reads a mode by our name or by Claude Code's. bypass is whether that one may be named too.
+func ParseMode(s string, bypass bool) (Mode, error) {
 	switch strings.ToLower(strings.NewReplacer("-", "", "_", "", " ", "").Replace(s)) {
 	case "", "auto":
 		return Auto, nil
@@ -46,6 +46,9 @@ func ParseMode(s string) (Mode, error) {
 	case "plan":
 		return Plan, nil
 	case "bypass", "bypasspermissions":
+		if bypass {
+			return Bypass, nil
+		}
 		return 0, fmt.Errorf("working without any question is switched on by --dangerously-skip-permissions alone")
 	}
 	return 0, fmt.Errorf("unknown permission mode %q: one of auto, ask, accept-edits, plan", s)
@@ -138,7 +141,7 @@ type Config struct {
 
 // New makes a policy.
 func New(c Config) *Policy {
-	p := &Policy{cwd: Real(c.Cwd), home: c.Home, posix: c.Posix, env: c.Env, mode: c.Mode, rules: c.Rules}
+	p := &Policy{cwd: Real(c.Cwd), home: c.Home, posix: c.Posix, env: c.Env}
 	if p.home == "" {
 		p.home = homeDir()
 	}
@@ -148,10 +151,7 @@ func New(c Config) *Policy {
 	if p.env == nil {
 		p.env = os.Getenv
 	}
-	p.folders = []string{p.cwd}
-	for _, f := range c.Folders {
-		p.AddFolder(f)
-	}
+	p.Reset(c.Mode, c.Folders, c.Rules)
 	for _, f := range c.Readable {
 		p.readable = append(p.readable, Real(f))
 	}
@@ -159,6 +159,16 @@ func New(c Config) *Policy {
 		p.sealed = append(p.sealed, Real(f))
 	}
 	return p
+}
+
+// Reset puts a mode, the folders beside the working one, and the rules in the place of those there are.
+func (p *Policy) Reset(mode Mode, folders []string, rules []Rule) {
+	p.mu.Lock()
+	p.mode, p.folders, p.rules = mode, []string{p.cwd}, rules
+	p.mu.Unlock()
+	for _, f := range folders {
+		p.AddFolder(f)
+	}
 }
 
 func (p *Policy) Mode() Mode { p.mu.Lock(); defer p.mu.Unlock(); return p.mode }

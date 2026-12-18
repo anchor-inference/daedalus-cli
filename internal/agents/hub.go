@@ -23,8 +23,8 @@ import (
 // It must be the only reader of the backend's events, and be there before the session is opened.
 type Hub struct {
 	inner tui.Backend
-	// mode names the permission mode, which no event tells.
-	mode func() string
+	// grants is what the conversation may do, which no event tells.
+	grants func() tui.AgentGrants
 	// screen is what the screen of this process reads, nil without one.
 	screen *line
 	// changed is called after each change of the row. It must not block.
@@ -55,8 +55,8 @@ type Hub struct {
 }
 
 // NewHub puts a hub before a backend. With screen, Events is to be read.
-func NewHub(inner tui.Backend, mode func() string, screen bool) *Hub {
-	h := &Hub{inner: inner, mode: mode, changed: func() {}, viewers: map[*viewer]struct{}{}, taken: map[string]bool{}, attempts: map[string]tui.SignInAttempt{}}
+func NewHub(inner tui.Backend, grants func() tui.AgentGrants, screen bool) *Hub {
+	h := &Hub{inner: inner, grants: grants, changed: func() {}, viewers: map[*viewer]struct{}{}, taken: map[string]bool{}, attempts: map[string]tui.SignInAttempt{}}
 	h.card = Row{State: Idle, Since: time.Now()}
 	if screen {
 		h.screen = newLine()
@@ -468,7 +468,7 @@ func (h *Hub) Row() Row {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	r, s := h.card, h.now
-	r.Session, r.Folder, r.Model, r.Effort, r.Mode, r.Pid = s.Info.ID, s.Info.Cwd, s.Info.Model, s.Info.Effort, h.mode(), os.Getpid()
+	r.Session, r.Folder, r.Model, r.Effort, r.AgentGrants, r.Pid = s.Info.ID, s.Info.Cwd, s.Info.Model, s.Info.Effort, h.grants(), os.Getpid()
 	if s.Info.Title != "" {
 		r.Title = s.Info.Title
 	}

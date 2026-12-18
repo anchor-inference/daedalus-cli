@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -788,5 +789,51 @@ func TestTheThresholdOfASessionAndOfAllNewOnes(t *testing.T) {
 	}
 	if got := fresh(); got != usual {
 		t.Fatalf("nor for the next: %d", got)
+	}
+}
+
+// What a conversation may do is handed to the process that goes on with it, in the place of what that was
+// started with.
+func TestGrantsGoToAnotherProcess(t *testing.T) {
+	o := home(t)
+	o.Mode, o.Bypass = mode(permission.Ask), true
+	p := launch(t, o, m{})
+	if got := p.GuardName(); got != "ask" {
+		t.Errorf("the mode that is named and the flag that allows bypass make %s", got)
+	}
+	added := permission.Real(t.TempDir())
+	if err := p.AddFolder(p.ctx(), added); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []tui.RuleKind{"deny", "ask", "allow"} {
+		if err := p.AddRule(p.ctx(), tui.PermissionRule{Kind: kind, Rule: "Bash(git push *)"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := p.SetGuard(p.ctx(), tui.GuardPlan); err != nil {
+		t.Fatal(err)
+	}
+	g := p.Grants()
+	if g.Mode != "plan" || !g.Bypass || !slices.Equal(g.Folders, []string{added}) || len(g.Rules) != 3 {
+		t.Errorf("it may do %+v", g)
+	}
+
+	o = home(t)
+	o.Bypass, o.Folders, o.Allow = true, []string{t.TempDir()}, []string{"Bash(rm *)"}
+	p = launch(t, o, m{})
+	if got := p.GuardName(); got != "bypass" {
+		t.Errorf("the flag alone makes %s", got)
+	}
+	if err := p.Regrant(g); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.Grants(); !reflect.DeepEqual(got, g) {
+		t.Errorf("handed over it is %+v, and was %+v", got, g)
+	}
+	if err := p.Regrant(tui.AgentGrants{Mode: "bypass"}); err == nil {
+		t.Error("bypass came without its flag")
+	}
+	if err := p.Regrant(tui.AgentGrants{Mode: "auto"}); err != nil || slices.Contains(p.Guards(), tui.GuardBypass) {
+		t.Errorf("without the flag there are %v, %v", p.Guards(), err)
 	}
 }
