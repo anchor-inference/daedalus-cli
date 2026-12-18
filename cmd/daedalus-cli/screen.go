@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/anchor-inference/daedalus-cli/internal/agents"
 	"github.com/anchor-inference/daedalus-cli/internal/app"
 	"github.com/anchor-inference/daedalus-cli/internal/auth"
 	"github.com/anchor-inference/daedalus-cli/internal/client"
@@ -24,14 +25,17 @@ func startRequest(resume string, cont bool, prompt string) tui.StartRequest {
 // show shows a session: the full interface on a terminal, line mode with --plain or when stdin or
 // stdout is not one (a pipe, an editor's shell), since the interface needs cursor control.
 func (s *session) show(ctx context.Context, request tui.StartRequest, plain bool, in io.Reader, out io.Writer) error {
+	ctx, leave := context.WithCancel(ctx)
+	defer leave()
+	if s.local != nil {
+		s.follow(ctx, agents.Terminal, "")
+	}
 	shown := tui.Backend(s.Backend)
 	var newer <-chan string
 	if isTerminalWriter(out) {
 		newer = newRelease(ctx)
 	}
 	if s.background != nil && isTerminal(in) {
-		ctx, leave := context.WithCancel(ctx)
-		defer leave()
 		s.background.attach(ctx)
 	}
 	if plain {
@@ -53,6 +57,10 @@ func (s *session) show(ctx context.Context, request tui.StartRequest, plain bool
 			defer control.Close()
 			shown = control
 			options.Background = s.background
+			options.Agents = &allAgents{client: s.background.client, own: s.own, models: s.local.Models}
+			if s.background.client.On() {
+				options.Leave = s.leaveBehind
+			}
 		}
 		if err := tui.Run(ctx, shown, options); err != nil {
 			return err

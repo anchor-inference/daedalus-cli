@@ -52,7 +52,10 @@ A piece of work can go to a subagent, which starts with an empty memory and ends
 write to it again: it goes on with all it has read, and one that still works in the background reads the
 message at its next step. On the screen that is a call of its own, marked *continued*. The last twenty can
 be written to, until `dae` ends. `quick` is a subagent for one question on the small model: to sum up or check
-a text or a file. `/agents` lists them all.
+a text or a file. `d` in `/agents` lists them all.
+
+Several conversations can work at once, also without a terminal: [agents in the background](agents.md), which
+`/agents` shows on one screen.
 
 `/goal <text>` lets the agent work turn after turn until something is reached: [goals](goal.md).
 

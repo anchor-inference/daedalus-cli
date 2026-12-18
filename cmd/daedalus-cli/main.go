@@ -67,7 +67,7 @@ func name() string {
 }
 
 // commandNames are what the first argument may be besides a prompt.
-var commandNames = []string{"login", "logout", "status", "sessions", "resume", "doctor", "mcp", "secrets", "skills", "add", "packages", "components", "websearch", "config", "service", "services", "schedule", "setup", "update", "version", "help"}
+var commandNames = []string{"login", "logout", "status", "sessions", "resume", "doctor", "mcp", "secrets", "skills", "add", "packages", "components", "websearch", "config", "service", "services", "schedule", "agents", "setup", "update", "version", "help"}
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) > 1 && (args[1] == "-h" || args[1] == "--help") {
@@ -116,6 +116,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return cmdServices(args[1:], stdout, stderr)
 		case "schedule":
 			return cmdSchedule(args[1:], stdout, stderr)
+		case "agents":
+			return cmdAgents(args[1:], stdin, stdout, stderr)
 		case "update":
 			return cmdUpdate(args[1:], stdout, stderr)
 		case "version":
@@ -136,6 +138,8 @@ func usage(w io.Writer) {
   %[1]s -p "prompt"               run one turn, print the answer and exit
   %[1]s -c                        go on with the latest conversation of this folder
   %[1]s -r [session]              go on with a conversation, by id or title; without one, choose
+  %[1]s --bg "prompt"             start an agent in the background; it waits for you when it needs you
+  %[1]s agents                    all conversations of this machine: look into one, answer it, stop it
   %[1]s login [provider]          add a provider of models: its key is checked and stored
   %[1]s logout <provider>         forget its key
   %[1]s sessions                  list the conversations of this folder (--all: of every folder)
@@ -148,7 +152,7 @@ func usage(w io.Writer) {
   %[1]s config [list|get|set|unset|path]
   %[1]s services                  the programs the agent keeps running; stop, restart, logs
   %[1]s schedule                  prompts that run at a set time: add, show, change, cancel
-  %[1]s service                   the background service both need: status, start, stop, enable, disable
+  %[1]s service                   the background service these need: status, start, stop, enable, disable
   %[1]s websearch <query>         search as the agent would, and say who answered
   %[1]s setup                     the questions of the first start again
   %[1]s status                    what this is set up with
@@ -174,7 +178,7 @@ Flags of a conversation:
   --settings FILE|JSON            settings for this run, over all files
   --mcp-config FILE|JSON          more MCP servers for this run, as in .mcp.json (may be repeated)
   -w, --worktree [NAME]           work in a git worktree of its own, removed afterwards when nothing changed
-  --goal TEXT                     with -p: work until this is reached, for as many turns as it takes
+  --goal TEXT                     with -p or --bg: work until this is reached, for as many turns as it takes
   --json-schema FILE|JSON         with -p: the answer is JSON that fits this schema
   --fork-session                  with -c or -r: go on in a copy
   --no-session-persistence        keep nothing of the conversation

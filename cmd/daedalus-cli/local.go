@@ -18,6 +18,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/term"
 
+	"github.com/anchor-inference/daedalus-cli/internal/agents"
 	"github.com/anchor-inference/daedalus-cli/internal/app"
 	"github.com/anchor-inference/daedalus-cli/internal/auth"
 	"github.com/anchor-inference/daedalus-cli/internal/config"
@@ -42,6 +43,11 @@ type session struct {
 	end   func()
 	// background is the service and the loops of an agent on this machine.
 	background *background
+	// hub lets other terminals look into the conversation, own is its row among the agents, and behind is
+	// set when it goes to the background on leaving.
+	hub    *agents.Hub
+	own    string
+	behind *behind
 	// tree is the worktree it runs in, nil without one.
 	tree *worktree
 	// remote is --remote-control with its name, nil without it; globals say where to connect.
@@ -260,7 +266,10 @@ func openLocal(ctx context.Context, c *chat, t terminal) (*session, error) {
 		o.Mode = &mode
 	}
 	// What the service says to a run of a schedule is not for the commands of the run.
-	o.Called, c.display = os.Getenv(schedules.EnvCalled), os.Getenv(schedules.EnvDisplay)
+	c.called, c.display = os.Getenv(schedules.EnvCalled), os.Getenv(schedules.EnvDisplay)
+	if o.Called = c.called; c.host != "" {
+		o.Called = "an agent in the background"
+	}
 	_, _ = os.Unsetenv(schedules.EnvCalled), os.Unsetenv(schedules.EnvDisplay)
 	o.AppendSystemPrompt = c.system
 	if c.systemFile != "" {

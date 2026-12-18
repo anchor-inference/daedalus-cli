@@ -70,6 +70,10 @@ func installing(words []string) bool {
 	if name := guard.ProgramName(words[0]); name != "dae" && name != "daedalus-cli" || len(words) < 2 {
 		return false
 	}
+	// An agent in the background works on with nobody before it: that is for the person to start.
+	if slices.ContainsFunc(words[1:], func(w string) bool { w = strings.TrimLeft(w, "-"); return w == "bg" || w == "background" }) {
+		return true
+	}
 	verb := ""
 	for _, w := range words[2:] {
 		if !strings.HasPrefix(w, "-") {
