@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 248" width="720" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" role="img" aria-label="Cost of a solved task: Pi $0.070, dae $0.073, OpenCode $0.073, Claude Code $0.100, Ouroboros $0.226">
+<text x="0" y="18" font-size="16" font-weight="600" fill="#1f2328">Cost of a solved task</text>
+<text x="0" y="40" fill="#59636e">US dollars, shorter is better. Beside it, the tasks solved.</text>
+<text x="118" y="80" text-anchor="end" fill="#1f2328">Pi</text>
+<path d="M130 66h126.8a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-126.8z" fill="#b6b4c6"/>
+<text x="270.8" y="80" fill="#1f2328">$0.070<tspan fill="#59636e" font-weight="400" dx="10">53 of 56</tspan></text>
+<text x="118" y="114" text-anchor="end" fill="#1f2328" font-weight="600">dae</text>
+<path d="M130 100h132.2a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-132.2z" fill="#6a4fe0"/>
+<text x="276.2" y="114" fill="#1f2328" font-weight="600">$0.073<tspan fill="#59636e" font-weight="400" dx="10">52 of 56</tspan></text>
+<text x="118" y="148" text-anchor="end" fill="#1f2328">OpenCode</text>
+<path d="M130 134h132.8a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-132.8z" fill="#b6b4c6"/>
+<text x="276.8" y="148" fill="#1f2328">$0.073<tspan fill="#59636e" font-weight="400" dx="10">51 of 56</tspan></text>
+<text x="118" y="182" text-anchor="end" fill="#1f2328">Claude Code</text>
+<path d="M130 168h181.5a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-181.5z" fill="#b6b4c6"/>
+<text x="325.5" y="182" fill="#1f2328">$0.100<tspan fill="#59636e" font-weight="400" dx="10">52 of 56</tspan></text>
+<text x="118" y="216" text-anchor="end" fill="#1f2328">Ouroboros</text>
+<path d="M130 202h416.0a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-416.0z" fill="#b6b4c6"/>
+<text x="560.0" y="216" fill="#1f2328">$0.226<tspan fill="#59636e" font-weight="400" dx="10">48 of 56</tspan></text>
+<path d="M129.5 60v170" stroke="#59636e" stroke-opacity=".4"/></svg>

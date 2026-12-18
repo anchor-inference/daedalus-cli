@@ -22,15 +22,19 @@ and run on any distribution; macOS has to be 12 or newer.
 | the same, as root | `/usr/local/bin` | it is on the PATH already |
 | Windows | `%LOCALAPPDATA%\Programs\daedalus-cli` | the Path of your account, and of the open window |
 
-The line ends in `# added by the dae installer`. A terminal that was open before has to be opened again; the
-installer prints the command that spares you that.
+The line ends in `# added by the dae installer`. A terminal that was open before does not know of it: open a new
+one, or run the command the installer prints. On Windows the window it ran in knows at once. A program named `dae`
+that is not this one is left alone, and the installer says so.
+
+On Linux and macOS the script needs `curl` or `wget` and what every system has, on Windows PowerShell 5.1 or
+newer. What root installed, root updates: `sudo dae update`.
 
 ## Options
 
 | Linux, macOS | Windows | |
 |---|---|---|
 | `… \| sh -s -- --tag v0.26.0` | `$env:DAE_TAG = 'v0.26.0'` | a certain release |
-| `… \| PREFIX=/opt/dae sh` | | another folder |
+| `… \| PREFIX=/opt/dae/bin sh` | | another folder |
 | `--no-modify-path`, `DAE_NO_MODIFY_PATH=1` | `$env:DAE_NO_MODIFY_PATH = 1` | leave the PATH alone |
 | `--from-source` | `-FromSource` | build it, from a clone |
 
@@ -67,6 +71,8 @@ curl -fsSL https://raw.githubusercontent.com/anchor-inference/daedalus-cli/main/
 ```powershell
 $env:DAE_UNINSTALL = 1; irm https://raw.githubusercontent.com/anchor-inference/daedalus-cli/main/scripts/install.ps1 | iex
 ```
+
+Run it as the user who installed it, with the same `PREFIX` if there was one.
 
 This removes the programs and what was added to the PATH. `dae logout <provider>` before it takes your keys out
 of the system's keychain. Settings and conversations stay in the folders named under

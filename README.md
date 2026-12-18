@@ -39,7 +39,10 @@ curl -fsSL https://raw.githubusercontent.com/anchor-inference/daedalus-cli/main/
 irm https://raw.githubusercontent.com/anchor-inference/daedalus-cli/main/scripts/install.ps1 | iex
 ```
 
-INSTALLFACTS
+That is all: in the next terminal you open, `dae` starts in any folder. The script needs nothing but what the
+system has, asks for no password, puts the programs into your own folder and that folder on your PATH, and installs
+a release only if it carries the project's signature. Updating is `dae update`.
+[Other versions and folders, uninstalling, building from source](docs/installing.md).
 
 ## First minutes
 
@@ -110,7 +113,15 @@ go on with it from a phone. It needs a Daedalus newer than 1.0.0-rc.6. `dae` can
 
 ## How it compares
 
-BENCHMARK
+The same model (Claude Sonnet 5.5, medium effort) in five agents, on 28 tasks of Terminal-Bench 2, two tries each:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/cost-dark.svg">
+  <img alt="Cost of a solved task: Pi $0.070, dae $0.073, OpenCode $0.073, Claude Code $0.100, Ouroboros $0.226" src="docs/images/cost-light.svg">
+</picture>
+
+`dae` solves as many as Claude Code for about a quarter less, and was the quickest on average. Pi and OpenCode cost
+the same as `dae`, within chance. [How it was measured, what it does not show, and every task](docs/benchmark.md).
 
 ## Safety
 
