@@ -111,7 +111,7 @@ func (m *Model) sessionsPage() (*picker, tea.Cmd) {
 		p.searching = true
 		fill(m)
 		inAll := everywhere
-		return m.load("sessions", func(ctx context.Context) (any, error) {
+		return m.load(ownSessions, func(ctx context.Context) (any, error) {
 			select {
 			case <-time.After(searchPause):
 			case <-ctx.Done():
@@ -179,7 +179,7 @@ func (m *Model) sessionsPage() (*picker, tea.Cmd) {
 			if everywhere && searches && !wide {
 				// The list came for this folder alone.
 				wide = true
-				cmds = append(cmds, m.load("sessions", func(ctx context.Context) (any, error) { return searcher.SearchSessions(ctx, "", true, 200) }))
+				cmds = append(cmds, m.load(ownSessions, func(ctx context.Context) (any, error) { return searcher.SearchSessions(ctx, "", true, 200) }))
 			}
 			return tea.Batch(cmds...), true
 		case "ctrl+b":

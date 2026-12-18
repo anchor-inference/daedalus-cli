@@ -26,6 +26,14 @@ func TestConversationsOfOtherAgentsStandBesideTheSessions(t *testing.T) {
 	h.contains("type to search")
 }
 
+func TestASearchInTheSessionsLeavesTheOtherPageAlone(t *testing.T) {
+	h, _ := importHarness(t)
+	h.key("tab")
+	h.typeText("store")
+	h.key("tab")
+	h.contains("Wrong totals on the invoice page")
+}
+
 func TestChoosingAForeignConversationOpensItsCopy(t *testing.T) {
 	h, _ := importHarness(t)
 	h.typeText("invoice")
