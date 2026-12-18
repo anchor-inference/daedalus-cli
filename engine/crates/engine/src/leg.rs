@@ -6,8 +6,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use dae_providers::TokenUsage;
 use protocore::contracts::llm::{
-    LLMRequest, LLMResponse, LlmError, LlmErrorKind, ProviderDeltaKind,
+    LLMRequest, LLMResponse, LlmError, LlmErrorKind, ProviderDeltaKind, StreamCutNotice,
 };
 use protocore::contracts::types::{
     ContentBlock, Message, MessageRole, TextBlock, ToolDefinition, ToolResult, ToolResultBlock,
@@ -28,13 +29,13 @@ use tokio_util::sync::CancellationToken;
 use crate::agent::{Agent, Choice, Finished};
 use crate::compact;
 use crate::host;
-use crate::models::{self, Opened};
-use crate::protocol::{Model, Problem, now_ms};
+use crate::models::{self, Counted, Model, Opened};
+use crate::protocol::{Problem, now_ms};
 use crate::tools::{self, Call, Hand, Outcome, call_tool, form};
 use crate::trace::Trace;
 use crate::transcript::{INTERRUPTED, interrupted, result_message, unanswered};
 use crate::tuning;
-use crate::usage::{Spent, Tokens};
+use crate::usage::Spent;
 use crate::weight;
 
 /// A stream that says nothing for this long is dead. A model that thinks without showing it is
@@ -68,6 +69,7 @@ struct Leg {
     agent: Arc<Agent>,
     model: Model,
     choice: Choice,
+    counted: Counted,
     /// The core's engine, for the history it builds. Taken out at the end: the engine holds the
     /// ports, and the ports hold this.
     engine: Mutex<Option<QueryEngine>>,
@@ -149,13 +151,16 @@ impl Leg {
             miss,
             messages,
             began: Instant::now(),
-            tokens: None,
+            whole: false,
         }
     }
 
     fn answered(&self, mut sent: Sent) {
-        let Some(tokens) = sent.tokens.take() else {
-            return;
+        let tokens = match self.counted.take() {
+            Some(tokens) => tokens,
+            // A server that counts nothing was still asked.
+            None if sent.whole => TokenUsage::default(),
+            None => return,
         };
         let used = tokens.prompt() + tokens.output;
         let miss = {
@@ -169,9 +174,8 @@ impl Leg {
             miss
         };
         let spent = Spent::new(
-            &self.model.id,
-            self.model.price.as_ref(),
-            tokens,
+            &self.model,
+            &tokens,
             sent.began.elapsed().as_millis() as i64,
             self.agent.stage.parent().is_none(),
         );
@@ -195,6 +199,7 @@ pub async fn run(agent: &Arc<Agent>, opened: Opened, choice: &Choice) -> Ended {
         agent: Arc::clone(agent),
         model: opened.model.clone(),
         choice: choice.clone(),
+        counted: opened.counted.clone(),
         engine: Mutex::default(),
         known: Mutex::default(),
         cut: Mutex::default(),
@@ -329,13 +334,12 @@ fn engine(leg: &Arc<Leg>, opened: Opened, choice: &Choice) -> Result<QueryEngine
     config.cache_key = Some(agent.session_key.clone());
     config.system_prompt_sections = vec![agent.system.clone()];
     config.rc = Arc::new(tuning::constants(&opened.model));
-    let effort = choice
-        .effort
-        .clone()
-        .or_else(|| opened.model.default_effort.clone());
-    if let Some(effort) = effort.filter(|effort| effort != "none" && effort != "off") {
-        config.thinking_enabled = true;
-        config.reasoning_effort = effort;
+    let effort = choice.effort.as_ref();
+    let effort = effort.or(opened.model.default_effort.as_ref());
+    let off = effort.is_some_and(|effort| effort == "none");
+    config.thinking_enabled = !opened.model.efforts.is_empty() && !off;
+    if let (true, Some(effort)) = (config.thinking_enabled, effort) {
+        config.reasoning_effort.clone_from(effort);
     }
     let engine = QueryEngine::new(config, ports).map_err(|error| error.to_string())?;
     engine.set_seams(EngineSeams {
@@ -485,7 +489,8 @@ struct Sent {
     miss: Option<Value>,
     messages: usize,
     began: Instant,
-    tokens: Option<Tokens>,
+    /// Whether the reply came to its end.
+    whole: bool,
 }
 
 /// The model, with everything around a request that is the engine's: whether it may be made, what it
@@ -565,18 +570,12 @@ impl Metered {
         match delta.kind {
             ProviderDeltaKind::Text if !content.is_empty() => stage.say("text", content),
             ProviderDeltaKind::Thinking if !content.is_empty() => stage.say("thinking", content),
-            ProviderDeltaKind::Usage => {
-                if let (Some(sent), Some(usage)) = (&mut self.sent, &delta.usage) {
-                    sent.tokens = Some(Tokens::of_core(usage));
-                }
-            }
             ProviderDeltaKind::Finish => {
                 let mut memory = self.leg.agent.memory.lock().unwrap();
                 memory.answered += 1;
                 memory.roomy = false;
                 if let Some(sent) = &mut self.sent {
-                    // A server that counts nothing was still asked.
-                    sent.tokens.get_or_insert_default();
+                    sent.whole = true;
                 }
             }
             _ => {}
@@ -625,5 +624,19 @@ impl PortStream<StreamItem> for Metered {
     fn aclose<'a>(&'a mut self, cx: &CallCx) -> PortFuture<'a, ()> {
         self.over();
         self.inner.aclose(cx)
+    }
+
+    /// The provider settles what a reply cut here has cost while it closes.
+    fn aclose_cut<'a>(
+        &'a mut self,
+        cx: &CallCx,
+        notice: &'a mut StreamCutNotice,
+    ) -> PortFuture<'a, ()> {
+        let cx = cx.fork();
+        native(async move {
+            let closed = self.inner.aclose_cut(&cx, notice).await;
+            self.over();
+            closed
+        })
     }
 }

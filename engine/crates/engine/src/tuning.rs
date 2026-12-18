@@ -3,7 +3,7 @@
 
 use protocore::contracts::runtime_constants::{LoopConstants, ToolDeferralMode};
 
-use crate::protocol::Model;
+use crate::models::Model;
 
 /// The share of the window that stays free for the answer and for the summary request itself.
 const FREE_SHARE: f64 = 0.15;

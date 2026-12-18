@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use dae_providers::{Opened, Price, ProviderInfo, ProviderProblem, Reason, TokenUsage, Wire};
 use protocore::contracts::llm::{
     FinishReason, LLMRequest, LLMResponse, LlmError, LlmErrorKind, ProviderDelta,
     ProviderDeltaKind, ProviderFailure, ProviderFailureReason,
@@ -25,21 +26,52 @@ use serde_json::{Map, Value, json};
 
 use crate::extensions::{AgentDefinition, Bare, Extensions, InstructionFile, Listed};
 use crate::host::error;
-use crate::models::{Catalogue, Opened};
-use crate::protocol::{Model, Price, Problem, ProviderInfo, Reason};
+use crate::models::{Callbacks, Catalogue, Model};
+use crate::protocol::Problem;
 use crate::rpc::Answer;
 use crate::tools::definition;
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Script {
-    models: Option<Vec<Model>>,
+    models: Option<Vec<ScriptedModel>>,
     /// Replies by purpose: `main`, `task`, `compact`, `side`, `title`.
     replies: HashMap<String, VecDeque<Reply>>,
     /// A file every request is added to, as one line of JSON.
     record: Option<String>,
     /// Tools of an extension, as an MCP server would bring them.
     tools: Vec<ScriptedTool>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScriptedModel {
+    id: String,
+    label: String,
+    context_window: i64,
+    max_output_tokens: i64,
+    #[serde(default)]
+    efforts: Vec<String>,
+    default_effort: Option<String>,
+    #[serde(default)]
+    images: bool,
+    price: Option<Price>,
+}
+
+impl From<ScriptedModel> for Model {
+    fn from(model: ScriptedModel) -> Self {
+        Self {
+            id: model.id,
+            label: model.label,
+            provider: "script".into(),
+            context_window: model.context_window,
+            max_output_tokens: model.max_output_tokens,
+            efforts: model.efforts,
+            default_effort: model.default_effort,
+            images: model.images,
+            price: model.price,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -144,7 +176,10 @@ impl Scripted {
             .transpose()
             .map_err(|error| failed(error.to_string()))?;
         Ok(Self {
-            models: script.models.unwrap_or_else(models),
+            models: match script.models {
+                Some(given) => given.into_iter().map(Model::from).collect(),
+                None => models(),
+            },
             tools: script.tools,
             shared: Arc::new(Shared {
                 replies: Mutex::new(script.replies),
@@ -171,8 +206,9 @@ fn models() -> Vec<Model> {
         price: Some(Price {
             input: price,
             output: 5.0 * price,
-            cache_read: 0.1 * price,
-            cache_write: 1.25 * price,
+            cache_read: Some(0.1 * price),
+            cache_write: Some(1.25 * price),
+            ..Price::default()
         }),
     };
     vec![
@@ -189,13 +225,25 @@ impl Catalogue for Scripted {
     fn model(&self, id: &str) -> Option<Model> {
         self.models.iter().find(|model| model.id == id).cloned()
     }
-    fn open(&self, id: &str, session_key: &str) -> Result<Opened, Problem> {
-        let model = self
-            .model(id)
-            .ok_or_else(|| Problem::new(Reason::UnknownModel, format!("there is no model {id}")))?;
+    fn default_model(&self) -> Option<Model> {
+        self.models.first().cloned()
+    }
+    fn small_model(&self, id: &str) -> Option<Model> {
+        self.model(id)
+    }
+    fn open_with(
+        &self,
+        id: &str,
+        session_key: &str,
+        callbacks: Callbacks,
+    ) -> Result<Opened, ProviderProblem> {
+        let model = self.model(id).ok_or_else(|| {
+            ProviderProblem::new(Reason::UnknownModel, "script", format!("no model {id}"))
+        })?;
         let llm = Voice {
             shared: Arc::clone(&self.shared),
             key: session_key.to_owned(),
+            callbacks,
         };
         Ok(Opened {
             llm: Arc::new(llm),
@@ -206,16 +254,20 @@ impl Catalogue for Scripted {
         vec![ProviderInfo {
             id: "script".into(),
             label: "Script".into(),
-            wire: "chat".into(),
+            wire: Wire::Chat,
             configured: true,
             env: None,
             key_url: None,
         }]
     }
-    async fn check(&self, _: &str, _: Option<String>) -> Result<Vec<Model>, Problem> {
-        Ok(self.models())
+    async fn check(&self, _: &str, _: Option<&str>) -> Result<Option<usize>, ProviderProblem> {
+        Ok(Some(self.models.len()))
     }
     fn set_credential(&self, _: &str, _: Option<String>) {}
+    fn warnings(&self) -> &[String] {
+        &[]
+    }
+    async fn refresh(&self) {}
 }
 
 /// The extensions of a scripted session: tools that appear when the script says, and nothing else.
@@ -269,6 +321,7 @@ impl Tool for ScriptedTool {
 struct Voice {
     shared: Arc<Shared>,
     key: String,
+    callbacks: Callbacks,
 }
 
 impl Voice {
@@ -397,8 +450,12 @@ impl Voice {
             stop.tool_input_final = input.as_object().cloned();
             pieces.extend([start, written, stop].map(|delta| Piece::Say(Box::new(delta), 0)));
         }
+        let counted = reply.usage.clone().unwrap_or(counted);
+        if let Some(tell) = &self.callbacks.on_usage {
+            tell(TokenUsage::from_map(&counted));
+        }
         let mut usage = ProviderDelta::new(ProviderDeltaKind::Usage);
-        usage.usage = Some(reply.usage.clone().unwrap_or(counted));
+        usage.usage = Some(counted);
         let mut finish = ProviderDelta::new(ProviderDeltaKind::Finish);
         let calls = !reply.tools.is_empty();
         finish.finish_reason = Some(if calls {

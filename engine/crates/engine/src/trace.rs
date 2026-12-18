@@ -5,13 +5,13 @@
 
 use std::sync::Arc;
 
+use dae_providers::TokenUsage;
 use protocore::contracts::llm::LLMRequest;
 use protocore::contracts::types::MessageRole;
 use protocore::runtime::request_budget::message_digest;
 use serde_json::{Value, json};
 
 use crate::tuning::CACHE_FLOOR_TOKENS;
-use crate::usage::Tokens;
 
 #[derive(Clone, Debug, Default)]
 pub struct Trace {
@@ -63,7 +63,7 @@ impl Trace {
     /// Take in what the provider counted; `miss` is the difference found when the request was made.
     pub fn counted(
         &mut self,
-        tokens: &Tokens,
+        tokens: &TokenUsage,
         before: Option<&Self>,
         miss: Option<Value>,
     ) -> Option<Value> {

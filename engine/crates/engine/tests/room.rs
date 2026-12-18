@@ -6,7 +6,7 @@ use common::Client;
 use serde_json::{Value, json};
 
 fn small_model() -> Value {
-    json!([{"id": "script/small", "label": "Small", "provider": "script", "context_window": 40_000,
+    json!([{"id": "script/small", "label": "Small", "context_window": 40_000,
         "max_output_tokens": 4_000, "price": null}])
 }
 

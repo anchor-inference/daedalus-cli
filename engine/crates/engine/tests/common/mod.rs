@@ -5,6 +5,7 @@
 #![allow(dead_code)]
 
 use std::collections::VecDeque;
+use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -54,10 +55,23 @@ impl Client {
         script["record"] = json!(dir.join("requests.jsonl"));
         let path = dir.join("script.json");
         std::fs::write(&path, script.to_string()).unwrap();
+        Self::begin(
+            dir,
+            &["--script".as_ref(), path.as_os_str()],
+            &config,
+            &json!({}),
+        )
+    }
+
+    /// Start the engine as a person has it, with the providers of `config`.
+    pub fn start_real(dir: &Path, config: &Value, credentials: &Value) -> Self {
+        Self::begin(dir, &[], config, credentials)
+    }
+
+    fn begin(dir: &Path, arguments: &[&OsStr], config: &Value, credentials: &Value) -> Self {
         std::fs::write(dir.join("config.json"), config.to_string()).unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_dae-engine"))
-            .arg("--script")
-            .arg(&path)
+            .args(arguments)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -89,7 +103,7 @@ impl Client {
             json!({
                 "protocol": 1, "client": {"name": "test", "version": "0"},
                 "config_dir": dir, "data_dir": dir.join("data"), "log_file": dir.join("log"),
-                "credentials": {},
+                "credentials": credentials,
             }),
         );
         assert_eq!(answer["protocol"], 1);

@@ -279,10 +279,10 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
+ "dae-providers",
  "futures",
  "jiff",
  "protocore",
- "protocore-openai",
  "serde",
  "serde_json",
  "tempfile",
@@ -292,6 +292,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "wiremock",
 ]
 
 [[package]]

@@ -686,3 +686,55 @@ fn bad_requests_are_answered_not_survived_in_silence() {
     client.ask("shutdown", json!({}));
     client.end();
 }
+
+#[test]
+fn a_tool_with_a_time_limit_is_cancelled_after_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut client = Client::start(
+        dir.path(),
+        json!({"replies": {"main": [
+        {"tools": [{"name": "Slow", "input": {}}]},
+        {"text": "Too slow.", "expect": "took longer than 50 ms"}]}}),
+    );
+    client.answer = false;
+    let id = id_of(
+        &client.open(json!({"tools": [{"name": "Slow", "description": "Slow.",
+        "input_schema": {"type": "object"}, "timeout_ms": 50}]})),
+    );
+    client.send(&id, "Go");
+    let call = client.until(|m| m["method"] == "tool.call");
+    assert_eq!(
+        client.until(|m| m["method"] == "$/cancel")["params"]["id"],
+        call["id"]
+    );
+    assert_eq!(client.event("turn.ended")["outcome"], "completed");
+}
+
+#[test]
+fn a_resumed_session_knows_whether_plan_mode_is_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let replies = json!({"replies": {"main": [{"text": "One."}, {"text": "Two."}]}});
+    let mut client = Client::start(dir.path(), replies.clone());
+    let id = id_of(&client.open(json!({})));
+    client.ask(
+        "session.set_guard",
+        json!({"session_id": id, "guard": "plan"}),
+    );
+    client.turn(&id, "Plan it");
+    client.end();
+
+    let mut client = Client::start(dir.path(), replies);
+    client.open(json!({"resume": id}));
+    client.ask(
+        "session.set_guard",
+        json!({"session_id": id, "guard": "plan"}),
+    );
+    client.turn(&id, "More");
+    assert!(!last_message(&client).contains("Plan mode"));
+    client.ask(
+        "session.set_guard",
+        json!({"session_id": id, "guard": "ask"}),
+    );
+    client.turn(&id, "Do it");
+    assert!(last_message(&client).contains("Plan mode is off"));
+}

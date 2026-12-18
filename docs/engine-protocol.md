@@ -42,8 +42,8 @@ Errors use JSON-RPC's `error` with a `code`, a `message` a person can read, and 
 | `initialize` | `{protocol: 1, client: {name, version}, config_dir, data_dir, log_file?, credentials: {<provider id>: <key>}}` → `{protocol: 1, engine: {version, core_version}}` |
 | `credentials.set` | `{provider, key}` (`key: null` forgets it) → `{}` |
 | `providers.list` | → `{providers: [{id, label, wire, configured, env, key_url}]}`: every provider that could be used, and whether it has a credential |
-| `providers.check` | `{provider, key?}` → `{ok, models?, error?}`: one cheap authenticated request |
-| `models.list` | → `{default, small, models: [Model]}`: the models of configured providers |
+| `providers.check` | `{provider, key?}` → `{ok, models?, error?}`: one cheap authenticated request; `models` is how many the provider lists, where it says |
+| `models.list` | → `{default, small, models: [Model]}`: the models of configured providers. Those that list their own are asked again when their list is old, for at most a second and a half |
 | `session.open` | `{cwd, trusted, resume?: <id>, continue?: bool, fork?: bool, model?, effort?, tools: [ToolSpec], append_system_prompt?, headless?, ephemeral?, max_turns?, max_cost_usd?, deadline_ms?}` → `{session: SessionInfo, history: [Event], queue, todos, usage, context}` |
 | `session.close` | `{session_id}` → `{}`: what still runs is interrupted |
 | `session.list` | `{cwd?, query?, limit?}` → `{sessions: [{id, title, cwd, branch, created_at, updated_at, messages, last_prompt, cost_usd}]}`, newest first |
@@ -125,7 +125,7 @@ payload}`; `seq` grows by one within a session while the engine runs.
 | Kind | Payload |
 |---|---|
 | `turn.started` | `{run_id, at}` |
-| `user.message` | `{id, client_id, text, display?, images, at}`: the moment the agent reads it. `display` is the line the person typed when `text` was expanded from a command |
+| `user.message` | `{id, client_id, text, display?, images: [{mime, name}], at}`: the moment the agent reads it. `display` is the line the person typed when `text` was expanded from a command |
 | `message.delta` | `{message_id, channel: "text" \| "thinking", text}` |
 | `message.done` | `{message_id, text}` |
 | `message.discarded` | `{message_id}`: a reply cut off and asked for again; the screen takes it back |
@@ -147,7 +147,8 @@ payload}`; `seq` grows by one within a session while the engine runs.
 
 `history` in a result is the same events, without deltas, as they would be replayed: `user.message`,
 `message.done` (with `channel: "thinking"` for reasoning), `tool.started`, `tool.finished`,
-`compaction`.
+`compaction`. After them `session.open` adds a `notice` for every entry of the configuration that was
+left out.
 
 A tool that is not in the model's list (an MCP server's, which may come at any time) is announced to
 it in the conversation and called through the engine's `CallTool`; its events carry its own name and

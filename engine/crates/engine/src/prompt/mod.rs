@@ -16,6 +16,29 @@ pub const PLAN: &str = include_str!("plan.txt");
 pub const SIDE: &str = include_str!("side.txt");
 pub const LAST_ANSWER: &str = include_str!("last_answer.txt");
 
+const ALONE: &str = "\n- Nobody is at the terminal, so there is no one to ask and no AskUser. Decide yourself, and say in your answer what you assumed.";
+const PLAN_OFF: &str = "Plan mode is off: you may change things again.";
+
+/// The note that tells of another guard, when there is something to tell.
+pub fn guard_note(guard: &str, told: &str) -> Option<&'static str> {
+    if guard == told {
+        None
+    } else if guard == "plan" {
+        Some(PLAN.trim())
+    } else {
+        (told == "plan").then_some(PLAN_OFF)
+    }
+}
+
+/// The guard a conversation believes to be in force: `plan` or nothing.
+pub fn guard_told(texts: impl DoubleEndedIterator<Item = String>) -> &'static str {
+    let last = texts.rev().find_map(|text| {
+        let (on, off) = (text.rfind(PLAN.trim()), text.rfind(PLAN_OFF));
+        (on.is_some() || off.is_some()).then_some(on > off)
+    });
+    if last == Some(true) { "plan" } else { "" }
+}
+
 /// The system prompt in its parts, kept apart so `session.context` can weigh them.
 #[derive(Clone, Debug, Default)]
 pub struct SystemPrompt {
@@ -25,14 +48,22 @@ pub struct SystemPrompt {
 }
 
 impl SystemPrompt {
-    pub fn main(environment: &str, extensions: &dyn Extensions, append: Option<&str>) -> Self {
+    pub fn main(
+        environment: &str,
+        extensions: &dyn Extensions,
+        append: Option<&str>,
+        headless: bool,
+    ) -> Self {
         let mut instructions = instructions(&extensions.instructions());
         if let Some(append) = append.filter(|text| !text.trim().is_empty()) {
             instructions.push_str("\n\n");
             instructions.push_str(append.trim());
         }
         Self {
-            core: format!("{}\n# Environment\n{environment}", SYSTEM),
+            core: format!(
+                "{SYSTEM}\n# Environment\n{environment}{}",
+                if headless { ALONE } else { "" }
+            ),
             instructions,
             skills: skills(&extensions.skills()),
         }

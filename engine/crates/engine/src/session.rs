@@ -153,21 +153,31 @@ impl Session {
             }
         };
         let header = transcript.header.clone().expect("a session has a header");
-        let models = engine.catalogue.models();
-        let known = |id: &String| engine.catalogue.model(id).is_some();
-        let before = Some(transcript.model.clone()).filter(|id| !id.is_empty());
-        let asked = params.model.clone();
-        let chosen = asked
-            .or(before.filter(known))
-            .or(engine.config.model.clone());
-        let model = chosen.or_else(|| models.first().map(|model| model.id.clone()));
-        let Some(model) = model else {
-            let message = "no model provider is configured yet";
-            return Err(Problem::new(Reason::Unauthorized, message));
+        let find = || {
+            let before = Some(transcript.model.as_str()).filter(|id| !id.is_empty());
+            let before = before.and_then(|id| engine.catalogue.model(id));
+            match params.model.as_ref().or(engine.config.model.as_ref()) {
+                Some(id) if params.model.is_some() || before.is_none() => {
+                    engine.catalogue.model(id).ok_or_else(|| {
+                        let message = format!("there is no model {id}");
+                        Problem::new(Reason::UnknownModel, message)
+                    })
+                }
+                _ => before
+                    .or_else(|| engine.catalogue.default_model())
+                    .ok_or_else(|| {
+                        Problem::new(Reason::Unauthorized, "no model provider is configured yet")
+                    }),
+            }
         };
-        let described = engine.catalogue.model(&model).ok_or_else(|| {
-            Problem::new(Reason::UnknownModel, format!("there is no model {model}"))
-        })?;
+        let mut described = find();
+        if described.is_err() {
+            // It may be one only the provider itself knows of, a local server above all.
+            models::refresh(&engine.catalogue).await;
+            described = find();
+        }
+        let described = described?;
+        let model = described.id.clone();
         let effort = params.effort.clone().or_else(|| {
             let same = transcript.model == model;
             same.then(|| transcript.effort.clone()).flatten()
@@ -183,7 +193,15 @@ impl Session {
             .or_else(|| described.default_effort.clone());
 
         let append = params.append_system_prompt.as_deref();
-        let system = SystemPrompt::main(&header.environment, extensions.as_ref(), append);
+        let system = SystemPrompt::main(
+            &header.environment,
+            extensions.as_ref(),
+            append,
+            params.headless,
+        );
+        let said = transcript.history.iter();
+        let said = said.filter(|message| message.role == MessageRole::User);
+        let guard_told = prompt::guard_told(said.map(|message| message.text())).to_owned();
         let choice = Choice { model, effort };
         let changed = transcript.model != choice.model || transcript.effort != choice.effort;
         let date = jiff::Timestamp::from_millisecond(header.created_at).unwrap_or_default();
@@ -215,7 +233,7 @@ impl Session {
                 turn: Usage::default(),
                 choice: choice.clone(),
                 guard: String::new(),
-                guard_told: String::new(),
+                guard_told,
                 date_told: date,
                 announced: BTreeSet::new(),
                 limits: Limits::new(&params),
@@ -510,7 +528,7 @@ impl Session {
         let mut head = Messages::new();
         if summarize {
             let agent = self.arc().agent(new_id(), self.closed.child_token());
-            let opened = self.engine.catalogue.open(&choice.model, &self.id)?;
+            let opened = agent.open(&choice.model)?;
             let summary = compact::in_pieces(&agent, &opened, "", &cut).await?;
             let text = format!(
                 "The person took the conversation back to this point. What happened after it, and was cut, in short (files may have been put back as well, so look before you rely on it):\n\n{summary}"
@@ -550,7 +568,8 @@ impl Session {
             history.truncate(asked.unwrap_or(0));
         }
         let agent = self.arc().agent(new_id(), self.closed.child_token());
-        let opened = self.engine.catalogue.open(&choice.model, &self.id)?;
+        let engine = self.engine.catalogue.as_ref();
+        let opened = models::open(engine, &choice.model, &self.id, None)?;
         let mut request = compact::beside(&agent, &opened, &history);
         let question = format!("{}{text}", prompt::SIDE);
         request.messages.push(Arc::new(user_message(question)));
@@ -711,14 +730,10 @@ impl Session {
             facts.push(format!("Today is {today}."));
             state.date_told = today;
         }
-        if state.guard != state.guard_told {
-            if state.guard == "plan" {
-                facts.push(prompt::PLAN.trim().to_owned());
-            } else if state.guard_told == "plan" {
-                facts.push("Plan mode is off: you may change things again.".to_owned());
-            }
-            state.guard_told = state.guard.clone();
+        if let Some(note) = prompt::guard_note(&state.guard, &state.guard_told) {
+            facts.push(note.to_owned());
         }
+        state.guard_told.clone_from(&state.guard);
         let new: Vec<Arc<dyn Hand>> = self
             .deferred()
             .into_iter()
@@ -828,7 +843,7 @@ impl Session {
             },
         );
         self.updated(state);
-        let Some(small) = self.engine.config.small_model.clone() else {
+        let Some(small) = self.small_model(&state.choice.model) else {
             return;
         };
         if self.headless || self.ephemeral {
@@ -848,12 +863,18 @@ impl Session {
         });
     }
 
+    /// The cheap model for work beside `model`, when there is another one than that.
+    pub fn small_model(&self, model: &str) -> Option<String> {
+        let catalogue = &self.engine.catalogue;
+        let set = self.engine.config.small_model.as_ref();
+        let set = set.and_then(|id| catalogue.model(id));
+        let small = set.or_else(|| catalogue.small_model(model))?;
+        (small.id != model).then_some(small.id)
+    }
+
     async fn make_title(&self, small: &str, prompt: &str) -> Option<String> {
-        let opened = self
-            .engine
-            .catalogue
-            .open(small, &format!("{}-title", self.id))
-            .ok()?;
+        let key = format!("{}-title", self.id);
+        let opened = models::open(self.engine.catalogue.as_ref(), small, &key, None).ok()?;
         let system = Message::text_message(MessageRole::System, prompt::TITLE.trim());
         let messages = vec![system, user_message(prompt)];
         let name = models::wire_name(&opened.model.id);

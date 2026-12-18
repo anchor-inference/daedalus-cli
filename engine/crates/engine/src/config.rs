@@ -1,12 +1,11 @@
 //! The part of `config.json` the engine itself reads. The file belongs to the person: unknown keys
 //! are other programs' business, and a file that cannot be read is told, not guessed at.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::Deserialize;
+use serde_json::{Map, Value};
 
-use crate::models::ProviderSettings;
 use crate::protocol::Problem;
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -17,7 +16,8 @@ pub struct Config {
     /// For titles, and for the subagents that ask for it.
     pub small_model: Option<String>,
     pub effort: Option<String>,
-    pub providers: BTreeMap<String, ProviderSettings>,
+    /// Read by `dae-providers`.
+    pub providers: Map<String, Value>,
     /// Ask once, before a turn ends, for a check of files changed and not tried since.
     pub finish_check: Option<bool>,
 }

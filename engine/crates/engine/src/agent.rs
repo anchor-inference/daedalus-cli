@@ -12,13 +12,13 @@ use std::time::Duration;
 use async_trait::async_trait;
 use protocore::contracts::llm::{LLMRequest, LlmError};
 use protocore::contracts::types::Message;
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::check::Check;
 use crate::compact;
 use crate::leg::{self, Cut};
-use crate::models::problem_of;
+use crate::models::{self, Opened, Retry, problem_of, retry_event};
 use crate::protocol::{Problem, Reason};
 use crate::session::Session;
 use crate::tools::{Outcome, Toolbox};
@@ -154,12 +154,7 @@ impl Agent {
                 return End::Interrupted;
             }
             let choice = self.stage.choice();
-            let opened = match self
-                .session
-                .engine
-                .catalogue
-                .open(&choice.model, &self.session_key)
-            {
+            let opened = match self.open(&choice.model) {
                 Ok(opened) => opened,
                 Err(problem) => return End::Failed(problem),
             };
@@ -207,6 +202,18 @@ impl Agent {
         }
     }
 
+    /// The model for this conversation. A provider waits out a refusal by itself and only tells of
+    /// it; what comes back as a failure was tried enough, or was cut in the middle of a reply.
+    pub fn open(&self, id: &str) -> Result<Opened, Problem> {
+        let stage = Arc::clone(&self.stage);
+        let retrying = move |retry: Retry| {
+            let event = retry_event(retry.attempt, retry.max, retry.wait, &retry.problem.into());
+            stage.event("retry", event);
+        };
+        let catalogue = self.session.engine.catalogue.as_ref();
+        models::open(catalogue, id, &self.session_key, Some(Arc::new(retrying)))
+    }
+
     fn failed(&self, problem: Problem) -> End {
         if self.cancel.is_cancelled() {
             End::Interrupted
@@ -240,19 +247,11 @@ impl Agent {
         if !failure.retryable || attempt > tuning::RETRIES {
             return false;
         }
-        let pause = tuning::backoff_ms(attempt, problem.retry_after_ms);
-        self.stage.event(
-            "retry",
-            json!({
-                "attempt": attempt,
-                "max": tuning::RETRIES,
-                "in_ms": pause,
-                "reason": problem.reason,
-                "message": problem.message,
-            }),
-        );
+        let pause = Duration::from_millis(tuning::backoff_ms(attempt, problem.retry_after_ms));
+        let event = retry_event(attempt, tuning::RETRIES, pause, problem);
+        self.stage.event("retry", event);
         tokio::select! {
-            () = tokio::time::sleep(Duration::from_millis(pause)) => true,
+            () = tokio::time::sleep(pause) => true,
             () = self.cancel.cancelled() => false,
         }
     }

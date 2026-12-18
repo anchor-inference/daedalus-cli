@@ -48,6 +48,43 @@ impl Extensions {
 pub trait Gate;            // asks the client: permission.request
 ```
 
+## How a conversation runs
+
+**One rule: a request begins with the exact bytes of the one before it.** A provider reads such a
+beginning from its cache for a tenth of the price. So nothing that was sent is ever changed: the
+system prompt is fixed when the session opens, the tools keep their order, and whatever happens later
+(the guard, the date, a limit that comes near, a tool of an MCP server that is there now) is told in
+the next message as a `<note>`. The exceptions are a summary, the removal of old tool results, a
+rewind and another model; each is reported in `usage.changed` as the cause of a `cache_miss`.
+
+**A turn is a sequence of drives of the core.** The core's `QueryEngine` runs the rounds of model
+request and tool calls, with its own ceilings, reminders, recovery and compaction switched off
+(`tuning.rs`). Around its model sits a gate (`leg.rs`): before every request it asks whether something
+waits to be put into the conversation, whether a limit is reached, and whether there is room. If so,
+the drive is stopped there, the engine changes the conversation (`agent.rs`), and a new drive goes on
+from it. A steered message, a retry, a summary and a change of the model all take this one way.
+
+**The conversation is a list of records** (`transcript.rs`). The same function applies a record when
+it happens and when the session file is read, so a resumed session is the session. The file
+(`journal.rs`) is appended to and never rewritten; a torn last line is dropped, and a call without a
+result gets one that says it was interrupted.
+
+**Subagents** are the same `Agent` over another `Stage`: the conversation lives in memory, the session
+file keeps what the screen shows of it.
+
+**Room** (`compact.rs`). Above half of the window old tool results are replaced by a line, at least four
+at once and only when that gives back a tenth of the window. Near the end of the window the working model
+writes a summary; its request is the last one with one more message. The person's own words, the files
+touched, the plan and the latest messages stay beside the summary.
+
+**Tools that are not in the list.** An extension's tool whose `always_load` is false is announced by name
+in a note and reached through `CallTool`, which tells its arguments or calls it. `tools[]` does not
+change when a server comes or goes.
+
+Every text a model reads is in `src/prompt/`, every number in `src/tuning.rs`. The engine sees the
+other two crates through the traits `Catalogue` (`models.rs`) and `Extensions` (`extensions.rs`), which
+the scripted models of [`engine-testing.md`](engine-testing.md) implement as well.
+
 ## Providers in the configuration
 
 `providers.<id>` describes a provider, and the built-in ones are written in the same terms
