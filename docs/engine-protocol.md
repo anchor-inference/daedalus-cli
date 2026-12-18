@@ -46,9 +46,10 @@ Errors use JSON-RPC's `error` with a `code`, a `message` a person can read, and 
 | `providers.list` | → `{providers: [{id, label, wire, configured, env, key_url, group, sign_in, note}]}`: every provider that could be used, and whether it has a credential. `group` is `plan`, `api` or `local`. With `sign_in` (`chatgpt`) the client signs the person in and hands over the access token as the key, again whenever it has a new one. Local servers are asked first, for at most a second and a half |
 | `providers.check` | `{provider, key?}` → `{ok, models?, error?}`: one cheap authenticated request; `models` is how many the provider lists, where it says |
 | `models.list` | `{session_id?}` → `{default, small, models: [Model]}`: the models of configured providers; with a session, of those its folder configures too. Those that list their own are asked again when their list is old, for at most a second and a half |
-| `session.open` | `{cwd, trusted, resume?: <id>, continue?: bool, fork?: bool, model?, effort?, tools: [ToolSpec], append_system_prompt?, headless?, ephemeral?, max_turns?, max_cost_usd?, deadline_ms?, answer_schema?, settings?, mcp_servers?}` → `{session: SessionInfo, history: [Event], queue, todos, usage, context}` |
+| `session.open` | `{cwd, trusted, resume?: <id>, continue?: bool, fork?: bool, model?, effort?, tools: [ToolSpec], append_system_prompt?, headless?, ephemeral?, max_turns?, max_cost_usd?, deadline_ms?, answer_schema?, settings?, mcp_servers?}` → `{session: SessionInfo, history: [Event], queue, todos, questions, usage, context}`. `questions` are those of `questions.changed` |
 | `session.close` | `{session_id}` → `{}`: what still runs is interrupted |
 | `session.list` | `{cwd?, query?, limit?}` → `{sessions: [{id, title, cwd, branch, created_at, updated_at, messages, last_prompt, cost_usd}]}`, newest first |
+| `session.search` | `{query, cwd?, limit?}` → `{sessions: […]}`: the same rows for the conversations in which every word of `query` was said or done, in any order and case; `"words in quotes"` stand together. `cwd` takes the folders below it too. Each row has `pieces: [{message, who: "person" \| "agent" \| "tool", words, text}]`, up to three messages cut to the place that fits, where `words` is how many of them stand there. Those with all words in one message come first, then the latest |
 | `session.history` | `{session_id}` → `{history: [Event]}`: a saved conversation read from its file, for a preview. The session is not opened: no hook and no MCP server starts |
 | `session.rename`, `session.delete` | `{session_id, title}` / `{session_id}` → `{}` |
 | `session.messages` | `{session_id, after?: int}` → `{messages: [Message], next: int}`: the core's message records, for export and for mirroring the conversation in the app |
@@ -60,7 +61,7 @@ Errors use JSON-RPC's `error` with a `code`, a `message` a person can read, and 
 | `queue.withdraw` | `{session_id, id}` → `{text}` |
 | `session.set_model` | `{session_id, model, effort?}` → `{model, effort}`; from the next request on |
 | `session.set_guard` | `{session_id, guard}` → `{}`: so the prompt can say plan mode is on |
-| `session.set_tools` | `{session_id, tools: [ToolSpec]}` → `{}`: puts these in the place of the client's `deferred` tools, when a component was installed or switched off. Those that are not `deferred` are left out, because the list holds still. An error when the conversation began without any tool outside its list |
+| `session.set_tools` | `{session_id, tools: [ToolSpec]}` → `{}`: puts these in the place of the client's `deferred` tools, when a component was installed or switched off. Those that are not `deferred` are left out, because the list holds still |
 | `session.tell` | `{session_id, text}` → `{}`: a fact for the model that the person did not type: a wait that ended, a schedule that came due. It is read at the next request, and begins a turn of its own when nothing runs, except in a headless session |
 | `session.set_compaction` | `{session_id, compaction: {auto?: bool, at?: number} \| null}` → `Context`: when this conversation is summarised by itself, kept with it; `at` is a share of the window from 0.1 to 1, or a number of tokens from 20000. `null` goes back to `compaction` of the configuration |
 | `session.compact` | `{session_id, focus?, prompt_id?}` → `{}`; progress comes as events. With `prompt_id` what came before that prompt is summarised, and the prompt and everything after it stay as they are; not while a turn runs, nor when the prompt is in a summary itself |
@@ -74,6 +75,7 @@ Errors use JSON-RPC's `error` with a `code`, a `message` a person can read, and 
 | `skills.set_enabled` | `{session_id, name, enabled}` → `{}`: kept per folder. One that is off is not listed for the model, is not in `commands.list` and does not start. The list in the system prompt of a running session stays as it is |
 | `mcp.list` | `{session_id}` → `{servers: [{name, scope, state, tools, error?, needs_auth}]}` |
 | `mcp.restart`, `mcp.set_enabled`, `mcp.login` | `{session_id, name}`, with `enabled` for the second, kept per folder. `mcp.login` → `{url}`: the client opens it; the engine waits for the browser to come back on a loopback address and reports by `mcp.changed` |
+| `questions.answer` | `{session_id, answers: [{id, selected?: [text], text?, decide?, dismiss?}]}` → `{questions}`: answers side questions, see `questions.changed`. The agent reads them at its next request, or a turn begins for them; not for those only dismissed. `invalid` when none of them waits any more |
 | `btw.ask` | `{session_id, text}` → `{text}`: a side question answered from the conversation and not added to it |
 | `prompt.suggest` | `{session_id}` → `{text}`: the prompt the person probably types next, asked of the small model after a turn with the end of it alone. Empty when none is likely, in a `headless` session, when a model's price is not known, and when the request would cost more than a fiftieth of the turn. Its cost counts in the session's usage |
 | `shutdown` | → `{}`, then the process exits |
@@ -166,9 +168,11 @@ payload}`; `seq` grows by one within a session while the engine runs.
 | `tool.output` | `{id, text}`: output of a tool the engine runs, as it comes |
 | `tool.finished` | `{id, name, output, is_error, meta?, input?, parent?, at, duration_ms}`. `input` is there when the call was run with other arguments than `tool.started` named: a hook changed them, or a slip in their form was corrected |
 | `todos.changed` | `{items: [{text, active_text, status: "pending" \| "active" \| "done"}]}` |
+| `questions.changed` | `{items: [{id, question, why, options: [text], at}]}`: the questions the agent left for the person and went on without; unlike `question.ask` nothing waits for them |
+| `questions.answered` | `{answers: [{id, question, answer}]}`: what the person said to them |
 | `queue.changed` | `{items: [{id, client_id, text, mode: "steer" \| "queue"}]}`: `steer` is read at the next model request, `queue` after the turn |
 | `usage.changed` | `{usage: Usage, context_used, context_window, cache_miss}`: after every model request, and after a refresh of the cache while a tool runs. `cache_miss` is null when the request began with the exact bytes of the one before it, or was the first; else `{part: "system" \| "tools" \| "message" \| "model" \| "expired", index?, cause?}`: the first thing that differed (`index` of the message), `cause` being `compaction`, `eviction` or `rewind` where the engine did it on purpose. `expired` is a request that differed in nothing and still was not read from the cache |
-| `subagent.changed` | `{id, name, description, state: "running" \| "done" \| "failed" \| "stopped", tool_calls, tokens, activity, background}`; its tool calls carry the call's `id` as `parent` |
+| `subagent.changed` | `{id, name, description, state: "running" \| "done" \| "failed" \| "stopped", tool_calls, tokens, activity, background, agent_id?, again?}`; its tool calls carry the call's `id` as `parent`. `agent_id` is what the model writes to it by, and `again` is true when it worked before: a further message is a call with an `id` of its own |
 | `compaction` | `{state: "started" \| "finished" \| "failed", reason: "manual" \| "auto", before?, after?, summary?, error?}` |
 | `jobs.changed` | `{id, state, exit_code?}`: a background job's end was put before the model |
 | `retry` | `{attempt, max, in_ms, reason, message}`: a model request being tried again |
@@ -180,7 +184,7 @@ payload}`; `seq` grows by one within a session while the engine runs.
 
 `history` in a result is the same events, without deltas, as they would be replayed: `user.message`,
 `message.done` (with `channel: "thinking"` for reasoning), `tool.started`, `tool.finished`,
-`compaction`. After them `session.open` adds a `notice` when the configuration names a model that does
+`questions.answered`, `compaction`. After them `session.open` adds a `notice` when the configuration names a model that does
 not exist and the default one is used (a `headless` session is not opened then), and for every entry of the configuration that was
 left out.
 
