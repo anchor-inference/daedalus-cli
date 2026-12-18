@@ -127,8 +127,10 @@ func (f Feature) Install(ctx context.Context, report func(feature.Progress)) err
 	if err != nil {
 		return err
 	}
-	if id == own && f.missing(ctx, program.Path) != "" {
-		return nil // there is something left for the person to do, and the component says what
+	if id == own {
+		if why := f.missing(ctx, program.Path); why != "" {
+			return errors.New("one step is left to you. " + why)
+		}
 	}
 	report(feature.Progress{Step: "Starting " + program.Name})
 	return f.try(ctx, program)
@@ -309,7 +311,12 @@ func (f Feature) sandboxAllowed() bool {
 	if err != nil || strings.TrimSpace(string(on)) != "1" {
 		return true
 	}
-	profile := fmt.Sprintf(profileText, filepath.Join(f.builds(), "*", "chrome-linux*", "chrome"))
+	// The kernel compares the path a program really has.
+	builds, err := filepath.EvalSymlinks(f.builds())
+	if err != nil {
+		return true
+	}
+	profile := fmt.Sprintf(profileText, filepath.Join(builds, "*", "chrome-linux*", "chrome"))
 	if there, err := os.ReadFile(profilePath); err == nil && string(there) == profile {
 		return true
 	}

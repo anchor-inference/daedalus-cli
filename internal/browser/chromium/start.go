@@ -63,7 +63,9 @@ type process struct {
 func (o Options) args() []string {
 	a := append([]string{}, flags...)
 	if o.Window {
-		a = append(a, fmt.Sprintf("--window-size=%d,%d", Width, Height+88))
+		// The bar that says a program controls the browser is the truth, and takes the place of one that
+		// warns the person of the wall's switches.
+		a = append(a, "--enable-automation", fmt.Sprintf("--window-size=%d,%d", Width, Height+88))
 	} else {
 		// The whole browser drawn off screen, not the old shell.
 		a = append(a, "--headless=new", fmt.Sprintf("--window-size=%d,%d", Width, Height), fmt.Sprintf("--screen-info={%dx%d}", Width, Height))

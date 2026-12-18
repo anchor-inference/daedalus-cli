@@ -220,7 +220,7 @@ func (w *Wall) isInside(host string) bool {
 
 type foreignKey struct{}
 
-// Refused is why the wall refused a connection to host and port lately, or nothing. Chromium reports a
+// Refused is why the last connection to host and port was not made, or nothing. Chromium reports a
 // refused tunnel as ERR_TUNNEL_CONNECTION_FAILED, which says nothing to anybody.
 func (w *Wall) Refused(host string, port int) string {
 	w.mu.Lock()
@@ -448,6 +448,11 @@ func (w *Wall) dial(ctx context.Context, host string, port int) (net.Conn, Verdi
 		}
 	}
 	// Open by the rules and out of reach by the network: the page gets a 502, not a refusal.
+	if ctx.Err() == nil {
+		w.mu.Lock()
+		w.refused[key] = "nothing answers at " + key
+		w.mu.Unlock()
+	}
 	return nil, Verdict{Decision: Allow, Host: v.Host, Port: port}
 }
 

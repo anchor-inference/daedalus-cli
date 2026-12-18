@@ -67,6 +67,8 @@ func browsed(c *toolCall, width int) string {
 		}
 		if show, ok := c.input["window"].(bool); ok && show {
 			did = "Showed the window with"
+		} else if ok && stringArg(c.input, "url") == "" {
+			did = "Hid the window with"
 		}
 	case "BrowserRead":
 		switch stringArg(c.input, "what") {

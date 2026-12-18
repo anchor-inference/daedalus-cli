@@ -38,3 +38,8 @@ the daemon's `ptyd/sidechan` and the packages it needs (`internal/config`, `inte
 `proto/procstat`), carried here with their history when the client moved out of the Daedalus
 repository. Only the import paths differ. A fix to those handlers on one side is a fix to bring to the
 other: the daemon serves the same `exec.run` and `fs.*` on the server's machine.
+
+The packages `netwall`, `cdp`, `page` (with its script `js/page.js`) and `sensitive` below `internal/browser`
+come from the Daedalus browser service, `browserd/internal`, and were cut down to what one conversation in a
+terminal needs. They have gone their own way since, so a fix on one side has to be brought to the other by
+hand.

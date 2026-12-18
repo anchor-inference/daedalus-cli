@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -388,6 +390,14 @@ func (t *toolbox) prepareOpen(a args) (*hands.Prepared, error) {
 	case o.window != nil:
 		p.Text = "hide its window"
 	}
+	if o.url == "" && !o.anew {
+		// The answer shows a page that is open already.
+		_, tab, err := t.tab(o.tab)
+		if err != nil {
+			return nil, err
+		}
+		p.Call.Sites = sites(tab)
+	}
 	p.Run = func(ctx context.Context) hands.Result {
 		return t.do(ctx, func(ctx context.Context) (hands.Result, error) { return t.open(ctx, o) })
 	}
@@ -399,9 +409,6 @@ func (t *toolbox) open(ctx context.Context, o opening) (hands.Result, error) {
 		if err := t.show(ctx, *o.window); err != nil {
 			return hands.Result{}, err
 		}
-	}
-	if o.url == "" && t.browser() == nil {
-		return hands.Result{}, errNoPage
 	}
 	r, err := t.started(ctx)
 	if err != nil {
@@ -437,15 +444,12 @@ func (t *toolbox) open(ctx context.Context, o opening) (hands.Result, error) {
 		return hands.Result{}, err
 	}
 	got := r.page.DownloadsSince(files, 0)
+	// Where the wall made no connection, a page on plain http shows the proxy's own answer.
+	if status := r.page.DocumentStatus(tab); arrived.Failed != "" || status == http.StatusBadGateway || status == http.StatusForbidden {
+		arrived.Failed = cmp.Or(refused(r.wall, tab.URL()), refused(r.wall, o.url), arrived.Failed)
+	}
 	if arrived.Failed != "" && len(got) == 0 {
-		if u, err := url.Parse(o.url); err == nil {
-			if port, err := netwall.PortOf(u); err == nil {
-				if why := r.wall.Refused(u.Hostname(), port); why != "" {
-					arrived.Failed = why
-				}
-			}
-		}
-		return hands.Result{}, fmt.Errorf("%s did not open: %s", where(cmp.Or(o.url, tab.URL())), arrived.Failed)
+		return hands.Result{}, fmt.Errorf("the page %s did not open: %s", where(cmp.Or(o.url, tab.URL())), arrived.Failed)
 	}
 	var notes []string
 	if len(got) > 0 {
@@ -469,6 +473,18 @@ func (t *toolbox) open(ctx context.Context, o opening) (hands.Result, error) {
 		return hands.Result{Text: t.titled(r, tab, append(notes, "It was sent on to another site. BrowserRead reads it."))}, nil
 	}
 	return t.outline(ctx, r, tab, notes), nil
+}
+
+func refused(wall *netwall.Wall, address string) string {
+	u, err := url.Parse(address)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	port, err := netwall.PortOf(u)
+	if err != nil {
+		return ""
+	}
+	return wall.Refused(u.Hostname(), port)
 }
 
 // help is what to do about what only the person can.
@@ -553,11 +569,13 @@ func dialog(d *chromium.Dialog) string {
 	return s + `. Answer it with BrowserAct, {"action": "dialog", "accept": true or false}.`
 }
 
+var fence = regexp.MustCompile(`(?i)<(/page)`)
+
 // fenced is text of a page, marked as what it is: whoever wrote the page is not the person, and may
 // well have written it for the agent to read. What is too long is cut, with the whole on the disk.
 func (t *toolbox) fenced(what, text string) string {
 	// The page cannot end the fence itself.
-	text = strings.ReplaceAll(text, "</page", "<\\/page")
+	text = fence.ReplaceAllString(text, `<\$1`)
 	rest := ""
 	if len(text) > maxShown {
 		cut := strings.LastIndexByte(text[:maxShown], '\n')

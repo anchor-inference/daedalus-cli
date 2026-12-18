@@ -135,7 +135,13 @@ func Watch(in io.Reader) int {
 	finish := func() int {
 		end(groups)
 		for dir := range folders {
-			_ = os.RemoveAll(dir)
+			// A program that is dying may still write into it for a moment.
+			for range 20 {
+				if os.RemoveAll(dir) == nil {
+					break
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
 		}
 		return 0
 	}
