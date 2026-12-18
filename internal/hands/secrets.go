@@ -27,7 +27,7 @@ func secretsOf(environ []string, more map[string]string) *strings.Replacer {
 		if len(value) < minSecret || !secretNames.MatchString(name) || strings.ContainsAny(value, " \t\n") || strings.HasPrefix(value, "/") {
 			continue
 		}
-		found = append(found, [2]string{value, "[value of " + name + "]"})
+		found = append(found, [2]string{value, "[the value of " + name + " is not shown]"})
 	}
 	// The longest first: one key may begin with another.
 	slices.SortFunc(found, func(a, b [2]string) int { return len(b[0]) - len(a[0]) })

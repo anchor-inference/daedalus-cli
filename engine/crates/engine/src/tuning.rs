@@ -54,7 +54,7 @@ pub const STOP_HOOK_ROUNDS: usize = 8;
 pub const ANSWER_CORRECTIONS: usize = 3;
 
 /// The next prompt is predicted only when that costs at most this share of what the turn cost.
-pub const SUGGESTION_SHARE: f64 = 0.01;
+pub const SUGGESTION_SHARE: f64 = 0.02;
 /// What it is predicted from: the beginning of the last prompt and the end of the answer, where the
 /// agent says what comes next. The whole conversation, even read from the cache, would cost more than
 /// the share in all but the dearest turns.

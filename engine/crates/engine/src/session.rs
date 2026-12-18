@@ -792,7 +792,7 @@ impl Session {
     }
 
     /// The prompt the person probably types next, or nothing: when none is likely, and when asking
-    /// the small model for it would cost more than a hundredth of the turn that ended. A model without
+    /// the small model for it would cost more than a fiftieth of the turn that ended. A model without
     /// a price is never asked.
     pub async fn suggest(&self) -> Option<String> {
         let (asked, answer, model, turn, before) = {

@@ -38,7 +38,7 @@ out. `-p` never asks; it goes on without them and says so.
 
 `/skills` lists the skills and switches one off or on for the folder, as `/mcp` does with servers. After a
 turn the empty prompt shows, dim, what you may want to say next, and Tab or → takes it over. The small model
-is asked for it, and only when that costs at most a hundredth of the turn; `/config` turns it off.
+is asked for it, and only when that costs at most a fiftieth of the turn; `/config` turns it off.
 
 ## What it may do
 

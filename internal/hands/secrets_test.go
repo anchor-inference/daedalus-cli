@@ -18,7 +18,7 @@ func TestKeysDoNotLeaveWithWhatACommandPrints(t *testing.T) {
 	if strings.Contains(got.Text, key) {
 		t.Error("the key was given away")
 	}
-	has(t, got, false, "[value of SOME_API_KEY]", "DB_PASSWORD=postgres", "/run/secrets/the-token-file", "the command has it")
+	has(t, got, false, "[the value of SOME_API_KEY is not shown]", "DB_PASSWORD=postgres", "/run/secrets/the-token-file", "the command has it")
 
 	// The output that was cut names a file with all of it.
 	got = r.call("Bash", map[string]any{"command": `echo "$SOME_API_KEY"; seq 1 5000`})
