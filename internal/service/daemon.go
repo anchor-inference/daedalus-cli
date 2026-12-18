@@ -25,7 +25,7 @@ type Part interface {
 	Name() string
 	// Start begins, or goes on with what an earlier service began.
 	Start(d *Daemon) error
-	// Call answers one method, named without the part.
+	// Call answers one method, named without the part. Caller says who asked.
 	Call(ctx context.Context, method string, params json.RawMessage) (any, error)
 	// Summary says in a few words what it has, such as "2 programs", and is empty for nothing.
 	Summary() string
@@ -57,7 +57,7 @@ type Daemon struct {
 	replace   chan string
 
 	mu       sync.Mutex
-	peers    []*peer
+	peers    []*Peer
 	leaving  bool
 	stopOnce sync.Once
 	news     []News
@@ -72,6 +72,8 @@ type News struct {
 	Text  string `json:"text"`
 	// Bad is something that needs the person.
 	Bad bool `json:"bad,omitempty"`
+	// See is the command that shows more, /services where it is empty.
+	See string `json:"see,omitempty"`
 }
 
 // ErrRunning is a second service for the same place.
@@ -113,7 +115,7 @@ func Run(ctx context.Context, opt Options) error {
 	if err := opt.Place.Load("news.json", &d.news); err != nil {
 		d.Log.Warn("the news kept for the person are lost", "err", err)
 	}
-	listener, err := d.listen()
+	listener, err := d.open()
 	if err != nil {
 		d.Log.Error("no socket", "err", err)
 		return err
@@ -227,41 +229,56 @@ func (d *Daemon) handOver(exe string, lock *os.File) error {
 // the end of the text.
 const shortest = 103
 
-// listen opens the socket and writes down where it is. The socket is in the service's own folder,
-// which only its owner can enter; where that path is too long for a socket, in a temporary folder
-// as closed.
-func (d *Daemon) listen() (net.Listener, error) {
+// open opens the socket and writes down where it is.
+func (d *Daemon) open() (net.Listener, error) {
 	before, _ := d.opt.Place.running()
 	d.clear(before)
-	path := d.opt.Place.File("socket")
+	listener, path, err := d.opt.Place.Listen("socket")
+	if err != nil {
+		return nil, err
+	}
+	return listener, d.opt.Place.Save("running.json", Running{Pid: os.Getpid(), Version: d.opt.Version, Protocol: Protocol, Exe: d.opt.Exe, Socket: path, Started: d.started})
+}
+
+// Listen opens a socket of this name and says where it is. It is in the service's own folder, which only
+// its owner can enter; where that path is too long for a socket, in a temporary folder as closed.
+func (p Place) Listen(name string) (net.Listener, string, error) {
+	path := p.File(name)
 	if len(path) > shortest {
 		dir, err := os.MkdirTemp(os.Getenv("XDG_RUNTIME_DIR"), "dae-")
 		if err != nil {
 			if dir, err = os.MkdirTemp("", "dae-"); err != nil {
-				return nil, err
+				return nil, "", err
 			}
 		}
 		path = filepath.Join(dir, "socket")
 	}
 	listener, err := net.Listen("unix", path)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if err := os.Chmod(path, 0o600); err != nil {
 		_ = listener.Close()
-		return nil, err
+		return nil, "", err
 	}
-	return listener, d.opt.Place.Save("running.json", Running{Pid: os.Getpid(), Version: d.opt.Version, Protocol: Protocol, Exe: d.opt.Exe, Socket: path, Started: d.started})
+	return listener, path, nil
+}
+
+// Unlink removes a socket that Listen made and nobody listens on any more, with its folder where it has
+// one of its own.
+func (p Place) Unlink(path string) {
+	_ = os.Remove(path)
+	if filepath.Base(path) == "socket" && strings.HasPrefix(filepath.Base(filepath.Dir(path)), "dae-") {
+		_ = os.Remove(filepath.Dir(path))
+	}
 }
 
 // clear removes the socket a service before this one used.
 func (d *Daemon) clear(r Running) {
 	_ = os.Remove(d.opt.Place.File("socket"))
-	if r.Socket == "" || filepath.Dir(r.Socket) == d.opt.Place.Dir || filepath.Base(r.Socket) != "socket" {
-		return
+	if r.Socket != "" {
+		d.opt.Place.Unlink(r.Socket)
 	}
-	_ = os.Remove(r.Socket)
-	_ = os.Remove(filepath.Dir(r.Socket))
 }
 
 func (d *Daemon) accept(listener net.Listener) {
@@ -274,7 +291,7 @@ func (d *Daemon) accept(listener net.Listener) {
 			}
 			return
 		}
-		p := &peer{d: d, net: c}
+		p := &Peer{d: d, net: c}
 		ready := make(chan struct{})
 		p.ready = ready
 		p.conn = engine.NewConn(c, c, p)
@@ -283,7 +300,7 @@ func (d *Daemon) accept(listener net.Listener) {
 			<-p.conn.Done()
 			_ = c.Close()
 			d.mu.Lock()
-			d.peers = slices.DeleteFunc(d.peers, func(q *peer) bool { return q == p })
+			d.peers = slices.DeleteFunc(d.peers, func(q *Peer) bool { return q == p })
 			d.mu.Unlock()
 		}()
 	}
@@ -300,13 +317,29 @@ type Status struct {
 	Terminals int `json:"terminals"`
 }
 
-// peer is one dae that is connected.
-type peer struct {
+// Peer is one dae that is connected.
+type Peer struct {
 	d     *Daemon
 	net   net.Conn
 	conn  *engine.Conn
 	ready chan struct{}
+	// hosted is a conversation without a terminal.
+	hosted bool
 }
+
+type callerKey struct{}
+
+// Caller is who asked what a Part answers.
+func Caller(ctx context.Context) *Peer {
+	p, _ := ctx.Value(callerKey{}).(*Peer)
+	return p
+}
+
+// Say sends the peer something it did not ask for.
+func (p *Peer) Say(method string, params any) error { return p.conn.Notify(method, params) }
+
+// Gone is closed when the peer has gone.
+func (p *Peer) Gone() <-chan struct{} { return p.conn.Done() }
 
 // Hello is how a client introduces itself.
 type Hello struct {
@@ -316,6 +349,9 @@ type Hello struct {
 	// Terminal is one with a conversation open and a person before it, who is given news, and the
 	// prompts of schedules.
 	Terminal bool `json:"terminal,omitempty"`
+	// Hosted is one with a conversation open that runs in the background: it is given the prompts of
+	// schedules and no news, since nobody reads them there.
+	Hosted bool `json:"hosted,omitempty"`
 }
 
 // Welcome is the answer. Replacing says that this service makes room for a newer one: the client
@@ -325,9 +361,9 @@ type Welcome struct {
 	Replacing bool `json:"replacing,omitempty"`
 }
 
-func (p *peer) Notify(string, json.RawMessage) {}
+func (p *Peer) Notify(string, json.RawMessage) {}
 
-func (p *peer) Request(ctx context.Context, method string, params json.RawMessage) (any, error) {
+func (p *Peer) Request(ctx context.Context, method string, params json.RawMessage) (any, error) {
 	<-p.ready
 	d := p.d
 	if method == "hello" {
@@ -356,13 +392,13 @@ func (p *peer) Request(ctx context.Context, method string, params json.RawMessag
 	name, rest, _ := strings.Cut(method, ".")
 	for _, part := range d.opt.Parts {
 		if part.Name() == name {
-			return part.Call(ctx, rest, params)
+			return part.Call(context.WithValue(ctx, callerKey{}, p), rest, params)
 		}
 	}
 	return nil, &engine.Error{Code: -32601, Message: "the background service has no method " + method, Data: engine.ErrorData{Reason: engine.ReasonInvalid}}
 }
 
-func (d *Daemon) hello(p *peer, params json.RawMessage) (any, error) {
+func (d *Daemon) hello(p *Peer, params json.RawMessage) (any, error) {
 	var h Hello
 	if err := json.Unmarshal(params, &h); err != nil {
 		return nil, err
@@ -376,11 +412,16 @@ func (d *Daemon) hello(p *peer, params json.RawMessage) (any, error) {
 	if h.Protocol != Protocol {
 		return nil, fmt.Errorf("the background service is dae %s and this is dae %s: close this dae and start it again", d.opt.Version, h.Version)
 	}
-	if !h.Terminal {
+	if !h.Terminal && !h.Hosted {
 		return w, nil
 	}
 	d.mu.Lock()
+	p.hosted = h.Hosted
 	d.peers = append(d.peers, p)
+	if p.hosted {
+		d.mu.Unlock()
+		return w, nil
+	}
 	news := d.news
 	d.news = nil
 	if len(news) > 0 {
@@ -402,7 +443,11 @@ func (d *Daemon) status() Status {
 		}
 	}
 	d.mu.Lock()
-	s.Terminals = len(d.peers)
+	for _, p := range d.peers {
+		if !p.hosted {
+			s.Terminals++
+		}
+	}
 	d.mu.Unlock()
 	return s
 }
@@ -443,21 +488,29 @@ func (d *Daemon) Tell(n News) {
 	if n.At.IsZero() {
 		n.At = time.Now()
 	}
-	d.Log.Info("news", "about", n.Title, "text", n.Text)
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	told := false
-	for _, p := range d.peers {
-		if p.conn.Notify("news", []News{n}) == nil {
-			told = true
-		}
-	}
-	if told {
+	if d.TellNow(n) {
 		return
 	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	d.news = append(d.news, n)
 	if len(d.news) > maxNews {
 		d.news = d.news[len(d.news)-maxNews:]
 	}
 	d.keepNews()
+}
+
+// TellNow gives it to the terminals that are open, and reports whether there was one. It is for what is
+// old news to whoever comes later.
+func (d *Daemon) TellNow(n News) bool {
+	d.Log.Info("news", "about", n.Title, "text", n.Text)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	told := false
+	for _, p := range d.peers {
+		if !p.hosted && p.conn.Notify("news", []News{n}) == nil {
+			told = true
+		}
+	}
+	return told
 }
