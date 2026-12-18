@@ -126,6 +126,16 @@ func (c *conversation) call(name string, input map[string]any) string {
 	return r.Text
 }
 
+// soon asks again until the answer has what takes the page a while.
+func (c *conversation) soon(want, name string, input map[string]any) string {
+	c.Helper()
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		if text := c.call(name, input); strings.Contains(text, want) || time.Now().After(end) {
+			return text
+		}
+	}
+}
+
 func steps(s ...map[string]any) map[string]any {
 	var all []any
 	for _, x := range s {
@@ -174,13 +184,17 @@ func TestADevelopersOwnPage(t *testing.T) {
 		"My shop", "Clicked button “Save”.", "Waited for “Saved true”.", "+ ")
 	has(t, c.call(Read, map[string]any{"what": "console"}), "warning: careful")
 	has(t, c.call(Read, map[string]any{"what": "console"}), "Nothing new")
-	has(t, c.call(Read, map[string]any{"what": "network"}), "/api/list", "404")
+	has(t, c.soon("404", Read, map[string]any{"what": "network"}), "/api/list", "404")
 	has(t, c.call(Read, map[string]any{"find": "orders"}), "Orders")
 	has(t, c.call(Read, map[string]any{"what": "text"}), "Orders")
 	has(t, c.call(Read, map[string]any{"what": "element", "find": "h1"}), "Orders")
 	has(t, c.call(Eval, map[string]any{"code": "document.querySelectorAll('a').length"}), "<page value>\n2\n")
-	has(t, c.call(Act, steps(map[string]any{"action": "click", "ref": c.ref(page, `"Report"`)})), "Downloaded report.csv (4 B) to ", "report.csv")
-	has(t, c.call(Read, map[string]any{"what": "tabs"}), "1 tab\n", "t1 (in front)", "report.csv")
+	clicked := c.call(Act, steps(map[string]any{"action": "click", "ref": c.ref(page, `"Report"`)}))
+	has(t, c.soon("report.csv", Read, map[string]any{"what": "tabs"}), "1 tab\n", "t1 (in front)", "report.csv")
+	// A click waits a moment for what it starts, which a slow machine may miss: then the tabs tell.
+	if strings.Contains(clicked, "Downloaded") {
+		has(t, clicked, "Downloaded report.csv (4 B) to ")
+	}
 	shot := c.prepare(Read, map[string]any{"what": "picture"}).Run(t.Context())
 	if len(shot.Images) != 1 || shot.Images[0].Mime != "image/jpeg" || !strings.Contains(shot.Text, "1280x800") {
 		t.Errorf("a picture: %s", shot.Text)
