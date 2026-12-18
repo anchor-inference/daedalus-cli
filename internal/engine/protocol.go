@@ -107,6 +107,9 @@ type OpenSession struct {
 	MaxCostUSD         float64    `json:"max_cost_usd,omitempty"`
 	DeadlineMs         int64      `json:"deadline_ms,omitempty"`
 	AnswerSchema       any        `json:"answer_schema,omitempty"`
+	// Clean says that values must be taken out of what the engine's own tools return: it asks with
+	// text.clean.
+	Clean bool `json:"clean,omitempty"`
 	// Settings and MCPServers come from the command line and count for this session alone.
 	Settings   any `json:"settings,omitempty"`
 	MCPServers any `json:"mcp_servers,omitempty"`
