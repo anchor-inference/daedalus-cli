@@ -102,6 +102,8 @@ pub struct Server {
 #[derive(Deserialize)]
 struct Initialize {
     protocol: u32,
+    #[serde(default)]
+    client: journal::Client,
     config_dir: PathBuf,
     data_dir: PathBuf,
     #[serde(default)]
@@ -185,6 +187,7 @@ impl Server {
         if let Some(path) = &asked.log_file {
             log_to(path);
         }
+        journal::introduce(asked.client);
         let roots = Roots {
             credentials: asked.credentials.clone().into(),
             ..roots(&asked.config_dir, &asked.data_dir)

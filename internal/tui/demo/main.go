@@ -59,7 +59,7 @@ func main() {
 		os.Exit(1)
 	}
 	fake.Suggestion = "commit this and open a pull request"
-	options := tui.Options{Cwd: folder, Theme: *themeName, Guard: *guard, Store: store, Version: "demo"}
+	options := tui.Options{Cwd: folder, Theme: *themeName, Guard: *guard, Store: store, Version: "demo", Background: tui.NewFakeBackground()}
 	if *inline {
 		options.Inline = inline
 	}

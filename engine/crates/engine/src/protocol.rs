@@ -209,6 +209,9 @@ pub struct SendParams {
     pub mode: SendMode,
     #[serde(default)]
     pub context: Vec<Attachment>,
+    /// What the screen shows in place of a text the client put together.
+    #[serde(default)]
+    pub display: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

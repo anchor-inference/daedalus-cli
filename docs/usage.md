@@ -66,6 +66,9 @@ second page of `/resume`. [What comes along](import.md).
 
 If the engine dies, the conversation goes on with your next message.
 
+Programs that stay after the conversation, prompts at a set time (`/schedule`) and prompts that repeat (`/loop`)
+are described in [In the background](background.md).
+
 ## Checks and waits
 
 When the agent says that something is so, it can prove it with `Verify`: a claim in one sentence, and a

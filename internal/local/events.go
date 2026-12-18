@@ -113,6 +113,7 @@ func (b *Backend) event(e engine.Event) {
 		_ = json.Unmarshal(e.Payload, &p)
 		b.session = p.Session
 	}
+	b.follow(e)
 	stream := b.stream
 	p, id := b.proc, b.session.ID
 	b.mu.Unlock()

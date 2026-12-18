@@ -25,7 +25,9 @@ import (
 	"github.com/anchor-inference/daedalus-cli/internal/features"
 	"github.com/anchor-inference/daedalus-cli/internal/local"
 	"github.com/anchor-inference/daedalus-cli/internal/permission"
+	"github.com/anchor-inference/daedalus-cli/internal/schedules"
 	"github.com/anchor-inference/daedalus-cli/internal/secrets"
+	"github.com/anchor-inference/daedalus-cli/internal/service"
 	"github.com/anchor-inference/daedalus-cli/internal/settings"
 	"github.com/anchor-inference/daedalus-cli/internal/tether"
 	"github.com/anchor-inference/daedalus-cli/internal/tui"
@@ -38,6 +40,8 @@ type session struct {
 	// local is the same backend when the agent runs on this machine.
 	local *local.Backend
 	end   func()
+	// background is the service and the loops of an agent on this machine.
+	background *background
 	// tree is the worktree it runs in, nil without one.
 	tree *worktree
 	// remote is --remote-control with its name, nil without it; globals say where to connect.
@@ -255,6 +259,9 @@ func openLocal(ctx context.Context, c *chat, t terminal) (*session, error) {
 		}
 		o.Mode = &mode
 	}
+	// What the service says to a run of a schedule is not for the commands of the run.
+	o.Called, c.display = os.Getenv(schedules.EnvCalled), os.Getenv(schedules.EnvDisplay)
+	_, _ = os.Unsetenv(schedules.EnvCalled), os.Unsetenv(schedules.EnvDisplay)
 	o.AppendSystemPrompt = c.system
 	if c.systemFile != "" {
 		raw, err := os.ReadFile(c.systemFile)
@@ -317,7 +324,8 @@ func openLocal(ctx context.Context, c *chat, t terminal) (*session, error) {
 	if err != nil {
 		return failed(err)
 	}
-	s := &session{Backend: b, local: b, cwd: o.Cwd, guard: b.GuardName(), end: b.Close, tree: tree}
+	s := &session{Backend: b, local: b, cwd: o.Cwd, guard: b.GuardName(), end: b.Close, tree: tree,
+		background: newBackground(service.NewClient(o.ConfigDir, o.DataDir, version), o.Features, b)}
 	if err := firstRun(ctx, &t, b, o, c); err != nil {
 		b.Close()
 		return failed(err)

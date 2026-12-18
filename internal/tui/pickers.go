@@ -439,6 +439,8 @@ func (p *picker) paste(s string) {
 
 // panel is something to read: the status, the usage, the help. Esc or enter closes it.
 type panel struct {
+	// back is the dialog it was opened from, which esc shows again.
+	back    dialog
 	title   string
 	lines   func(m *Model) []string
 	loading bool
@@ -469,6 +471,9 @@ func (p *panel) body(m *Model) ([]string, string) {
 	}
 	rows := p.lines(m)
 	hint := "esc to close"
+	if p.back != nil {
+		hint = "esc to go back"
+	}
 	if p.footer != "" {
 		hint = p.footer + " " + t.Glyphs.Separator + " " + hint
 	}
@@ -518,6 +523,10 @@ func (p *panel) key(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 }
 
 func (p *panel) cancel(m *Model) tea.Cmd {
+	if p.back != nil {
+		m.dialog = p.back
+		return nil
+	}
 	m.closeDialog()
 	return nil
 }

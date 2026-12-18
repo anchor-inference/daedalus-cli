@@ -30,6 +30,25 @@ type shell struct {
 	posix, bash bool
 }
 
+// ShellArgs is the command line that runs a command as Bash does, for a program that outlives the
+// conversation.
+func ShellArgs(command string) []string {
+	sh := findShell()
+	return slices.Concat([]string{sh.path}, sh.flags, []string{command})
+}
+
+// Within is a command that begins in another folder, as the permission rules are to read it: what it
+// touches there is judged as touched there.
+func Within(folder, command string) string {
+	if findShell().posix {
+		return "cd '" + strings.ReplaceAll(folder, "'", `'\''`) + "' && " + command
+	}
+	return "cd '" + strings.ReplaceAll(folder, "'", "''") + "'; " + command
+}
+
+// Quiet are the variables that keep a program from waiting for somebody who is not there.
+func Quiet() map[string]string { return maps.Clone(quietly) }
+
 func findShell() shell {
 	if runtime.GOOS == "windows" {
 		if p := gitBash(); p != "" {

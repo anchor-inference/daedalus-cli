@@ -161,9 +161,12 @@ const (
 
 // Prompt is one message leaving this terminal.
 type Prompt struct {
-	Text   string
-	Images []Image
-	Mode   SendMode
+	Text string
+	// Display is what the screen shows in place of a Text that was put together, such as the pass of
+	// a loop.
+	Display string
+	Images  []Image
+	Mode    SendMode
 	// Context is what goes along without being part of what the person typed: the output of `!`
 	// commands. Files named with @ in Text are for the backend to attach.
 	Context []ContextNote

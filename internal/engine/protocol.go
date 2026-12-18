@@ -14,9 +14,12 @@ type Initialize struct {
 	Credentials map[string]string `json:"credentials"`
 }
 
+// ClientInfo is who holds the sessions this engine opens: another process that wants one of them is
+// told the name and the pid.
 type ClientInfo struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
+	Pid     int    `json:"pid"`
 }
 
 type Initialized struct {
@@ -169,6 +172,7 @@ type SendTurn struct {
 	ClientID  string        `json:"client_id"`
 	Mode      string        `json:"mode"`
 	Context   []ContextItem `json:"context,omitempty"`
+	Display   string        `json:"display,omitempty"`
 }
 
 type Image struct {

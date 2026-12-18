@@ -123,7 +123,7 @@ impl Client {
         let answer = client.ask(
             "initialize",
             json!({
-                "protocol": 1, "client": {"name": "test", "version": "0"},
+                "protocol": 1, "client": {"name": "a test", "version": "0", "pid": 4711},
                 "config_dir": dir, "data_dir": dir.join("data"), "log_file": dir.join("log"),
                 "credentials": credentials,
             }),
