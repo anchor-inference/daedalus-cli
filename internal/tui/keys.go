@@ -22,6 +22,11 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	if m.pager != nil {
 		return m.pager.key(m, msg)
 	}
+	if m.dialog == nil {
+		if cmd, done := m.talkKey(msg); done {
+			return cmd
+		}
+	}
 	if msg.String() == "ctrl+c" {
 		return m.ctrlC()
 	}
@@ -189,6 +194,12 @@ func (m *Model) act(action string, msg tea.KeyPressMsg) (cmd tea.Cmd, done bool)
 			return tea.ClearScreen, true
 		}
 		m.putAway()
+
+	case voiceAction:
+		if m.options.Voice == nil {
+			return nil, true
+		}
+		return m.talk(msg), true
 
 	case "app:exit":
 		if !m.editor.Empty() {

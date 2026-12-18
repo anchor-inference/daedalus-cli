@@ -174,10 +174,15 @@ func (m *Model) applyEvent(event Event, replay bool) tea.Cmd {
 	case MCPChanged:
 		m.mcpChanged(e.Servers, replay)
 	case InstallsChanged:
+		var cmd tea.Cmd
+		if len(e.Running) < len(m.installs) {
+			cmd = m.lookAtVoice(nil) // it may be what is installed now
+		}
 		m.installs = e.Running
 		if d, ok := m.dialog.(*componentsDialog); ok {
-			return d.installsChanged(m, e.Running)
+			cmd = tea.Batch(cmd, d.installsChanged(m, e.Running))
 		}
+		return cmd
 	case TodosChanged:
 		m.todos = e.Items
 		if len(e.Items) > 0 && !replay {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/anchor-inference/daedalus-cli/internal/feature"
 	"github.com/anchor-inference/daedalus-cli/internal/tui/textedit"
 )
 
@@ -196,6 +198,8 @@ func (m *Model) View() tea.View {
 		v.MouseMode = tea.MouseModeAllMotion
 	}
 	v.ReportFocus = true
+	// For the key that is held while one speaks. Asked for only then: not every terminal does it well.
+	v.KeyboardEnhancements.ReportEventTypes = m.voice.ready.Condition == feature.Ready
 	v.WindowTitle = m.windowTitle()
 	v.ProgramStatus = m.programStatus()
 	if m.running && progressBars() {
@@ -354,6 +358,7 @@ func (m *Model) bottom() (lines []string, cursorRow, cursorCol int) {
 	lines = append(lines, m.statusRows()...)
 	lines = append(lines, m.queueRows()...)
 	lines = append(lines, m.installRow()...)
+	lines = append(lines, m.talkRows()...)
 	switch menu := m.completionRows(); {
 	case len(menu) > 0:
 		lines = append(append(lines, ""), menu...)
@@ -978,6 +983,9 @@ func (m *Model) helpRows() []string {
 		"! for shell mode", "/ for commands", "@ for file paths", "/btw for a side question", "shift+← to select text", `\ then enter for a new line`,
 		"esc twice to clear, or rewind", "shift+tab to cycle modes", "ctrl+o for the full transcript", "ctrl+t to toggle todos", "ctrl+r to search prompts", "tab to queue a message",
 		"ctrl+v to paste an image", "alt+p to switch model", "ctrl+s to put a draft aside", "ctrl+g to edit in $EDITOR", "ctrl+b to run in background", "/keybindings to customize",
+	}
+	if key := m.keyFor("Chat", voiceAction); key != "" && m.voice.ready.Condition == feature.Ready {
+		entries = slices.Insert(entries, 4, key+" to speak")
 	}
 	columns := max(min(m.width/32, 3), 1)
 	if columns == 2 {

@@ -51,12 +51,12 @@ func (m *Model) askPerson(d dialog) {
 	m.nextAsk()
 }
 
-// nextAsk opens the next waiting question, unless something is open or the person is typing.
+// nextAsk opens the next waiting question, unless something is open or the person is typing or speaking.
 func (m *Model) nextAsk() {
 	if m.dialog != nil || len(m.asks) == 0 || m.pager != nil {
 		return
 	}
-	if !m.editor.Empty() && m.now().Sub(m.lastKey) < typingPause {
+	if m.voice.spoken != nil || !m.editor.Empty() && m.now().Sub(m.lastKey) < typingPause {
 		m.slot = "a question is waiting for you to pause"
 		return
 	}

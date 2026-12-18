@@ -60,6 +60,8 @@ type Glyphs struct {
 	CellHeld string
 	// Levels are the dials of a low to a maximal effort.
 	Levels []string
+	// Loudness are the steps of a voice, from silence.
+	Loudness []string
 	// Logo is the three rows beside the name at the start.
 	Logo [3]string
 }
@@ -103,6 +105,7 @@ var UnicodeGlyphs = Glyphs{
 	CellFree:   "□",
 	CellHeld:   "▨",
 	Levels:     []string{"○", "◔", "◑", "◕", "●"},
+	Loudness:   []string{"▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"},
 	Logo:       [3]string{"▚▖ ▟▙ ▗▞", "▝▜▛▘▝▜▛▘", "  ▜▄▄▛  "},
 }
 
@@ -145,6 +148,7 @@ var ASCIIGlyphs = Glyphs{
 	CellFree:   ".",
 	CellHeld:   "/",
 	Levels:     []string{".", ":", "-", "=", "#"},
+	Loudness:   []string{"_", ".", "-", "=", "+", "*", "#"},
 	Logo:       [3]string{"\\\\ /\\ //", " ||o o||", "  \\__/  "},
 }
 

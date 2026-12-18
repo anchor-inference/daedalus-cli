@@ -15,6 +15,7 @@ import (
 	"github.com/anchor-inference/daedalus-cli/internal/local"
 	"github.com/anchor-inference/daedalus-cli/internal/remote"
 	"github.com/anchor-inference/daedalus-cli/internal/tui"
+	"github.com/anchor-inference/daedalus-cli/internal/voice"
 )
 
 func startRequest(resume string, cont bool, prompt string) tui.StartRequest {
@@ -43,6 +44,9 @@ func (s *session) show(ctx context.Context, request tui.StartRequest, plain bool
 		// The interface's prefs and prompt history live beside the configuration.
 		dir, _ := config.Dir()
 		options := tui.Options{Cwd: s.cwd, AgentName: "Daedalus", Version: version, Start: request, Guard: s.guard, Remote: s.remote, Store: &tui.FileStore{Dir: dir}}
+		if data, err := config.DataDir(); err == nil {
+			options.Voice = voice.New(dir, data)
+		}
 		if s.local == nil {
 			options.Command = name()
 		} else {

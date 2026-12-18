@@ -12,6 +12,7 @@ import (
 	"github.com/anchor-inference/daedalus-cli/internal/secrets"
 	"github.com/anchor-inference/daedalus-cli/internal/service"
 	"github.com/anchor-inference/daedalus-cli/internal/skills"
+	"github.com/anchor-inference/daedalus-cli/internal/voice"
 	"github.com/anchor-inference/daedalus-cli/internal/websearch"
 )
 
@@ -34,5 +35,6 @@ func All(p Places) []feature.Feature {
 		skills.Feature{Store: skills.Store{ConfigDir: p.ConfigDir, DataDir: p.DataDir}},
 		websearch.New(p.ConfigDir, p.DataDir, p.Version, p.Store),
 		searxng.New(p.DataDir),
+		voice.New(p.ConfigDir, p.DataDir),
 	}
 }

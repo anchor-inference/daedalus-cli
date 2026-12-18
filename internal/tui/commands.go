@@ -47,6 +47,7 @@ var builtins = []Command{
 	{Name: "secrets", Description: "Give the agent passwords and tokens to use and not to see"},
 	{Name: "mcp", Description: "Look after the MCP servers"},
 	{Name: "components", Description: "Install, change and switch off what dae has beyond the plain agent", Args: "[name]"},
+	{Name: "voice", Description: "Speak instead of typing; again ends it", Args: "[test]"},
 	{Name: "websearch", Description: "Choose the search services, set their keys, and try a search", Args: "[query]"},
 	{Name: "agents", Description: "See the agents a task can be given to"},
 	{Name: "skills", Description: "See the skills, switch them off and on, install and update them"},
@@ -88,6 +89,8 @@ func (m *Model) offered(name string) bool {
 		_, has = m.backend.(MCPKeeper)
 	case "components":
 		_, has = m.backend.(ComponentKeeper)
+	case "voice":
+		has = m.options.Voice != nil
 	case "websearch":
 		has = m.searchKeeper() != nil
 	case "agents":
@@ -262,6 +265,8 @@ func (m *Model) runSlash(line string) tea.Cmd {
 		return m.openMCP()
 	case "components":
 		return m.openComponents(args)
+	case "voice":
+		return m.slashVoice(line, args)
 	case "websearch":
 		return m.openWebSearch(args)
 	case "agents":

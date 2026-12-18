@@ -31,6 +31,8 @@ is asked for it, and only when that costs at most a fiftieth of the turn; `/conf
 The agent [remembers](memory.md) what it learnt in earlier conversations; `/memory` shows it. Passwords and
 tokens it may use and not see are in [`/secrets`](secrets.md).
 
+You can [speak](voice.md) your prompts once `dae components install voice` has brought what it takes.
+
 ## Conversations
 
 Each is a file on this machine. Prompts you send while the agent works reach it at its next step. `!`

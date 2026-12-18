@@ -61,6 +61,8 @@ type Options struct {
 	Command string
 	// Background is the background service, nil where the agent runs elsewhere.
 	Background Background
+	// Voice is voice input on this machine, nil without it.
+	Voice Voice
 }
 
 // Run shows the interface until the person exits.
@@ -181,6 +183,7 @@ type Model struct {
 	asks  []dialog
 	asked int
 	pager *pager
+	voice talking
 	sel   *selection
 	// clicked is the last mouse press.
 	clicked click
@@ -319,7 +322,7 @@ func (m *Model) now() time.Time { return m.options.Now() }
 
 // Init starts the session and the event reader.
 func (m *Model) Init() tea.Cmd {
-	cmds := []tea.Cmd{m.startSession(m.options.Start), m.readEvents(), m.detectBranch(), m.loadCommands(), m.loadModels(), m.startRemote()}
+	cmds := []tea.Cmd{m.startSession(m.options.Start), m.readEvents(), m.detectBranch(), m.loadCommands(), m.loadModels(), m.startRemote(), m.lookAtVoice(nil)}
 	if m.options.Dark == nil {
 		cmds = append(cmds, tea.RequestBackgroundColor)
 	}
@@ -440,7 +443,7 @@ func (m *Model) tick() tea.Cmd {
 func (m *Model) animating() bool {
 	now := m.now()
 	return m.running || m.goalRuns() || m.compacting || m.conn == Connecting || m.conn == Reconnecting ||
-		m.hasLiveTool() || now.Before(m.toastUntil) || now.Before(m.hintUntil) || len(m.asks) > 0 || m.animatedDialog()
+		m.hasLiveTool() || now.Before(m.toastUntil) || now.Before(m.hintUntil) || len(m.asks) > 0 || m.voice.spoken != nil || m.animatedDialog()
 }
 
 func (m *Model) animatedDialog() bool {
@@ -455,6 +458,8 @@ func (m *Model) animatedDialog() bool {
 		return m.remoteWaiting()
 	case *componentsDialog:
 		return d.busy != ""
+	case *voiceTest:
+		return d.runs()
 	}
 	return false
 }
@@ -487,11 +492,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tickMsg:
 		m.ticking = false
 		m.frame++
+		heard := m.listen()
 		m.nextAsk()
-		if m.animating() {
-			return m, m.tick()
-		}
-		return m, nil
+		return m, tea.Batch(heard, m.tickIfNeeded())
 	case statusDueMsg:
 		return m, m.runStatus(msg.wanted)
 	case statusDoneMsg:
@@ -590,7 +593,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case dialogMsg:
 		if m.dialog != nil && (msg.asker == nil || msg.asker == m.dialog) {
-			return m, m.dialog.update(m, msg)
+			cmd := m.dialog.update(m, msg)
+			if msg.kind == "changed" {
+				cmd = tea.Batch(cmd, m.lookAtVoice(nil)) // its key may be another now
+			}
+			return m, cmd
 		}
 		return m, nil
 	case tea.PasteMsg:
@@ -619,6 +626,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.mouseRelease(msg)
 	case tea.KeyPressMsg:
 		return m, m.key(msg)
+	case tea.KeyReleaseMsg:
+		m.released(msg)
+		return m, nil
+	case tea.KeyboardEnhancementsMsg:
+		m.voice.releases = msg.SupportsEventTypes()
+		return m, nil
 	}
 	return m, nil
 }
@@ -773,6 +786,9 @@ func (m *Model) inline() bool { return m.prefs.Inline || m.prefs.ScreenReader }
 
 func (m *Model) quit() tea.Cmd {
 	m.quitting = true
+	if m.voice.spoken != nil {
+		m.hush()() // before the program ends, so that nothing of a recording is left
+	}
 	m.cancel()
 	return m.releasePointer(tea.Quit)
 }
