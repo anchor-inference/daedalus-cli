@@ -27,6 +27,8 @@ impl Catalogue {
     pub fn small_model(&self, id: &str) -> Option<Model>;  // for titles and summaries beside `id`
     pub fn open(&self, id: &str, session_key: &str) -> Result<Opened, ProviderProblem>;
     pub fn open_with(&self, id: &str, session_key: &str, callbacks: Callbacks) -> Result<Opened, ProviderProblem>;
+    pub async fn search(&self, id: &str, request: &SearchRequest) -> Result<SearchReport, ProviderProblem>;
+                                                       // the provider's own web search, when `Model::search`
     // Opened { llm: Arc<dyn LlmProvider>, model: Model }; `session_key` keeps one
     // conversation on one cache shard where the provider has such a field
 }
@@ -69,9 +71,9 @@ touched, the plan and the latest messages stay beside the summary.
 in a note and reached through `CallTool`, which tells its arguments or calls it. `tools[]` does not
 change when a server comes or goes.
 
-Every text a model reads is in `src/prompt/`, every number in `src/tuning.rs`. The engine sees the
-other two crates through the traits `Catalogue` (`models.rs`) and `Extensions` (`extensions.rs`), which
-the scripted models of [`engine-testing.md`](engine-testing.md) implement as well.
+Every text a model reads is in `src/prompt/`, every number in `src/tuning.rs`. The engine sees
+`dae-providers` through the trait `Catalogue` (`models.rs`), which the scripted models of
+[`engine-testing.md`](engine-testing.md) implement as well.
 
 ## What `dae-extend` gives the engine
 
@@ -97,6 +99,8 @@ impl Extensions {
     // after a tool touched a file: what applies from now on, sent as a message
     pub fn touched(&self, path: &Path) -> Option<String>;
     pub fn forget_touched(&self);                          // after compaction
+    pub fn beside(&self) -> Beside;                        // the same for a subagent, which forgets nothing
+    pub fn searches(&self) -> bool;                        // a search service is set up
 
     pub fn skills(&self) -> Vec<Skill>;                    // commands are skills of kind Command
     pub fn commands(&self) -> Vec<CommandInfo>;            // what a person can type, MCP prompts too
@@ -126,28 +130,38 @@ pub trait Host: Gate {
     async fn shell(&self, session_id: &str, command: &str, allowed: &[String])
         -> Result<String, String>;                         // the client's Bash, for !`command`
     async fn read(&self, session_id: &str, path: &Path) -> Result<String, String>;  // for @file
+    async fn search(&self, session_id: &str, search: Search) -> Result<String, String>; // the provider's own
     async fn fork(&self, fork: Fork) -> Result<String, String>;       // a skill with `context: fork`
 }
 ```
 
-**In place of the engine's trait.** `instructions`, `agents` and `tools` (the toolbox's) have the same
-meaning. `skills` becomes `skill_index`, which shortens descriptions before it drops them and leaves
-out what only the person may start. `call` is the same but for the error, a sentence to be wrapped as
-`invalid`. `expand` gets a `Host`, because a command may hold `` !`command` `` and `@file`, and gives
-the skill beside the text: its `allowed_tools` go out as `granted`, its `model` and `effort` count for
-the turn, and one with `fork` runs as a subagent. The core's `HookManager` stays the empty one: hooks
-run where a tool is dispatched, see below. What has no counterpart yet and needs a place in the
-engine:
+**How the engine uses it.** The commands, agents, hooks, memory and `mcp.*` methods are `call`; an error
+is a sentence that goes out as `invalid`. The rest has its moments:
 
-| | Called |
+| | When |
 |---|---|
-| `notices` | after opening, and after `touched`: one `notice` event each |
-| `mcp().start`, `toolbox.begin` | `start` when the session opens, `begin` before its first request |
-| `mcp().changes` | a watch; each change is an `mcp.changed` event with `mcp().list()` |
-| `touched` | with each path a file tool was called on; the text goes in as a note |
+| `load`, `mcp().start` | the session opens. The hooks of `SessionStart` run then too; the first prompt waits for them and not for the servers |
+| `notices` | after opening and after `touched`: one `notice` each |
+| `toolbox.begin` | before the first request, once: `tools[]` is settled there |
+| `mcp().changes` | each change is an `mcp.changed` event with `mcp().list()` |
+| `tools` | those outside the list that were not announced yet go into the next message as a note |
+| `touched` | with each file a tool worked on; the text goes in as a note. A subagent has a memory of its own for that, `beside()` |
 | `take_instructions` | before each request; the text goes in as a note |
-| `forget_touched`, `forget_instructions` | after a summary |
-| `mcp().stop` | when the session closes |
+| `forget_touched`, `forget_instructions` | after a summary and a rewind |
+| `mcp().stop` | the session closes, after the hooks of `SessionEnd` |
+
+`Lender` (`lender.rs`) is the `Host`. A command and a file that a skill asks for go to the client as
+calls of its own `Bash` and `Read`, with the hooks and the guard of any other call. What a skill brings
+(`allowed_tools` as `granted`, `disallowed_tools`, `model`, `effort`) counts until the turn ends.
+
+**Where hooks run.** Around every tool call, whoever does the work (`tools/dispatch.rs`), under the
+tool's own name; at the other moments from `moments.rs`. The core's `HookManager` stays the empty one.
+What a hook adds for the model is a note behind the result or in the next message, never part of the
+system prompt.
+
+**Web search.** `WebSearch` uses the service of the settings (`web.search`, or a key in the
+environment). Without one it is offered only to a model whose provider searches by itself, and asks
+that provider in a request of its own (`Catalogue::search`), with the small model where that one can.
 
 **The settings files**, lowest to highest. The client reads the same files in the same order for its
 permission rules and the environment of the commands it runs.
@@ -167,7 +181,8 @@ are read: one of ours never hides one of Claude Code's. Scalars and single varia
 later wins, `null` forgets. The lists of `permissions` and `hooks` add up, and an entry that is there
 twice counts once. Of 1, 3 and 4 only `hooks`, `env`, `permissions`, `disableAllHooks`,
 `claudeMdExcludes` and `disabledMcpjsonServers` are taken. `read_claude_settings` is read from
-`config.json` and from 7 alone, default true. MCP servers: `mcp_servers` of 2, then `.mcp.json` from the root
+`config.json` and from 7 alone, default true. MCP servers: the person's own in `~/.claude.json`
+(unless `read_claude_settings` is false), then `mcp_servers` of 2, then `.mcp.json` from the root
 down, then the folder's own entries in `~/.claude.json` (unless `read_claude_settings` is false), then
 `mcp_servers` of 5 to 7, then those of `session.open`; a later entry replaces one of the same name
 whole.
@@ -191,8 +206,7 @@ answers with what is wrong.
 A server is kept connected by a task of its own. A remote one that is lost is called again after 1, 2,
 4, 8 and 16 seconds; a local one that ended is started by the next call to it. Tokens of a sign-in
 are in `<data_dir>/mcp/tokens`, one file for each address, mode 0600; what the person turned off is in
-`<data_dir>/mcp/enabled.json`, by folder. A result longer than 50,000 characters goes to
-`<data_dir>/outputs/<session>/<call>.txt`, with its beginning in the conversation.
+`<data_dir>/mcp/enabled.json`, by folder. The engine cuts a long result like that of any tool.
 
 **`Skill`** results carry `metadata["dae.skill"] = {name, path, allowed_tools, disallowed_tools,
 model, effort}`: what counts from then on in the turn.
@@ -218,6 +232,7 @@ be read is left out with a warning, and a built-in stays as it was.
 | `list_models` | ask `<base_url>/models`; on by default for a provider that names no model |
 | `local` | `ollama`, `lm_studio`, `llama_cpp` or `plain`: a server that needs no key and is asked for its models every time |
 | `cache_key_field`, `extra_body` | `chat` only: the body field for the session's cache key, and fields added to every request |
+| `web_search` | `{by, price}`: the provider's own search tool, `anthropic`, `openai` or `openrouter`, and the dollars one search costs where the answer does not say. `null` for a gateway that has none |
 | `timeout_seconds` | the longest silence of a reply |
 
 The model snapshot (`src/models.json`) is written by `engine/scripts/models.py` from models.dev and

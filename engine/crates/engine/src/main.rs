@@ -3,13 +3,13 @@
 mod agent;
 mod check;
 mod compact;
-mod config;
-mod extensions;
 mod host;
 mod journal;
 mod leg;
+mod lender;
 mod limits;
 mod models;
+mod moments;
 mod prompt;
 mod protocol;
 mod rpc;

@@ -60,7 +60,7 @@ impl Hand for TodoWrite {
                 status,
             });
         }
-        call.session.set_todos(items);
+        call.agent.session.set_todos(items);
         Outcome::text("ok")
     }
 }

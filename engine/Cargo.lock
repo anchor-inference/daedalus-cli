@@ -362,6 +362,7 @@ version = "0.26.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
+ "dae-extend",
  "dae-providers",
  "futures",
  "jiff 0.2.46",

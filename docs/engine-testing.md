@@ -28,6 +28,8 @@ queue; an empty queue answers `(the script has no more replies)`.
 | `compact` | the summary that replaces a long conversation |
 | `side` | `btw.ask` |
 | `title` | the name of a new session, when `small_model` is set in `config.json` |
+| `ask` | a tool's question to the small model, such as `WebFetch` puts |
+| `search` | `WebSearch`, for a model with `"search": true`. Not a request: only `text` is used |
 
 A reply:
 
@@ -54,7 +56,8 @@ tokens) and `script/gpt-scripted` (100,000), whose names put them in the familie
 compaction.
 
 `config.json` in the `config_dir` given to `initialize` is read as always; of a script's engine it
-uses `model`, `small_model`, `effort` and `finish_check`.
+uses everything but `providers`. The engine also reads the `~/.claude` of whoever runs it, with its
+hooks, skills and servers: a test sets `HOME` to a folder of its own.
 
 By hand:
 

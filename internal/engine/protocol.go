@@ -231,6 +231,8 @@ type ToolCall struct {
 	// Hook is "allow" or "ask" when a hook said so; Granted are the rules a skill in use brings.
 	Hook    string   `json:"hook"`
 	Granted []string `json:"granted"`
+	// Asked is the input the model gave, when a hook put Input in its place.
+	Asked map[string]any `json:"asked"`
 }
 
 // ToolResult answers it.

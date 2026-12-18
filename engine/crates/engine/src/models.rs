@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 pub use dae_providers::{Callbacks, Model, Retry};
-use dae_providers::{ProviderInfo, ProviderProblem, TokenUsage};
+use dae_providers::{ProviderInfo, ProviderProblem, SearchReport, SearchRequest, TokenUsage};
 use protocore::contracts::llm::LlmError;
 use protocore::ports::llm::LlmProvider;
 use serde_json::{Value, json};
@@ -30,6 +30,12 @@ pub trait Catalogue: Send + Sync {
         session_key: &str,
         callbacks: Callbacks,
     ) -> Result<dae_providers::Opened, ProviderProblem>;
+    /// The answer of the web search that the model's provider has.
+    async fn search(
+        &self,
+        model: &str,
+        request: &SearchRequest,
+    ) -> Result<SearchReport, ProviderProblem>;
     fn providers(&self) -> Vec<ProviderInfo>;
     async fn check(
         &self,
@@ -63,6 +69,13 @@ impl Catalogue for dae_providers::Catalogue {
         callbacks: Callbacks,
     ) -> Result<dae_providers::Opened, ProviderProblem> {
         self.open_with(id, session_key, callbacks)
+    }
+    async fn search(
+        &self,
+        model: &str,
+        request: &SearchRequest,
+    ) -> Result<SearchReport, ProviderProblem> {
+        self.search(model, request).await
     }
     fn providers(&self) -> Vec<ProviderInfo> {
         self.providers()
@@ -164,6 +177,51 @@ pub fn family(model_id: &str) -> &'static str {
     } else {
         "other"
     }
+}
+
+/// The model meant by a name in a skill or an agent's definition: an id, the provider's own name,
+/// `small`, or a family such as `haiku`. Many of these files were written for Claude Code, and its
+/// cheap family stands for the cheap model of whoever is used here. `None` is the model there is.
+pub fn named(
+    catalogue: &dyn Catalogue,
+    name: &str,
+    current: &str,
+    small: impl Fn() -> Option<String>,
+) -> Option<String> {
+    let name = name.trim();
+    if let Some(model) = catalogue.model(name) {
+        return Some(model.id);
+    }
+    if name == "small" {
+        return small();
+    }
+    let provider = current.split('/').next().unwrap_or_default();
+    let models = catalogue.models();
+    let of_provider = models.iter().filter(|model| model.provider == provider);
+    let mut fitting: Vec<&Model> = of_provider
+        .filter(|model| {
+            wire_name(&model.id)
+                .split(['-', '/', ':'])
+                .any(|part| part == name)
+        })
+        .collect();
+    if let Some(exact) = models.iter().find(|model| wire_name(&model.id) == name) {
+        return Some(exact.id.clone());
+    }
+    fitting.sort_by_key(|model| version(&model.id));
+    match fitting.last() {
+        Some(newest) => Some(newest.id.clone()),
+        None if name == "haiku" => small(),
+        None => None,
+    }
+}
+
+/// The numbers of a name in order, without dates: of one family the greatest is the newest.
+fn version(id: &str) -> Vec<u32> {
+    id.split(|c: char| !c.is_ascii_digit())
+        .filter_map(|part| part.parse().ok())
+        .filter(|number| *number < 1_000)
+        .collect()
 }
 
 /// The name a provider knows the model by.

@@ -157,15 +157,24 @@ func (p Places) files() []file {
 			}
 		}
 	}
-	claude := true
-	if o, err := config.ReadObject(p.userFile()); err == nil {
-		o.Get("read_claude_settings", &claude)
-	}
+	claude := p.ReadsClaude()
 	return slices.DeleteFunc(found, func(f file) bool {
 		_, err := os.Stat(f.path)
 		return err != nil || !f.ours && !claude
 	})
 }
+
+// ReadsClaude reports whether Claude Code's own files count here.
+func (p Places) ReadsClaude() bool {
+	claude := true
+	if o, err := config.ReadObject(p.userFile()); err == nil {
+		o.Get("read_claude_settings", &claude)
+	}
+	return claude
+}
+
+// ClaudeFile is where Claude Code keeps the MCP servers of the person and of single folders.
+func (p Places) ClaudeFile() string { return filepath.Join(p.home(), ".claude.json") }
 
 func (p Places) userFile() string { return filepath.Join(p.ConfigDir, "config.json") }
 

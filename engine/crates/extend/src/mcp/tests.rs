@@ -226,19 +226,6 @@ async fn a_local_server_gives_tools_prompts_and_resources() {
 }
 
 #[tokio::test]
-async fn a_long_answer_is_kept_in_a_file() {
-    let session = started(local()).await;
-    let result = session.call("mcp__test__long", json!({})).await;
-    assert!(result.content.len() < 6_000);
-    let path = session.folder.path("data/outputs/s1/c1.txt");
-    assert!(result.content.contains(&*path.to_string_lossy()));
-    assert_eq!(
-        std::fs::read_to_string(&path).unwrap().lines().count(),
-        4_000
-    );
-}
-
-#[tokio::test]
 async fn a_refused_call_does_not_reach_the_server() {
     let folder = folder(local());
     let extensions = Extensions::load(folder.roots("repo"), true);
@@ -267,7 +254,11 @@ async fn a_server_that_starts_late_does_not_change_the_list() {
     session.toolbox.begin(200_000);
     let before = session.listed();
     assert!(before.is_empty());
-    assert_eq!(session.toolbox.tools().len(), 2, "WebFetch and ToolSearch");
+    assert_eq!(
+        session.toolbox.tools().len(),
+        3,
+        "WebFetch, WebSearch and ToolSearch"
+    );
 
     std::fs::write(&open, "").unwrap();
     // It is found although it was still starting when the model began to look.

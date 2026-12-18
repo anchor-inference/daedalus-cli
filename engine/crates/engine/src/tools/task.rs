@@ -1,19 +1,22 @@
 //! `Task`: a second agent with an empty memory, whose last message is the result.
 
-use std::sync::{Arc, Mutex};
+use std::path::Path;
+use std::sync::atomic::AtomicUsize;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
 use protocore::contracts::types::{Message, MessageRole, ToolDefinition};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+use dae_extend::{AgentDefinition, Beside, Expand, Fork, HookEvent};
+
 use super::{Call, Hand, Outcome, call_tool, definition};
-use crate::agent::{Agent, Choice, End, Finished, Memory, Stage};
+use crate::agent::{Agent, Brought, Choice, End, Finished, Memory, Stage};
 use crate::check::Check;
 use crate::compact;
-use crate::extensions::AgentDefinition;
 use crate::leg::Cut;
-use crate::prompt::SystemPrompt;
+use crate::prompt::{self, SystemPrompt};
 use crate::protocol::{Event, now_ms};
 use crate::session::{Session, finished_event, new_id};
 use crate::transcript::{
@@ -23,45 +26,44 @@ use crate::tuning;
 use crate::usage::Spent;
 
 pub const NAME: &str = "Task";
+/// What works when no agent is named. The person may have put one of their own in its place.
+const GENERAL: &str = "general-purpose";
 
-pub struct Task {
-    definition: ToolDefinition,
-    agents: Vec<AgentDefinition>,
-}
+pub struct Task(ToolDefinition);
 
+/// An agent in the list the model chooses from. People write whole dialogues into a description.
 pub fn listed(agent: &AgentDefinition) -> String {
-    format!("\n- {}: {}", agent.name, agent.description.trim())
+    let about = agent.description.trim().replace('\n', " ");
+    let short: String = about.chars().take(tuning::AGENT_CHARS).collect();
+    let more = if short.len() < about.len() { "…" } else { "" };
+    format!("\n- {}: {short}{more}", agent.name)
 }
 
 impl Task {
     pub fn new(agents: &[AgentDefinition]) -> Self {
-        let mut description = "Give a self-contained piece of work to a second agent. It starts with an empty memory, has the same tools for files and commands, and answers once, with a report only you read. Several calls in one reply work side by side; do not let two of them change the same files.".to_owned();
-        let mut properties = json!({
-            "description": {"type": "string", "description": "The task in three to six words, for the person."},
-            "prompt": {"type": "string", "description": "Everything the agent must know: the goal, where to look, what is already known, whether it may change files, and what the report must contain."},
-            "model": {"type": "string", "enum": ["same", "small"], "description": "`small` is cheaper and good enough for searching and summing up. Default: same."},
-            "background": {"type": "boolean", "description": "Go on without waiting; the report comes to you as a note when it is done."},
+        let mut description = "Give a self-contained piece of work to a second agent. It starts with an empty memory, has the same tools for files and commands, and answers once, with a report only you read. Several calls in one reply work side by side; do not let two of them change the same files.\n\nThe agents, by `subagent_type`:".to_owned();
+        for agent in agents {
+            description.push_str(&listed(agent));
+        }
+        let names: Vec<&str> = agents.iter().map(|agent| agent.name.as_str()).collect();
+        let schema = json!({
+            "properties": {
+                "description": {"type": "string", "description": "The task in three to six words, for the person."},
+                "prompt": {"type": "string", "description": "Everything the agent must know: the goal, where to look, what is already known, whether it may change files, and what the report must contain."},
+                "subagent_type": {"type": "string", "enum": names, "description": format!("Default: {GENERAL}.")},
+                "model": {"type": "string", "enum": ["same", "small"], "description": "`small` is cheaper and good enough for searching and summing up. Default: the agent's own, or same."},
+                "background": {"type": "boolean", "description": "Go on without waiting; the report comes to you as a note when it is done."},
+            },
+            "required": ["description", "prompt"],
         });
-        if !agents.is_empty() {
-            description.push_str("\n\nSpecial agents, by `agent`:");
-            agents
-                .iter()
-                .for_each(|agent| description.push_str(&listed(agent)));
-            let names: Vec<&str> = agents.iter().map(|agent| agent.name.as_str()).collect();
-            properties["agent"] = json!({"type": "string", "enum": names, "description": "Leave it out for a general agent."});
-        }
-        let schema = json!({"properties": properties, "required": ["description", "prompt"]});
-        Self {
-            definition: definition(NAME, &description, &schema).expect("a valid schema"),
-            agents: agents.to_vec(),
-        }
+        Self(definition(NAME, &description, &schema).expect("a valid schema"))
     }
 }
 
 #[async_trait]
 impl Hand for Task {
     fn definition(&self) -> &ToolDefinition {
-        &self.definition
+        &self.0
     }
     fn parallel(&self) -> bool {
         true
@@ -72,94 +74,214 @@ impl Hand for Task {
         let Some(prompt) = get("prompt").filter(|prompt| !prompt.trim().is_empty()) else {
             return Outcome::error("a task needs a `prompt`");
         };
-        let agent = match get("agent").filter(|name| !name.is_empty()) {
-            None => None,
-            Some(name) => match self.agents.iter().find(|agent| agent.name == name) {
-                Some(agent) => Some(agent),
-                None => return Outcome::error(format!("there is no agent called {name}")),
-            },
+        let name = get("subagent_type").filter(|name| !name.is_empty());
+        let extensions = &call.agent.session.extensions;
+        let Some(agent) = extensions.agent(name.unwrap_or(GENERAL)) else {
+            return Outcome::error(format!(
+                "there is no agent called {}",
+                name.unwrap_or(GENERAL)
+            ));
         };
-        let session = &call.session;
-        let current = Stage::choice(session.as_ref());
-        let wanted = match get("model") {
-            Some("small") => Some("small"),
-            _ => agent.and_then(|agent| agent.model.as_deref()),
+        let background = match call.input.get("background") {
+            Some(Value::Bool(background)) => *background,
+            _ => agent.background,
         };
-        let model = match wanted {
-            Some("small") => session.small_model(&current.model),
-            Some("same") | None => None,
-            Some(id) => Some(id.to_owned()),
-        };
-        let choice = match model.filter(|id| session.engine.catalogue.model(id).is_some()) {
-            Some(model) if model != current.model => Choice {
-                model,
-                effort: None,
-            },
-            _ => current,
-        };
-        let background = call.input.get("background") == Some(&Value::Bool(true));
-        // A helper in the background outlives the call; otherwise it ends when the call is dropped.
-        let cancel = CancellationToken::new();
-        let guard = cancel.clone().drop_guard();
-        let child = Arc::new(Child {
-            call: call.id.clone(),
-            name: agent.map_or_else(|| "general".to_owned(), |agent| agent.name.clone()),
+        let errand = Errand {
+            id: call.id.clone(),
             description: get("description").unwrap_or("helper").to_owned(),
-            session: Arc::clone(session),
-            choice,
+            prompt: prompt.to_owned(),
+            model: get("model").map(str::to_owned).or(agent.model.clone()),
+            effort: agent.effort.clone(),
+            granted: Vec::new(),
             background,
-            memory: Arc::default(),
-            inner: Mutex::new(Inner {
-                state: "running",
-                ..Inner::default()
-            }),
-        });
-        child.append(Arc::new(told(prompt)));
-        child.changed("");
-        let system = SystemPrompt::task(&session.environment, session.extensions.as_ref(), agent);
-        let helper = Arc::new(Agent {
-            session: Arc::clone(session),
-            stage: child.clone(),
-            system: system.text(),
-            toolbox: session
-                .toolbox()
-                .for_task(agent.and_then(|agent| agent.tools.as_deref())),
-            memory: Arc::clone(&child.memory),
-            check: Mutex::new(Check::new(false)),
-            cancel: cancel.clone(),
-            run_id: new_id(),
-            session_key: format!("{}-{}", session.id, new_id()),
-        });
-        if !background {
-            let outcome = child.report(helper.run().await);
-            drop(guard);
-            return outcome;
-        }
-        let token = guard.disarm();
-        session.background(&call.id, token);
-        let (session, id) = (Arc::clone(session), call.id.clone());
-        tokio::spawn(async move {
-            let outcome = child.report(helper.run().await);
-            let verb = if outcome.is_error {
-                "failed"
-            } else {
-                "is done"
-            };
-            let told = format!(
-                "The background task {:?} {verb}. Its report:\n\n{}",
-                child.description, outcome.text
-            );
-            session.background_ended(&id, told);
-        });
-        Outcome::text(
-            "Started. Its report will come as a note; go on with something else, or finish your answer if there is nothing.",
-        )
+            agent,
+        };
+        send_out(&call.agent, errand).await
     }
 }
 
+/// A skill that works in a conversation of its own.
+pub async fn fork(by: &Arc<Agent>, fork: Fork) -> Outcome {
+    let extensions = &by.session.extensions;
+    let agent = extensions
+        .agent(&fork.agent)
+        .or_else(|| extensions.agent(GENERAL));
+    let Some(agent) = agent else {
+        return Outcome::error(format!("there is no agent called {}", fork.agent));
+    };
+    let errand = Errand {
+        id: fork.call_id,
+        description: fork.description,
+        prompt: fork.prompt,
+        model: fork.model.or(agent.model.clone()),
+        effort: fork.effort.or(agent.effort.clone()),
+        granted: fork.allowed_tools,
+        background: false,
+        agent,
+    };
+    send_out(by, errand).await
+}
+
+struct Errand {
+    id: String,
+    agent: AgentDefinition,
+    description: String,
+    prompt: String,
+    /// As a person writes it: an id, `small`, or a family's name.
+    model: Option<String>,
+    effort: Option<String>,
+    granted: Vec<String>,
+    background: bool,
+}
+
+async fn send_out(by: &Arc<Agent>, errand: Errand) -> Outcome {
+    let session = &by.session;
+    let agent = errand.agent;
+    let choice = session.choice_of(
+        &by.choice(),
+        errand.model.as_deref(),
+        errand.effort.as_deref(),
+    );
+    // A helper in the background outlives the call; otherwise it ends when the call is dropped.
+    let cancel = CancellationToken::new();
+    let guard = cancel.clone().drop_guard();
+    let beside = (!agent.omit_instructions).then(|| Mutex::new(session.extensions.beside()));
+    let child = Arc::new(Child {
+        call: errand.id.clone(),
+        name: agent.name.clone(),
+        description: errand.description,
+        session: Arc::clone(session),
+        choice,
+        background: errand.background,
+        steps: agent.max_turns.map(|most| most.max(1)),
+        beside,
+        memory: Arc::default(),
+        inner: Mutex::new(Inner {
+            state: "running",
+            ..Inner::default()
+        }),
+    });
+    let system = SystemPrompt::task(&session.environment, &session.extensions, &agent);
+    let brought = Brought {
+        granted: errand.granted,
+        ..Brought::default()
+    };
+    let hooks = session.extensions.hooks();
+    let helper = Arc::new(Agent {
+        session: Arc::clone(session),
+        stage: child.clone(),
+        system: system.text(),
+        toolbox: session.toolbox().for_task(&agent),
+        memory: Arc::clone(&child.memory),
+        check: Mutex::new(Check::new(false)),
+        cancel: cancel.clone(),
+        run_id: new_id(),
+        session_key: format!("{}-{}", session.id, new_id()),
+        hooks: if agent.hooks.is_empty() {
+            hooks
+        } else {
+            hooks.with(&agent.hooks)
+        },
+        who: Some((errand.id.clone(), agent.name.clone())),
+        brought: Arc::new(Mutex::new(brought)),
+        halted: OnceLock::new(),
+        stopped: AtomicUsize::new(0),
+        definition: Some(agent),
+    });
+    child.changed("");
+    let prompt = errand.prompt;
+    let work = async move {
+        // Both are slow only where somebody configured something slow, and both end with the call.
+        let begun = begin(&helper, &prompt);
+        tokio::select! {
+            message = begun => helper.stage.append(Arc::new(message)),
+            () = helper.cancel.cancelled() => helper.stage.append(Arc::new(told(&prompt, &[]))),
+        }
+        let end = helper.run().await;
+        (child.report(end), child, helper)
+    };
+    if !errand.background {
+        let (outcome, _, helper) = work.await;
+        drop(guard);
+        // A hook that ends the turn ends all of it.
+        if let Some(why) = helper.halted.get() {
+            by.halt(why);
+        }
+        return outcome;
+    }
+    session.background(&errand.id, guard.disarm());
+    let (session, id) = (Arc::clone(session), errand.id);
+    tokio::spawn(async move {
+        let (outcome, child, _) = work.await;
+        let verb = if outcome.is_error {
+            "failed"
+        } else {
+            "is done"
+        };
+        let told = format!(
+            "The background task {:?} {verb}. Its report:\n\n{}",
+            child.description, outcome.text
+        );
+        session.background_ended(&id, told);
+    });
+    Outcome::text(
+        "Started. Its report will come as a note; go on with something else, or finish your answer if there is nothing.",
+    )
+}
+
+/// The first message of a helper, with everything its definition and the hooks put before the task.
+async fn begin(helper: &Arc<Agent>, prompt: &str) -> Message {
+    let mut notes = Vec::new();
+    let definition = helper.definition.iter();
+    for name in definition.flat_map(|definition| &definition.skills) {
+        let request = Expand {
+            session_id: &helper.session_key,
+            name,
+            args: "",
+            effort: "",
+            host: helper.session.lender.as_ref(),
+        };
+        match helper.session.extensions.skill_text(request).await {
+            Ok(text) => notes.push(format!("The skill {name}:\n\n{text}")),
+            Err(why) => {
+                let notice = json!({"level": "warning", "text": why});
+                helper.session.emit("notice", notice);
+            }
+        }
+    }
+    notes.extend(announced(&helper.deferred()));
+    if let Some((id, agent)) = helper.who.clone() {
+        let outcome = helper.hook(HookEvent::SubagentStart { id, agent }).await;
+        notes.extend(outcome.context);
+    }
+    told(prompt, &notes)
+}
+
+/// The tools that are not in the list, by name; with a line on each while they are few.
+pub fn announced(tools: &[Arc<dyn Hand>]) -> Option<String> {
+    if tools.is_empty() {
+        return None;
+    }
+    let mut text = "More tools can be reached through CallTool:".to_owned();
+    for tool in tools {
+        let definition = tool.definition();
+        text.push_str(&format!("\n- {}", definition.name));
+        if tools.len() <= tuning::DESCRIBED_TOOLS {
+            let about = definition.description.lines().next().unwrap_or_default();
+            let about: String = about.chars().take(120).collect();
+            text.push_str(&format!(": {about}"));
+        }
+    }
+    Some(text)
+}
+
 /// The task as the helper reads it.
-fn told(prompt: &str) -> Message {
-    let mut message = user_message(prompt);
+fn told(prompt: &str, notes: &[String]) -> Message {
+    let text = match notes {
+        [] => prompt.to_owned(),
+        notes => format!("{}\n\n{prompt}", prompt::note(&notes.join("\n\n"))),
+    };
+    let mut message = user_message(text);
     message
         .metadata
         .insert(compact::WORDS.into(), json!(prompt));
@@ -175,6 +297,10 @@ struct Inner {
     said: String,
     /// Calls the client saw begin and not end.
     open: Vec<(String, String)>,
+    /// What waits to be told to it.
+    notes: Vec<String>,
+    /// The last answer its definition allows was asked for.
+    closing: bool,
 }
 
 /// The conversation of a helper. It is not kept: the session file gets what the screen shows of it.
@@ -185,6 +311,10 @@ struct Child {
     session: Arc<Session>,
     choice: Choice,
     background: bool,
+    /// The most model requests its definition allows.
+    steps: Option<u64>,
+    /// What came with the files it touched; nothing for an agent that goes without instructions.
+    beside: Option<Mutex<Beside>>,
     memory: Arc<Mutex<Memory>>,
     inner: Mutex<Inner>,
 }
@@ -216,6 +346,12 @@ impl Child {
                 ),
             },
             End::Interrupted => ("stopped", so_far("The helper was stopped.")),
+            // Asked for its last answer in time, it gave one.
+            End::Limit if self.closing() && answer.is_some() => {
+                let answer = answer.as_deref().unwrap_or_default();
+                let why = "The helper used all the steps its definition allows. Its report:";
+                ("done", Outcome::text(format!("{why}\n\n{answer}")))
+            }
             End::Limit => (
                 "stopped",
                 so_far("The helper was stopped: the limit is reached."),
@@ -366,7 +502,46 @@ impl Stage for Child {
     }
 
     fn waiting(&self) -> Option<Cut> {
+        let answered = self.memory.lock().unwrap().answered;
         // The session's money is the helper's too; its other limits reach it through the main turn.
-        self.session.spent_out().then_some(Cut::Limit)
+        if self.session.spent_out() || self.steps.is_some_and(|most| answered >= most) {
+            return Some(Cut::Limit);
+        }
+        let last = self.steps.is_some_and(|most| answered + 1 == most);
+        let inner = self.inner.lock().unwrap();
+        (last && !inner.closing || !inner.notes.is_empty()).then_some(Cut::Place)
+    }
+
+    fn place(&self) {
+        let answered = self.memory.lock().unwrap().answered;
+        let mut notes = {
+            let mut inner = self.inner.lock().unwrap();
+            std::mem::take(&mut inner.notes)
+        };
+        if self.steps.is_some_and(|most| answered + 1 == most) && !self.closing() {
+            self.inner.lock().unwrap().closing = true;
+            let limit = "The limit on the number of steps is reached";
+            notes.push(prompt::LAST_ANSWER.trim().replace("{limit}", limit));
+        }
+        if !notes.is_empty() {
+            let note = prompt::note(&notes.join("\n\n"));
+            self.append(Arc::new(user_message(note)));
+        }
+    }
+
+    fn note(&self, text: String) {
+        self.inner.lock().unwrap().notes.push(text);
+    }
+
+    fn touched(&self, path: &Path) {
+        let beside = self.beside.as_ref();
+        let text = beside.and_then(|beside| beside.lock().unwrap().touched(path));
+        if let Some(text) = text {
+            self.note(text);
+        }
+    }
+
+    fn closing(&self) -> bool {
+        self.inner.lock().unwrap().closing
     }
 }

@@ -3,6 +3,7 @@
 pub mod ask;
 pub mod call_tool;
 mod client;
+pub mod dispatch;
 mod extension;
 pub mod form;
 pub mod task;
@@ -17,8 +18,11 @@ use protocore::ports::CallCx;
 use protocore::ports::contract::ToolContext;
 use serde_json::{Map, Value, json};
 
+use dae_extend::{AgentDefinition, Permission};
+
+use crate::agent::Agent;
+use crate::models::Model;
 use crate::protocol::{Problem, ToolSpec};
-use crate::session::Session;
 use crate::tuning;
 
 pub use client::ClientTool;
@@ -28,11 +32,16 @@ pub use extension::ExtensionTool;
 pub struct Call {
     pub id: String,
     pub input: Map<String, Value>,
-    pub session: Arc<Session>,
-    /// The `Task` call this one is made under.
-    pub parent: Option<String>,
+    /// Who makes it.
+    pub agent: Arc<Agent>,
     pub cx: CallCx,
     pub context: ToolContext,
+    /// What a hook said of it: no question, or one in any case.
+    pub hook: Option<Permission>,
+    /// The input as the model gave it, when a hook put another in its place.
+    pub asked: Option<Map<String, Value>>,
+    /// The permission rules the skills in use bring.
+    pub granted: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -75,8 +84,13 @@ pub trait Hand: Send + Sync {
     fn ceiling(&self) -> usize {
         tuning::RESULT_CHARS
     }
-    fn families(&self) -> Option<&[String]> {
-        None
+    /// Whether it is offered to this model.
+    fn fits(&self, _: &Model) -> bool {
+        true
+    }
+    /// Whether a path in its arguments is a file of the project it works on.
+    fn touches_files(&self) -> bool {
+        false
     }
     /// Dropping the future is the cancellation: a tool gives up what it holds then.
     async fn call(&self, call: Call) -> Outcome;
@@ -90,8 +104,10 @@ pub struct Toolbox {
 }
 
 impl Toolbox {
+    /// Of two tools with one name the first counts: the client's hands come first.
     pub fn new(mut hands: Vec<Arc<dyn Hand>>) -> Self {
         hands.sort_by(|a, b| a.definition().name.cmp(&b.definition().name));
+        hands.dedup_by(|a, b| a.definition().name == b.definition().name);
         Self { hands }
     }
 
@@ -102,12 +118,9 @@ impl Toolbox {
             .collect()
     }
 
-    /// The tools a model of `family` sees.
-    pub fn offered<'a>(&'a self, family: &'a str) -> impl Iterator<Item = &'a Arc<dyn Hand>> {
-        self.hands.iter().filter(move |hand| {
-            hand.families()
-                .is_none_or(|families| families.iter().any(|name| name == family))
-        })
+    /// The tools this model sees.
+    pub fn offered<'a>(&'a self, model: &'a Model) -> impl Iterator<Item = &'a Arc<dyn Hand>> {
+        self.hands.iter().filter(move |hand| hand.fits(model))
     }
 
     pub fn get(&self, name: &str) -> Option<&Arc<dyn Hand>> {
@@ -117,15 +130,48 @@ impl Toolbox {
     }
 
     /// The tools a subagent gets: no helpers of its own, nobody to ask, no plan to show.
-    pub fn for_task(&self, only: Option<&[String]>) -> Self {
+    pub fn for_task(&self, agent: &AgentDefinition) -> Self {
         const MAIN_ONLY: [&str; 3] = [task::NAME, ask::NAME, todo::NAME];
+        // The two ways to the tools outside the list, for an agent that may use some of them.
+        let reaches = agent.tools.as_ref().is_none_or(|tools| {
+            let mut tools = tools.iter();
+            tools.any(|tool| tool == "*" || tool.starts_with("mcp__"))
+        });
         let hands = self.hands.iter().filter(|hand| {
             let name = hand.definition().name.as_str();
-            !MAIN_ONLY.contains(&name)
-                && only.is_none_or(|only| only.iter().any(|allowed| allowed == name))
+            match name {
+                call_tool::NAME | "ToolSearch" => reaches,
+                _ => !MAIN_ONLY.contains(&name) && agent.admits(name),
+            }
         });
         Self::new(hands.cloned().collect())
     }
+}
+
+/// The files a call names: in the arguments of the client's tools, in a patch, and in what the tool
+/// says it changed.
+pub fn files(input: &Map<String, Value>, meta: Option<&Value>) -> Vec<String> {
+    let named = ["file_path", "path", "notebook_path"].iter();
+    let mut files: Vec<String> = named
+        .filter_map(|key| input.get(*key)?.as_str().map(str::to_owned))
+        .collect();
+    let patch = input
+        .get("input")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    files.extend(patch.lines().filter_map(|line| {
+        let (verb, path) = line.strip_prefix("*** ")?.split_once(" File: ")?;
+        ["Add", "Update", "Delete"]
+            .contains(&verb)
+            .then(|| path.trim().to_owned())
+    }));
+    let changed = meta.and_then(|meta| meta["changed_files"].as_array());
+    for path in changed.into_iter().flatten().filter_map(Value::as_str) {
+        if !files.iter().any(|file| file == path) {
+            files.push(path.to_owned());
+        }
+    }
+    files
 }
 
 /// A definition from a JSON schema. The core keeps `properties` and `required` only, so what the

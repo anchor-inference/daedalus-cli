@@ -200,6 +200,17 @@ type judgement struct {
 func (p *Policy) Judge(call Call) Verdict {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return p.open(call).judge()
+}
+
+// Forbids says why a call may not be made in any mode, or nothing.
+func (p *Policy) Forbids(call Call) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.open(call).forbidden()
+}
+
+func (p *Policy) open(call Call) *judgement {
 	j := judgement{Policy: p, call: call, rules: p.rules}
 	for _, text := range call.Granted {
 		if r, ok := Parse(KindAllow, text, ScopeSkill, p.cwd); ok {
@@ -209,20 +220,28 @@ func (p *Policy) Judge(call Call) Verdict {
 	if call.Command != "" {
 		j.reach = reachOf(call.Command, p.cwd, p.home, p.posix, p.env)
 	}
-	return j.judge()
+	return &j
 }
 
-func (j *judgement) judge() Verdict {
+// forbidden is what neither a mode nor the person at the moment can allow.
+func (j *judgement) forbidden() string {
 	for _, f := range j.touched() {
 		if slices.Contains(j.sealed, Real(f)) {
-			return Verdict{Action: Refused, Reason: f + " holds the keys of this program. It is never read or changed."}
+			return f + " holds the keys of this program. It is never read or changed."
 		}
 	}
 	if r := j.named(KindDeny); r != nil {
-		return Verdict{Action: Refused, Reason: fmt.Sprintf("The rule %s of the %s settings forbids this. Do it another way, or tell the person that the rule stands in the way.", r.Text, r.Scope)}
+		return fmt.Sprintf("The rule %s of the %s settings forbids this. Do it another way, or tell the person that the rule stands in the way.", r.Text, r.Scope)
 	}
 	if j.reach.ruin != "" {
-		return Verdict{Action: Refused, Reason: fmt.Sprintf("Deleting %s with everything in it is refused in every mode.", j.reach.ruin)}
+		return fmt.Sprintf("Deleting %s with everything in it is refused in every mode.", j.reach.ruin)
+	}
+	return ""
+}
+
+func (j *judgement) judge() Verdict {
+	if why := j.forbidden(); why != "" {
+		return Verdict{Action: Refused, Reason: why}
 	}
 	if j.mode == Bypass {
 		return Verdict{}

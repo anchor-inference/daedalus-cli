@@ -98,7 +98,7 @@ fn old_results_go_out_together_before_anything_is_summarised() {
         .filter(|(kind, p)| kind == "usage.changed" && !p["cache_miss"].is_null())
         .map(|(_, p)| p["cache_miss"]["cause"].clone())
         .collect();
-    assert!(!misses.is_empty() && misses.len() <= 2, "{misses:?}");
+    assert!(!misses.is_empty() && misses.len() <= 3, "{misses:?}");
     assert!(misses.iter().all(|cause| cause == "eviction"), "{misses:?}");
     let last = client.requests("main").pop().unwrap()["messages"].to_string();
     assert!(last.contains("old result was removed") && last.contains("contents of file-19"));

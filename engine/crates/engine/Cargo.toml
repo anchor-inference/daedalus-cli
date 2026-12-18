@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 protocore = { workspace = true }
 dae-providers = { workspace = true }
+dae-extend = { workspace = true }
 serde = { workspace = true, features = ["rc"] }
 serde_json = { workspace = true }
 tokio = { workspace = true }
@@ -28,3 +29,8 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 [dev-dependencies]
 wiremock = { workspace = true }
 tempfile = { workspace = true }
+
+# The small MCP server of `dae-extend`, under a name of its own: two examples may not share one.
+[[example]]
+name = "engine_mcp_server"
+path = "../extend/examples/mcp_server.rs"
