@@ -72,7 +72,7 @@ func start(t *testing.T, cols, rows int, args ...string) *ptytest.Term {
 		}
 		_ = term.Close()
 	})
-	if err := term.WaitFor("Welcome to Daedalus", 5*time.Second); err != nil {
+	if err := term.WaitFor("Daedalus demo", 5*time.Second); err != nil {
 		t.Fatal(err)
 	}
 	return term
@@ -93,9 +93,9 @@ func TestPtyPromptStreamsAnAnswerInFullscreen(t *testing.T) {
 	_ = term.Write("explain the store")
 	_ = term.Keys("enter")
 	wait(t, term, "one cursor per session")
-	wait(t, term, "Read(internal/store/store.go)")
+	wait(t, term, "read 1 file, searched for 1 pattern")
 	lines := term.Lines()
-	if !strings.HasPrefix(strings.TrimSpace(lines[len(lines)-3]), "╰") {
+	if !strings.HasPrefix(lines[len(lines)-2], "────") || !strings.HasPrefix(lines[len(lines)-3], "❯") {
 		t.Fatalf("the prompt box is not pinned at the bottom:\n%s", term.Screen())
 	}
 }
@@ -104,19 +104,19 @@ func TestPtyPermissionPromptAnsweredWithANumber(t *testing.T) {
 	term := start(t, 100, 40)
 	_ = term.Write("run the tests")
 	_ = term.Keys("enter")
-	wait(t, term, "Do you want to proceed?")
-	wait(t, term, "2. Yes, and don't ask again for npm test *")
+	wait(t, term, "Do you want to go ahead?")
+	wait(t, term, "2. Yes, and don't ask again for: npm test *")
 	_ = term.Write("1")
 	wait(t, term, "All 19 tests pass.")
 }
 
 func TestPtyShiftTabCyclesTheGuardIndicator(t *testing.T) {
 	term := start(t, 100, 30)
-	wait(t, term, "⏵⏵ auto-accept on")
+	wait(t, term, "⏵⏵ auto mode on")
 	_ = term.Keys("shift+tab")
-	wait(t, term, "⏸ plan mode on")
+	wait(t, term, "bypass permissions on")
 	_ = term.Keys("shift+tab")
-	wait(t, term, "⏸ ask before acting")
+	wait(t, term, "⏸ manual mode on")
 }
 
 func TestPtyEscInterruptsAndDoubleCtrlCExits(t *testing.T) {
@@ -127,14 +127,14 @@ func TestPtyEscInterruptsAndDoubleCtrlCExits(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer term.Close()
-	wait(t, term, "Welcome to Daedalus")
+	wait(t, term, "Daedalus demo")
 	_ = term.Write("explain the store")
 	_ = term.Keys("enter")
 	wait(t, term, "esc to interrupt")
 	_ = term.Keys("esc")
 	wait(t, term, "Interrupted · What should Daedalus do instead?")
 	_ = term.Keys("ctrl+c")
-	wait(t, term, "Press Ctrl-C again to exit")
+	wait(t, term, "Press ctrl+c again to exit")
 	_ = term.Keys("ctrl+c")
 	if err := term.Wait(5 * time.Second); err != nil {
 		t.Fatalf("the program did not exit: %v", err)
@@ -148,11 +148,11 @@ func TestPtyResizeKeepsAWholeFrame(t *testing.T) {
 	term := start(t, 120, 40)
 	_ = term.Write("show me long output")
 	_ = term.Keys("enter")
-	wait(t, term, "+34 lines (ctrl+o to expand)")
+	wait(t, term, "All 37 packages pass")
 	_ = term.Resize(70, 22)
 	whole := func(screen string) bool {
 		lines := strings.Split(screen, "\n")
-		return len(lines) == 22 && strings.HasPrefix(strings.TrimSpace(lines[19]), "╰") && strings.Contains(screen, "context left")
+		return len(lines) == 22 && strings.HasPrefix(lines[18], "────") && strings.HasPrefix(lines[20], "────") && strings.Contains(lines[21], "auto mode on")
 	}
 	if err := term.WaitUntil(whole, 5*time.Second, "a whole 70x22 frame"); err != nil {
 		t.Fatalf("%v\n%s", err, term.Screen())
@@ -162,7 +162,7 @@ func TestPtyResizeKeepsAWholeFrame(t *testing.T) {
 func TestPtyPaletteAndTranscriptView(t *testing.T) {
 	term := start(t, 100, 30)
 	_ = term.Write("/")
-	wait(t, term, "/compact [focus]")
+	wait(t, term, "/compact [what to keep]")
 	// No esc before ctrl+u: a terminal sends esc and the next key as one alt-chord when they arrive
 	// together, which a test writing both at once always does.
 	_ = term.Keys("ctrl+u")
@@ -170,10 +170,10 @@ func TestPtyPaletteAndTranscriptView(t *testing.T) {
 	_ = term.Keys("enter")
 	wait(t, term, "All 37 packages pass")
 	_ = term.Keys("ctrl+o")
-	wait(t, term, "Transcript")
+	wait(t, term, "Showing the whole transcript")
 	wait(t, term, "pkg37")
 	_ = term.Write("q")
-	wait(t, term, "(ctrl+o to expand)")
+	wait(t, term, "auto mode on")
 }
 
 func TestPtyReconnectingPausesTheTurn(t *testing.T) {
@@ -193,7 +193,7 @@ func TestPtyInlineModeKeepsTheShellHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer term.Close()
-	wait(t, term, "Welcome to Daedalus")
+	wait(t, term, "Daedalus demo")
 	if term.AltScreen() {
 		t.Fatal("inline mode took the alternate screen")
 	}
@@ -203,7 +203,7 @@ func TestPtyInlineModeKeepsTheShellHistory(t *testing.T) {
 	_ = term.Keys("ctrl+c", "ctrl+c")
 	_ = term.Wait(5 * time.Second)
 	history := strings.Join(term.History(), "\n")
-	for _, want := range []string{"before-30", "Welcome to Daedalus", "one cursor per session"} {
+	for _, want := range []string{"before-30", "Daedalus demo", "one cursor per session"} {
 		if !strings.Contains(history, want) {
 			t.Errorf("the scrollback lost %q:\n%s", want, history)
 		}

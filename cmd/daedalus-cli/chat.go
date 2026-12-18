@@ -1,0 +1,324 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/anchor-inference/daedalus-cli/internal/app"
+	"github.com/anchor-inference/daedalus-cli/internal/config"
+)
+
+// chat is the command line of a conversation.
+type chat struct {
+	globals
+	print, verbose, plain, cont, fork, version, help bool
+	output, input, resume, title                     string
+	timeout                                          time.Duration
+
+	// What follows is for the agent on this machine.
+	model, effort, mode, system, systemFile, settings string
+	bypass, ephemeral                                 bool
+	folders, allow, deny, mcpConfig                   list
+	maxTurns                                          int
+	maxCost                                           float64
+	remote                                            optional
+	scripted                                          bool
+}
+
+// list is a flag that may be given more than once.
+type list []string
+
+func (l *list) String() string { return strings.Join(*l, " ") }
+
+func (l *list) Set(s string) error {
+	*l = append(*l, s)
+	return nil
+}
+
+// pick is the value of --resume when none was given: choose from a list.
+const pick = "?"
+
+// localOnly are the flags a conversation on a server has no use for.
+var localOnly = []string{"effort", "dangerously-skip-permissions", "no-session-persistence", "add-dir", "allowedTools", "allowed-tools", "disallowedTools", "disallowed-tools",
+	"append-system-prompt", "append-system-prompt-file", "settings", "mcp-config", "max-turns", "max-cost-usd", "max-budget-usd", "model", "fork-session", "input-format"}
+
+func (c *chat) register(fs *flag.FlagSet) {
+	c.globals.register(fs)
+	fs.BoolVar(&c.print, "p", false, "")
+	fs.BoolVar(&c.print, "print", false, "")
+	fs.BoolVar(&c.verbose, "verbose", false, "")
+	fs.BoolVar(&c.plain, "plain", false, "")
+	fs.BoolVar(&c.cont, "c", false, "")
+	fs.BoolVar(&c.cont, "continue", false, "")
+	fs.BoolVar(&c.fork, "fork-session", false, "")
+	fs.BoolVar(&c.version, "v", false, "")
+	fs.BoolVar(&c.version, "version", false, "")
+	fs.BoolVar(&c.help, "h", false, "")
+	fs.BoolVar(&c.help, "help", false, "")
+	fs.StringVar(&c.output, "output-format", "text", "")
+	fs.StringVar(&c.input, "input-format", "text", "")
+	fs.StringVar(&c.resume, "r", "", "")
+	fs.StringVar(&c.resume, "resume", "", "")
+	fs.StringVar(&c.title, "n", "", "")
+	fs.StringVar(&c.title, "name", "", "")
+	fs.Var(&c.remote, "remote-control", "")
+	fs.Var(&c.remote, "rc", "")
+	// Not in the help: the scripted agent of the tests, for trying the interface without a model.
+	fs.BoolVar(&c.scripted, "fake-backend", false, "")
+	fs.DurationVar(&c.timeout, "timeout", 0, "")
+	fs.StringVar(&c.model, "model", "", "")
+	fs.StringVar(&c.effort, "effort", "", "")
+	fs.StringVar(&c.mode, "permission-mode", "", "")
+	fs.StringVar(&c.system, "append-system-prompt", "", "")
+	fs.StringVar(&c.systemFile, "append-system-prompt-file", "", "")
+	fs.StringVar(&c.settings, "settings", "", "")
+	fs.Var(&c.mcpConfig, "mcp-config", "")
+	fs.BoolVar(&c.bypass, "dangerously-skip-permissions", false, "")
+	fs.BoolVar(&c.ephemeral, "no-session-persistence", false, "")
+	fs.Var(&c.folders, "add-dir", "")
+	fs.Var(&c.allow, "allowedTools", "")
+	fs.Var(&c.allow, "allowed-tools", "")
+	fs.Var(&c.deny, "disallowedTools", "")
+	fs.Var(&c.deny, "disallowed-tools", "")
+	fs.IntVar(&c.maxTurns, "max-turns", 0, "")
+	fs.Float64Var(&c.maxCost, "max-cost-usd", 0, "")
+	fs.Float64Var(&c.maxCost, "max-budget-usd", 0, "")
+}
+
+// resumeValue lets --resume stand without a value, which the flag package does not know.
+func resumeValue(args []string) []string {
+	out := make([]string, 0, len(args))
+	for i, a := range args {
+		if a == "--" {
+			return append(out, args[i:]...)
+		}
+		if (a == "-r" || a == "--resume" || a == "-resume") && (i+1 == len(args) || strings.HasPrefix(args[i+1], "-")) {
+			a += "=" + pick
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// ruleList splits what --allowedTools takes, `Bash(git *) Edit,Read`, at the commas and spaces
+// outside the parentheses.
+func ruleList(values []string) []string {
+	var out []string
+	for _, v := range values {
+		depth, from := 0, 0
+		add := func(to int) {
+			if s := strings.TrimSpace(v[from:to]); s != "" {
+				out = append(out, s)
+			}
+		}
+		for i, r := range v {
+			switch {
+			case r == '(':
+				depth++
+			case r == ')' && depth > 0:
+				depth--
+			case depth == 0 && (r == ',' || r == ' '):
+				add(i)
+				from = i + 1
+			}
+		}
+		add(len(v))
+	}
+	return out
+}
+
+func cmdMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet(name(), flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var c chat
+	c.register(fs)
+	wrong := func(err error) int {
+		fmt.Fprintf(stderr, "%s: %v\n", name(), err)
+		return app.ExitUsage
+	}
+	if err := fs.Parse(permute(fs, resumeValue(args))); err != nil {
+		_ = wrong(err)
+		fmt.Fprintf(stderr, "`%s --help` lists the flags\n", name())
+		return app.ExitUsage
+	}
+	if c.help {
+		usage(stdout)
+		return 0
+	}
+	if c.version {
+		fmt.Fprintf(stdout, "dae %s\n", version)
+		return 0
+	}
+	format, err := app.ParseFormat(c.output)
+	if err != nil {
+		return wrong(err)
+	}
+	prompt := strings.Join(fs.Args(), " ")
+	if fs.NArg() == 1 && !strings.ContainsAny(prompt, " \n") && len(args) == 1 && looksLikeCommand(prompt) {
+		return wrong(fmt.Errorf("there is no command %q. To send it as a prompt: %s -- %s", prompt, name(), prompt))
+	}
+	messages := false
+	switch c.input {
+	case "text":
+	case "stream-json":
+		if messages = true; !c.print || format != app.FormatStreamJSON {
+			return wrong(errors.New("--input-format stream-json goes with -p and --output-format stream-json"))
+		}
+		if prompt != "" {
+			return wrong(errors.New("with --input-format stream-json the prompts come on stdin, not as an argument"))
+		}
+	default:
+		return wrong(fmt.Errorf("--input-format %q: want text or stream-json", c.input))
+	}
+	if c.print && !messages && !isTerminal(stdin) {
+		// Piped input is the prompt, or context for it, as `cat log | dae -p "why?"`.
+		wait := time.Duration(0)
+		if strings.TrimSpace(prompt) != "" {
+			wait = stdinWait
+		}
+		piped, heard := readPiped(stdin, wait)
+		if !heard {
+			fmt.Fprintf(stderr, "%s: nothing came on stdin in %s, going on without it (close it with < /dev/null)\n", name(), wait)
+		}
+		if text := strings.TrimSpace(piped); text != "" {
+			if prompt == "" {
+				prompt = text
+			} else {
+				prompt = prompt + "\n\n" + text
+			}
+		}
+	}
+	if c.print && !messages && strings.TrimSpace(prompt) == "" {
+		return wrong(errors.New("-p needs a prompt, as an argument or on stdin"))
+	}
+	if c.resume == pick && c.print {
+		return wrong(errors.New("-p with --resume needs the session's id or title"))
+	}
+
+	ctx, cancel := signalContext()
+	defer cancel()
+	if c.print && c.timeout > 0 {
+		var cancelTimeout context.CancelFunc
+		ctx, cancelTimeout = context.WithTimeout(ctx, c.timeout)
+		defer cancelTimeout()
+	}
+
+	if c.scripted {
+		request := startRequest(c.resume, c.cont, prompt)
+		if err := runFake(ctx, c.globals, request, c.remote.value); err != nil {
+			return fail(stderr, err)
+		}
+		return 0
+	}
+
+	server, err := usesServer(c.globals)
+	if err != nil {
+		return wrong(err)
+	}
+	var s *session
+	if server {
+		var local []string
+		fs.Visit(func(f *flag.Flag) {
+			for _, n := range localOnly {
+				if n == f.Name {
+					local = append(local, "--"+n)
+				}
+			}
+		})
+		if len(local) > 0 {
+			return wrong(fmt.Errorf("%s is for the agent on this machine, and this conversation is on a server", strings.Join(local, ", ")))
+		}
+		if c.mode != "" && c.guard == "" {
+			c.guard = c.mode
+		}
+		s, err = openServer(ctx, &c, stdin, stdout, stderr)
+	} else {
+		s, err = openLocal(ctx, &c, terminal{in: stdin, out: stdout, err: stderr, ctx: ctx})
+	}
+	if err != nil {
+		if errors.Is(err, errLeft) {
+			return 0
+		}
+		return fail(stderr, err)
+	}
+	defer s.Close()
+
+	request := startRequest(c.resume, c.cont, "")
+	request.Fork = c.fork
+	if c.resume != "" && !server {
+		if request.Resume, err = s.find(ctx, c.resume, stdin, stdout); err != nil {
+			return fail(stderr, err)
+		}
+	}
+	if c.print {
+		h := &app.Headless{Backend: s.Backend, Format: format, Stdout: stdout, Stderr: stderr, Verbose: c.verbose, Request: request}
+		if messages {
+			return h.RunStream(ctx, stdin)
+		}
+		return h.Run(ctx, prompt)
+	}
+	request.Prompt = prompt
+	s.remote, s.globals = c.remote.value, c.globals
+	if err := s.show(ctx, request, c.plain || !isTerminal(stdin) || !isTerminalWriter(stdout), stdin, stdout); err != nil {
+		return fail(stderr, err)
+	}
+	return 0
+}
+
+// looksLikeCommand catches a command mistyped, which would otherwise be sent to a model as a prompt.
+func looksLikeCommand(word string) bool {
+	for _, c := range commandNames {
+		if word != c && len(word) > 3 && (strings.HasPrefix(c, word) || word == c+"s" || word+"s" == c) {
+			return true
+		}
+	}
+	return false
+}
+
+// usesServer says where a conversation runs. It is this machine unless something names a server:
+// a flag, the environment, or `start: "server"` in the configuration.
+func usesServer(g globals) (bool, error) {
+	if g.server != "" || g.token != "" || os.Getenv(config.EnvServer) != "" {
+		return true, nil
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return false, err
+	}
+	if g.profile != "" || os.Getenv(config.EnvProfile) != "" {
+		return true, nil
+	}
+	return cfg.Start == "server", nil
+}
+
+// stdinWait is how long -p waits for the first byte of piped input when it already has a prompt.
+const stdinWait = 3 * time.Second
+
+// readPiped reads what is piped in, to its end. With a wait, input that has not begun by then is given
+// up and heard is false: a program that starts this one often leaves it a pipe or a socket nobody will
+// write to or close, and waiting for its end would hang the run for good. Input that has begun is
+// always read whole. The abandoned read ends with the process.
+func readPiped(stdin io.Reader, wait time.Duration) (text string, heard bool) {
+	in := bufio.NewReader(io.LimitReader(stdin, 4<<20))
+	if wait > 0 {
+		begun := make(chan struct{})
+		go func() {
+			_, _ = in.Peek(1)
+			close(begun)
+		}()
+		select {
+		case <-begun:
+		case <-time.After(wait):
+			return "", false
+		}
+	}
+	all, _ := io.ReadAll(in)
+	return string(all), true
+}

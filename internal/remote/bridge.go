@@ -145,8 +145,17 @@ func Wrap(inner tui.Backend, opt Options) Controller {
 	if !ok {
 		return b
 	}
-	return full{Bridge: b, ContextSource: all, SideAsker: all, JobKeeper: all, MCPKeeper: all, AgentLister: all, HookLister: all,
+	f := full{Bridge: b, ContextSource: all, SideAsker: all, JobKeeper: all, MCPKeeper: all, AgentLister: all, HookLister: all,
 		MemoryLister: all, RuleKeeper: all, GuardLister: all, sessions: sessions{all, b}, plans: plans{all, b}}
+	if keeper, ok := inner.(tui.ProviderKeeper); ok {
+		// An agent that keeps the person's own keys. Without this /login would offer to pair with a server
+		// that this session does not run on.
+		return struct {
+			full
+			tui.ProviderKeeper
+		}{f, keeper}
+	}
+	return f
 }
 
 // Events is the wrapped backend's stream with the bridge's own events in it.

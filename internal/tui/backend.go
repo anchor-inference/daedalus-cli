@@ -223,6 +223,9 @@ type PermissionRequest struct {
 	Text string
 	// Description is the agent's own words for what the call does, shown above it.
 	Description string
+	// Reason is why this one is asked about when its like usually is not: "reads files outside the
+	// working folder: ~/notes.txt". Empty when every such call asks.
+	Reason string
 	// Similar describes what "don't ask again" would cover, e.g. "npm test *"; empty hides the choice.
 	Similar string
 	// Elevated marks a request about the machine itself, drawn with the warning accent.
@@ -426,6 +429,8 @@ type FileChange struct {
 	Path   string
 	Before string
 	After  string
+	// Line is where Before and After begin in the file, when they are only a part of it.
+	Line int
 }
 
 // Event is anything the backend reports. The concrete types below are the whole set; the interface

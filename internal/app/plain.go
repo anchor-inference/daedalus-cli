@@ -9,7 +9,6 @@ import (
 	"os/signal"
 	"strings"
 
-	"github.com/anchor-inference/daedalus-cli/internal/guard"
 	"github.com/anchor-inference/daedalus-cli/internal/tui"
 )
 
@@ -17,9 +16,11 @@ import (
 // line. It is what `--plain` runs, and what a terminal without cursor control (a pipe, a dumb
 // terminal, an editor's shell) gets, since the full interface needs both.
 type Plain struct {
-	Backend *Backend
-	In      io.Reader
-	Out     io.Writer
+	Backend tui.Backend
+	// Cwd is shown when the session does not say where it works.
+	Cwd string
+	In  io.Reader
+	Out io.Writer
 }
 
 // Run shows the session until /exit, end of input or a second Ctrl+C.
@@ -31,9 +32,9 @@ func (p *Plain) Run(ctx context.Context, req tui.StartRequest) error {
 	}
 	where := snap.Info.Cwd
 	if where == "" {
-		where = b.opt.Cwd
+		where = p.Cwd
 	}
-	fmt.Fprintf(p.Out, "✻ Daedalus · %s · %s\n  session %s · guard %s · /help for commands\n\n", snap.Info.Title, where, snap.Info.ID, b.guardName())
+	fmt.Fprintf(p.Out, "✻ Daedalus · %s · %s\n  session %s · guard %s · /help for commands\n\n", orNew(snap.Info.Title), where, snap.Info.ID, guardName(b))
 	for _, e := range lastTurns(snap.History, 6) {
 		p.draw(e)
 	}
@@ -53,7 +54,10 @@ func (p *Plain) Run(ctx context.Context, req tui.StartRequest) error {
 
 	running := snap.Running
 	var asking string
+	var plan string
+	ended := false
 	var question *tui.Question
+	waiting := func() bool { return asking != "" || question != nil || plan != "" }
 	for _, e := range snap.Pending {
 		p.draw(e)
 		if pr, ok := e.(tui.PermissionRequested); ok {
@@ -63,7 +67,7 @@ func (p *Plain) Run(ctx context.Context, req tui.StartRequest) error {
 			question = &q.Question
 		}
 	}
-	p.prompt(running, asking != "" || question != nil)
+	p.prompt(running, waiting())
 	for {
 		select {
 		case <-ctx.Done():
@@ -85,6 +89,9 @@ func (p *Plain) Run(ctx context.Context, req tui.StartRequest) error {
 			case tui.TurnEnded:
 				running = false
 				p.draw(e)
+				if ended {
+					return nil
+				}
 				p.prompt(running, false)
 				continue
 			case tui.PermissionRequested:
@@ -96,18 +103,30 @@ func (p *Plain) Run(ctx context.Context, req tui.StartRequest) error {
 			case tui.QuestionAsked:
 				q := e.Question
 				question = &q
+			case tui.PlanProposed:
+				plan = e.Plan.ID
+			case tui.PlanResolved:
+				plan = ""
 			case tui.QuestionResolved:
 				if question != nil && question.ID == e.ID {
 					question = nil
 				}
 			}
 			p.draw(ev)
-			if asking != "" || question != nil {
+			if waiting() {
+				if ended {
+					return nil
+				}
 				p.prompt(running, true)
 			}
 		case line, ok := <-lines:
 			if !ok {
-				return nil
+				// The end of the input does not stop the turn it asked for.
+				if !running || waiting() {
+					return nil
+				}
+				ended, lines = true, nil
+				continue
 			}
 			line = strings.TrimSpace(line)
 			switch {
@@ -126,6 +145,20 @@ func (p *Plain) Run(ctx context.Context, req tui.StartRequest) error {
 				id := asking
 				asking = ""
 				if err := b.Decide(ctx, id, d); err != nil {
+					fmt.Fprintln(p.Out, "  ⎿ "+err.Error())
+				}
+			case plan != "":
+				d := tui.PlanDecision{}
+				switch l := strings.ToLower(line); l {
+				case "y", "yes", "1":
+					d.Approved, d.Guard = true, tui.GuardAuto
+				case "n", "no", "":
+				default:
+					d.Feedback = line
+				}
+				id := plan
+				plan = ""
+				if err := b.(tui.PlanReviewer).DecidePlan(ctx, id, d); err != nil {
 					fmt.Fprintln(p.Out, "  ⎿ "+err.Error())
 				}
 			case question != nil:
@@ -156,7 +189,7 @@ func (p *Plain) Run(ctx context.Context, req tui.StartRequest) error {
 				}
 				running = true
 			}
-			p.prompt(running, asking != "" || question != nil)
+			p.prompt(running, waiting())
 		}
 	}
 }
@@ -188,19 +221,22 @@ func (p *Plain) command(ctx context.Context, line string) bool {
 	case "exit", "quit":
 		return true
 	case "help":
-		fmt.Fprintln(p.Out, "  /guard [ask|auto|plan]  the local guard\n  /status                 where this terminal is connected\n  /stop                   interrupt the turn\n  /compact [focus]        summarise the history\n  /model <preset>         switch the model\n  /exit                   leave (the session stays on the server)\n  !<command>              run a command here and show its output\n  any other /command is the server's")
+		fmt.Fprintln(p.Out, "  /guard [ask|auto|plan]  what runs without asking (here also: accept-edits)\n  /status                 what this terminal works with\n  /stop                   interrupt the turn\n  /compact [focus]        summarise the history\n  /model <preset>         switch the model\n  /exit                   leave (the session is kept)\n  !<command>              run a command here and show its output\n  any other /command is a custom command or a skill")
 	case "guard":
 		if arg == "" {
-			fmt.Fprintln(p.Out, "  guard: "+b.guardName())
+			fmt.Fprintln(p.Out, "  guard: "+guardName(b))
 			return false
 		}
-		level, err := guard.ParseLevel(arg)
-		if err != nil {
+		level, ok := guards[strings.ToLower(arg)]
+		if !ok {
+			fmt.Fprintf(p.Out, "  there is no guard %q\n", arg)
+			return false
+		}
+		if err := b.SetGuard(ctx, level); err != nil {
 			fmt.Fprintln(p.Out, "  "+err.Error())
 			return false
 		}
-		_ = b.SetGuard(ctx, TUIGuard(level))
-		fmt.Fprintln(p.Out, "  guard: "+level.String())
+		fmt.Fprintln(p.Out, "  guard: "+guardName(b))
 	case "status":
 		st, _ := b.Status(ctx)
 		for _, item := range st.Items {
@@ -222,6 +258,23 @@ func (p *Plain) command(ctx context.Context, line string) bool {
 		}
 	}
 	return false
+}
+
+var guards = map[string]tui.Guard{"ask": tui.GuardAsk, "auto": tui.GuardAuto, "plan": tui.GuardPlan, "accept-edits": tui.GuardEdits, "edits": tui.GuardEdits}
+
+// guardName is the guard in force, from a backend that can say.
+func guardName(b tui.Backend) string {
+	if g, ok := b.(interface{ GuardName() string }); ok {
+		return g.GuardName()
+	}
+	return "auto"
+}
+
+func orNew(title string) string {
+	if title == "" {
+		return "new session"
+	}
+	return title
 }
 
 // draw prints one event as a line or a piece of one.
@@ -246,9 +299,16 @@ func (p *Plain) draw(ev tui.Event) {
 		r := e.Request
 		who := "The server's policy asks"
 		if r.Source == tui.SourceLocal {
-			who = "Your guard asks"
+			who = "May it"
 		}
-		fmt.Fprintf(w, "\n%s: %s %s\n  y = yes", who, r.Tool, r.Text)
+		fmt.Fprintf(w, "\n%s: %s %s\n", who, r.Tool, r.Text)
+		if r.Reason != "" {
+			fmt.Fprintf(w, "  it %s\n", r.Reason)
+		}
+		if r.Change != nil {
+			fmt.Fprint(w, changed(*r.Change))
+		}
+		fmt.Fprint(w, "  y = yes")
 		if r.Similar != "" {
 			fmt.Fprintf(w, " · a = yes, and don't ask again for %s", r.Similar)
 		}
@@ -260,6 +320,14 @@ func (p *Plain) draw(ev tui.Event) {
 				fmt.Fprintf(w, "  %d. %s\n", i+1, o.Label)
 			}
 		}
+	case tui.PlanProposed:
+		fmt.Fprintf(w, "\nThe plan:\n\n%s\n\n  y = approve and start · n = close it · or type what to change\n", e.Plan.Text)
+	case tui.FileChanged:
+		fmt.Fprint(w, changed(e.Change))
+	case tui.MessageDiscarded:
+		fmt.Fprintln(w, "  ⎿ (the reply was cut off and is asked for again)")
+	case tui.RetryScheduled:
+		fmt.Fprintf(w, "  ⎿ %s; trying again in %s (%d of %d)\n", e.Message, e.In.Round(1e8), e.Attempt, e.Max)
 	case tui.Notice:
 		fmt.Fprintf(w, "  ⎿ %s\n", e.Text)
 	case tui.ConnectionChanged:
@@ -278,12 +346,43 @@ func (p *Plain) draw(ev tui.Event) {
 		switch e.Outcome {
 		case tui.TurnFailed:
 			fmt.Fprintf(w, "  ⎿ the turn failed: %s\n", e.Err)
+		case tui.TurnLimited:
+			fmt.Fprintln(w, "  ⎿ the turn reached its limit")
 		case tui.TurnInterrupted:
 			fmt.Fprintln(w, "  ⎿ interrupted")
 		}
 	case tui.HistoryReset:
 		fmt.Fprintln(w, "  ⎿ (the conversation was read again)")
 	}
+}
+
+// changed is a change to a file as the lines that went and came, the middle of a long one left out.
+func changed(c tui.FileChange) string {
+	before, after := strings.Split(strings.TrimSuffix(c.Before, "\n"), "\n"), strings.Split(strings.TrimSuffix(c.After, "\n"), "\n")
+	for len(before) > 0 && len(after) > 0 && before[0] == after[0] {
+		before, after = before[1:], after[1:]
+	}
+	for len(before) > 0 && len(after) > 0 && before[len(before)-1] == after[len(after)-1] {
+		before, after = before[:len(before)-1], after[:len(after)-1]
+	}
+	var out strings.Builder
+	fmt.Fprintf(&out, "  %s\n", c.Path)
+	side := func(mark string, lines []string) {
+		const most = 20
+		if len(lines) == 1 && lines[0] == "" {
+			return
+		}
+		for i, line := range lines {
+			if i == most {
+				fmt.Fprintf(&out, "  %s … %d more lines\n", mark, len(lines)-most)
+				break
+			}
+			fmt.Fprintf(&out, "  %s %s\n", mark, line)
+		}
+	}
+	side("-", before)
+	side("+", after)
+	return out.String()
 }
 
 // lastTurns is the tail of a history from its last few prompts, enough to see where things stand.

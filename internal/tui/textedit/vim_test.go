@@ -178,3 +178,80 @@ func TestVimResetReturnsToInsert(t *testing.T) {
 		t.Fatal("vim did not turn off")
 	}
 }
+
+func TestVimTextObjectsVisualAndDot(t *testing.T) {
+	for _, c := range []struct {
+		name, text string
+		cur        int
+		keys       []string
+		want       string
+		at         int
+	}{
+		{"diw", "one two three", 5, []string{"d", "i", "w"}, "one  three", 4},
+		{"daw takes the blank after", "one two three", 5, []string{"d", "a", "w"}, "one three", 4},
+		{"ci quotes", `say "old text" now`, 7, []string{"c", "i", `"`, "new", "<esc>"}, `say "new" now`, 7},
+		{"da parens", "call(a, (b), c) end", 6, []string{"d", "a", "("}, "call end", 4},
+		{"di braces from inside a nest", "{a {b} c}", 1, []string{"d", "i", "{"}, "{}", 1},
+		{"dt", "key=value", 0, []string{"d", "t", "="}, "=value", 0},
+		{"f and ;", "a.b.c", 0, []string{"f", ".", ";", "x"}, "a.bc", 3},
+		{"visual delete", "abcdef", 1, []string{"v", "l", "l", "d"}, "aef", 1},
+		{"visual line delete", "a\nb\nc", 2, []string{"V", "d"}, "a\nc", 2},
+		{"visual object change", "say (old) now", 6, []string{"v", "i", "(", "c", "new", "<esc>"}, "say (new) now", 7},
+		{"visual upper case", "abc", 0, []string{"v", "l", "U"}, "ABc", 0},
+		{"dot repeats a change with its typing", "foo foo foo", 0, []string{"c", "w", "bar", "<esc>", "w", ".", "w", "."}, "bar bar bar", 10},
+		{"dot repeats dd", "a\nb\nc", 0, []string{"d", "d", "."}, "c", 0},
+		{"join", "a\n  b\nc", 0, []string{"J", "."}, "a b c", 3},
+		{"percent", "f(a[1])", 1, []string{"d", "%"}, "f", 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := normal(c.text, c.cur)
+			do(e, c.keys...)
+			check(t, e, c.want, c.at)
+		})
+	}
+}
+
+func TestVimUndoTakesADotBackInOneStep(t *testing.T) {
+	e := normal("foo foo", 0)
+	do(e, "c", "w", "bar", "<esc>", "w", ".", "u")
+	check(t, e, "bar foo", 4)
+}
+
+func TestVimTwoLettersLeaveInsertMode(t *testing.T) {
+	e := New()
+	e.SetVim(true)
+	e.SetVimEscape("jj")
+	do(e, "hi", "j", "j")
+	if e.VimMode() != "NORMAL" || e.Value() != "hi" {
+		t.Fatalf("%s with %q", e.VimMode(), e.Value())
+	}
+}
+
+func TestShiftArrowsSelectAndTypingReplaces(t *testing.T) {
+	e := New()
+	do(e, "hello world", "<ctrl+shift+left>")
+	if e.Selected() != "world" {
+		t.Fatalf("selected %q", e.Selected())
+	}
+	do(e, "there")
+	check(t, e, "hello there", 11)
+	do(e, "<shift+left>", "<shift+left>", "<backspace>")
+	check(t, e, "hello the", 9)
+	do(e, "<shift+left>", "<left>")
+	if e.Selected() != "" || e.Cursor() != 8 {
+		t.Fatalf("left kept %q at %d", e.Selected(), e.Cursor())
+	}
+}
+
+func TestADeletedPlaceholderComesBackWithYank(t *testing.T) {
+	e := New()
+	e.Paste("a\nb\nc\nd")
+	do(e, "<backspace>")
+	if !e.Empty() || e.Removed() == "" {
+		t.Fatalf("backspace left %q", e.Value())
+	}
+	do(e, "<ctrl+y>")
+	if e.Expanded() != "a\nb\nc\nd" {
+		t.Fatalf("yank gave %q", e.Expanded())
+	}
+}

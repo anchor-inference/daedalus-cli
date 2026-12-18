@@ -84,9 +84,11 @@ var remoteBuiltin = Command{Name: "remote-control", Description: "Show this sess
 func (m *Model) remoteCommand(args string) tea.Cmd {
 	control, ok := m.backend.(RemoteController)
 	if !ok {
-		m.dialog = &panel{title: "Remote control", lines: []string{
-			m.theme.Fg(m.theme.Palette.Text).Render("This conversation runs on your Daedalus server, so it is in the app already."),
-			m.theme.Dim().Render(strings.TrimRight(m.session.Server, "/") + "/app/agents/" + m.session.ID),
+		m.dialog = &panel{title: "Remote control", lines: func(m *Model) []string {
+			return []string{
+				m.theme.Fg(m.theme.Palette.Text).Render("This conversation runs on your Daedalus server, so it is in the app already."),
+				m.theme.Dim().Render(strings.TrimRight(m.session.Server, "/") + "/app/agents/" + m.session.ID),
+			}
 		}}
 		return nil
 	}
@@ -203,10 +205,10 @@ type remoteDialog struct {
 func (d *remoteDialog) view(m *Model) []string {
 	t := m.theme
 	text, dim := t.Fg(t.Palette.Text), t.Dim()
-	body := []string{t.Fg(t.Palette.Permission).Bold(true).Render("Remote control"), ""}
+	var body []string
 	status := d.control.Remote()
 	waiting := func(what string) string {
-		return t.Fg(t.Palette.Accent).Render(t.Glyphs.SpinnerFrame(m.frame)) + dim.Render(" "+what+t.Glyphs.Ellipsis)
+		return m.spin() + dim.Render(" "+what+t.Glyphs.Ellipsis)
 	}
 	foot := "esc to close"
 	switch {
@@ -216,13 +218,14 @@ func (d *remoteDialog) view(m *Model) []string {
 		body = append(body, text.Render("Show this session in your Daedalus app and answer it from there."),
 			dim.Render("The agent, its tools and your model keys stay on this machine."), "",
 			text.Render("Address of your Daedalus:"))
-		rows, _, _ := d.address.Render(max(m.width-8, 10))
-		for _, row := range rows {
-			body = append(body, t.Fg(t.Palette.Permission).Render(t.Glyphs.Prompt)+" "+row)
+		for i, row := range m.typed(d.address, max(m.width-8, 10), "http://<host>:<port>, as you open it in the browser") {
+			lead := "  "
+			if i == 0 {
+				lead = t.Fg(t.Palette.Suggestion).Render(t.Glyphs.Prompt) + " "
+			}
+			body = append(body, lead+row)
 		}
-		if d.address.Empty() {
-			body = append(body, t.Faint().Render("  http://<host>:<port>, as you open it in the browser"))
-		} else if len(d.servers) > 0 && d.servers[0].Local && d.address.Value() == d.servers[0].Address {
+		if !d.address.Empty() && len(d.servers) > 0 && d.servers[0].Local && d.address.Value() == d.servers[0].Address {
 			body = append(body, dim.Render("  found on this machine"))
 		}
 		if d.err != "" {
@@ -248,7 +251,7 @@ func (d *remoteDialog) view(m *Model) []string {
 		body = append(body, m.linkWithCode(status.URL, len(body)+7)...)
 		body = append(body, "")
 		for i, label := range []string{"Close", "Disconnect"} {
-			body = append(body, m.option(i+1, label, i == d.cursor))
+			body = append(body, m.option(i+1, label, i == d.cursor)...)
 		}
 		foot = "enter to choose · esc to close"
 	case status.State == RemoteStopped:
@@ -264,14 +267,14 @@ func (d *remoteDialog) view(m *Model) []string {
 		}
 		foot = "esc to close, and it goes on trying · d to cancel"
 	}
-	return m.boxed(t.Palette.Permission, append(body, "", dim.Render(foot)))
+	return m.framed("Remote control", nil, 0, body, foot)
 }
 
 // linkWithCode is an address and, where another device can open it and the screen has the room, its QR
 // code. others is how many lines stand around it.
 func (m *Model) linkWithCode(address string, others int) []string {
 	t := m.theme
-	link := t.Fg(t.Palette.Permission).Underline(true).Render(address)
+	link := t.Fg(t.Palette.Suggestion).Underline(true).Render(address)
 	if loopback(address) {
 		return []string{link, t.Dim().Render("This address opens on this machine only. For a phone, set up remote access in Daedalus.")}
 	}
@@ -295,7 +298,7 @@ func loopback(address string) bool {
 func (d *remoteDialog) key(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 	key := msg.String()
 	if key == "esc" {
-		m.dialog = nil
+		m.closeDialog()
 		return nil
 	}
 	if d.asking {
@@ -313,12 +316,12 @@ func (d *remoteDialog) key(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 		case "up", "down", "tab":
 			d.cursor = 1 - d.cursor
 		case "1":
-			m.dialog = nil
+			m.closeDialog()
 		case "2", "d":
-			m.dialog = nil
+			m.closeDialog()
 			return m.disconnectRemote(d.control)
 		case "enter":
-			m.dialog = nil
+			m.closeDialog()
 			if d.cursor == 1 {
 				return m.disconnectRemote(d.control)
 			}
@@ -328,7 +331,7 @@ func (d *remoteDialog) key(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 			return m.remoteCommand(d.name)
 		}
 	case key == "d":
-		m.dialog = nil
+		m.closeDialog()
 		return m.disconnectRemote(d.control)
 	}
 	return nil
@@ -346,7 +349,7 @@ func (d *remoteDialog) connect(m *Model, server string) tea.Cmd {
 }
 
 func (d *remoteDialog) cancel(m *Model) tea.Cmd {
-	m.dialog = nil
+	m.closeDialog()
 	return nil
 }
 

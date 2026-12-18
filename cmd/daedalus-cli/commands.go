@@ -32,12 +32,37 @@ func newFlags(cmd string) (*flag.FlagSet, *globals) {
 
 func fail(stderr io.Writer, err error) int {
 	fmt.Fprintf(stderr, "%s: %v\n", name(), err)
+	var usage usageError
+	if errors.As(err, &usage) {
+		return app.ExitUsage
+	}
 	return app.ExitCodeFor(err)
 }
 
-// cmdLogin pairs this machine: a code and a QR code to approve in the app or in Telegram, then the
+// cmdLogin gives this machine something to talk to: a provider of models for the agent here, or,
+// with a server's address, a pairing with that server.
+func cmdLogin(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	fs, g := newFlags("login")
+	fs.String("name", "", "")
+	if err := fs.Parse(permute(fs, args)); err != nil {
+		return fail(stderr, usageError{fmt.Errorf("login: %w", err)})
+	}
+	server, err := usesServer(*g)
+	if err != nil {
+		return fail(stderr, err)
+	}
+	// An address has a dot, a port or a scheme; the name of a provider has none of them.
+	if server || strings.ContainsAny(fs.Arg(0), ".:/") {
+		return cmdPair(args, stdout, stderr)
+	}
+	ctx, cancel := signalContext()
+	defer cancel()
+	return localLogin(ctx, fs.Arg(0), stdin, stdout, stderr)
+}
+
+// cmdPair pairs this machine: a code and a QR code to approve in the app or in Telegram, then the
 // token into the keychain.
-func cmdLogin(args []string, stdout, stderr io.Writer) int {
+func cmdPair(args []string, stdout, stderr io.Writer) int {
 	fs, g := newFlags("login")
 	deviceName := fs.String("name", "", "what to call this machine (default: its host name)")
 	if err := fs.Parse(permute(fs, args)); err != nil {
@@ -104,6 +129,13 @@ func cmdLogout(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s logout: %v\n", name(), err)
 		return app.ExitUsage
 	}
+	if server, err := usesServer(*g); err != nil {
+		return fail(stderr, err)
+	} else if !server {
+		ctx, cancel := signalContext()
+		defer cancel()
+		return localLogout(ctx, fs.Arg(0), stdout, stderr)
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		return fail(stderr, err)
@@ -149,6 +181,13 @@ func cmdStatus(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s status: %v\n", name(), err)
 		return app.ExitUsage
 	}
+	if server, err := usesServer(*g); err != nil {
+		return fail(stderr, err)
+	} else if !server {
+		ctx, cancel := signalContext()
+		defer cancel()
+		return localStatus(ctx, stdout, stderr)
+	}
 	e, err := setup(*g, false)
 	if err != nil {
 		return fail(stderr, err)
@@ -190,9 +229,17 @@ func cmdSessions(args []string, stdout, stderr io.Writer) int {
 	fs, g := newFlags("sessions")
 	limit := fs.Int("n", 20, "how many")
 	here := fs.Bool("here", false, "only this folder's")
+	all := fs.Bool("all", false, "those of every folder")
 	if err := fs.Parse(permute(fs, args)); err != nil {
 		fmt.Fprintf(stderr, "%s sessions: %v\n", name(), err)
 		return app.ExitUsage
+	}
+	if server, err := usesServer(*g); err != nil {
+		return fail(stderr, err)
+	} else if !server {
+		ctx, cancel := signalContext()
+		defer cancel()
+		return localSessions(ctx, *limit, *all, stdout, stderr)
 	}
 	e, err := setup(*g, true)
 	if err != nil {
@@ -257,6 +304,18 @@ func cmdResume(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s resume: %v\n", name(), err)
 		return app.ExitUsage
 	}
+	if server, err := usesServer(*g); err != nil {
+		return fail(stderr, err)
+	} else if !server {
+		again := []string{"--resume"}
+		if fs.Arg(0) != "" {
+			again[0] += "=" + fs.Arg(0)
+		}
+		if *plain {
+			again = append(again, "--plain")
+		}
+		return cmdMain(again, stdin, stdout, stderr)
+	}
 	e, err := setup(*g, true)
 	if err != nil {
 		return fail(stderr, err)
@@ -285,12 +344,12 @@ func cmdResume(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		id = rows[n-1].ID
 	}
-	b, _, err := e.backend(ctx, true)
+	s, err := e.open(ctx, true)
 	if err != nil {
 		return fail(stderr, err)
 	}
-	defer b.Close()
-	if err := runScreen(ctx, b, e, startRequest(id, false, ""), nil, *plain || !isTerminal(stdin), stdin, stdout); err != nil {
+	defer s.Close()
+	if err := s.show(ctx, startRequest(id, false, ""), *plain || !isTerminal(stdin), stdin, stdout); err != nil {
 		return fail(stderr, err)
 	}
 	return 0
@@ -302,6 +361,13 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(permute(fs, args)); err != nil {
 		fmt.Fprintf(stderr, "%s doctor: %v\n", name(), err)
 		return app.ExitUsage
+	}
+	if server, err := usesServer(*g); err != nil {
+		return fail(stderr, err)
+	} else if !server {
+		ctx, cancel := signalContext()
+		defer cancel()
+		return localDoctor(ctx, stdout)
 	}
 	failed := false
 	check := func(label string, err error, ok string) {

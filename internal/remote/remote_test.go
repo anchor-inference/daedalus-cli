@@ -194,7 +194,7 @@ func TestAnswersFromTheApp(t *testing.T) {
 		t.Error("the second answer, from the terminal, was taken")
 	}
 	r.app.until("the agent going on with the word", func() bool {
-		return strings.Contains(r.app.last(), "ended") && slices.Contains(r.app.lines, "text: Understood — use the other suite")
+		return strings.Contains(r.app.last(), "ended") && slices.Contains(r.app.lines, "text: Understood: use the other suite")
 	})
 	r.app.until("who denied it", func() bool { return slices.Equal(r.app.state.Answered, []answered{{id, "deny", "app"}}) })
 
@@ -238,7 +238,7 @@ func TestTheAppQueuesTakesBackStopsAndSwitches(t *testing.T) {
 	if got := r.app.ask("mirror.interrupt", map[string]any{}); got.Error != nil {
 		t.Errorf("stopping nothing is an error: %+v", got.Error)
 	}
-	if got := r.app.ask("mirror.models", map[string]any{}); len(got.Result["models"].([]any)) != 3 || got.Result["model"] != "claude-sonnet" {
+	if got := r.app.ask("mirror.models", map[string]any{}); len(got.Result["models"].([]any)) != 4 || got.Result["model"] != "claude-sonnet" {
 		t.Errorf("%+v", got.Result)
 	}
 	r.app.ask("mirror.model", map[string]any{"model": "", "effort": "high"})
@@ -322,7 +322,7 @@ func TestARewindAndAnotherSessionAreFollowed(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.app.until("the history cut", func() bool {
-		return strings.HasPrefix(r.app.lines[0], "terminal: Read the session store") && r.app.last() == "notice"
+		return strings.HasPrefix(r.app.lines[0], "terminal: Read the session store") && !slices.Contains(r.app.lines, "terminal: one")
 	})
 	if _, err := r.b.Clear(t.Context()); err != nil {
 		t.Fatal(err)
@@ -412,16 +412,6 @@ func TestPairingInPlace(t *testing.T) {
 // everything is the fake with every optional interface, which only have to be found.
 type everything struct {
 	*tui.Fake
-	tui.ContextSource
-	tui.SideAsker
-	tui.JobKeeper
-	tui.MCPKeeper
-	tui.AgentLister
-	tui.HookLister
-	tui.MemoryLister
-	tui.RuleKeeper
-	tui.GuardLister
-	tui.SessionKeeper
 	decided chan tui.PlanDecision
 }
 
@@ -437,7 +427,13 @@ func TestNothingOfTheBackendIsHidden(t *testing.T) {
 	if _, ok := b.(tui.Everything); !ok {
 		t.Fatal("a backend with everything lost some of it under the bridge")
 	}
-	if _, ok := Wrap(tui.NewFake("/work"), Options{}).(tui.JobKeeper); ok {
+	if _, ok := b.(tui.ProviderKeeper); ok {
+		t.Fatal("a backend without keys of its own got them under the bridge")
+	}
+	if _, ok := Wrap(tui.NewFakeLocal("/work"), Options{}).(tui.ProviderKeeper); !ok {
+		t.Fatal("the keys of an agent on this machine are hidden under the bridge")
+	}
+	if _, ok := Wrap(struct{ tui.Backend }{tui.NewFake("/work")}, Options{}).(tui.JobKeeper); ok {
 		t.Fatal("a backend without jobs got them under the bridge")
 	}
 	if err := b.(tui.PlanReviewer).DecidePlan(t.Context(), "p", tui.PlanDecision{Approved: true}); err != nil || !(<-inner.decided).Approved {

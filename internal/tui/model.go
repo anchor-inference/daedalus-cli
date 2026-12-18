@@ -10,8 +10,10 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -55,6 +57,9 @@ type Options struct {
 	Editor string
 	// Clipboard reads a pasted image; nil uses the platform's clipboard tools.
 	Clipboard func(ctx context.Context) (Image, error)
+	// Command is what this program is started as. With it, leaving says how to come back to the
+	// session.
+	Command string
 }
 
 // Run shows the interface until the person exits.
@@ -67,6 +72,9 @@ func Run(ctx context.Context, backend Backend, options Options) error {
 	_, err := program.Run()
 	if err == tea.ErrProgramKilled && ctx.Err() != nil {
 		return nil
+	}
+	if err == nil && options.Command != "" && m.session.ID != "" && m.hasPrompted() {
+		fmt.Printf("Go on with this conversation:\n  %s --resume %s\n", options.Command, m.session.ID)
 	}
 	return err
 }
@@ -87,38 +95,46 @@ type Model struct {
 	height int
 	focus  bool
 
-	session  SessionInfo
-	started  bool
-	startErr string
+	session SessionInfo
+	started bool
 
 	blocks []*block
+	// items are the blocks as they are shown, with those that fold together in one.
+	items []*item
 	// byID finds the block an event refers to: a tool call, a streamed message.
 	byID map[string]*block
-	// committed is how many blocks have been printed into the terminal's scrollback in inline
+	// committed is how many items have been printed into the terminal's scrollback in inline
 	// mode; they are no longer drawn by the view.
 	committed int
-
-	// scroll is how many lines the transcript is scrolled up from the bottom; unseen counts the
-	// blocks that arrived while it was scrolled.
-	scroll int
+	// port is the part of the transcript in view; unseen counts what arrived below it.
+	port   viewport
 	unseen int
+	// look counts the changes of colours that make every cached rendering stale.
+	look int
+	// drawn is where the last frame put things, for the mouse.
+	drawn drawn
 
 	running    bool
 	turnStart  time.Time
 	turnChars  int
 	turnTokens int
-	verb       string
+	verb       [2]string
+	tip        string
 	frame      int
 	ticking    bool
 	compacting bool
 	compactAt  time.Time
+	// thinkingAt is when the reasoning under way began, thoughtFor how long the last one took.
+	thinkingAt time.Time
+	thoughtFor time.Duration
+	// retry is a failed request waiting to be sent again, since retryAt.
+	retry   *RetryScheduled
+	retryAt time.Time
 
 	conn ConnState
 	// connAttempt and connRetry describe the current reconnect.
 	connAttempt int
 	connRetry   time.Duration
-	connErr     string
-	connSince   time.Time
 	// waitingDevice names the session's home device while the server holds the turn for it.
 	waitingDevice string
 
@@ -127,6 +143,9 @@ type Model struct {
 	todos    []Todo
 	showTodo bool
 	guard    Guard
+	jobs     []Job
+	mcp      []MCPServer
+	models   []ModelOption
 
 	editor    *textedit.Editor
 	shell     bool
@@ -135,16 +154,36 @@ type Model struct {
 	histDraft string
 	// draft is what Ctrl+C or Esc Esc cleared, brought back by the next Up.
 	draft string
-	// shellContext is `!` output waiting to go to the agent with the next prompt.
-	shellContext []string
-	images       []Image
+	// stash is a draft put aside with Ctrl+S, pastes and pictures included.
+	stash *textedit.Editor
+	// attached goes to the agent with the next prompt: the output of `!` commands, a file's diff.
+	attached []ContextNote
+	images   []Image
+	// slot is a short hint above the prompt, until the next key.
+	slot string
+	// lastKey is when a key was last pressed at the prompt.
+	lastKey time.Time
 
 	dialog dialog
-	pager  *pager
-	sel    *selection
-	search *reverseSearch
-	comp   *completion
-	help   bool
+	// asks are the agent's questions waiting behind the one that is open.
+	asks  []dialog
+	asked int
+	pager *pager
+	sel   *selection
+	// clicked is the last mouse press.
+	clicked click
+	comp    *completion
+	help    bool
+	// focusView shows the last prompt, what was done and the answer, and nothing else.
+	focusView bool
+	// footerFocus is the Down key on an empty prompt with background work: Enter opens it.
+	footerFocus bool
+	named       bool
+	status      statusRun
+
+	keys    *keymap
+	chord   string
+	chordAt time.Time
 
 	commands     []Command
 	index        *files.Index
@@ -167,6 +206,7 @@ type Model struct {
 	// frame, which the renderer gate measured as a wiped shell history.
 	viewed        bool
 	viewedAt      time.Time
+	openedAt      time.Time
 	commitPending bool
 	branch        string
 	// manual is set by tests that feed events and frames by hand: no event reader and no ticker run,
@@ -212,33 +252,43 @@ func New(backend Backend, options Options) *Model {
 	if options.Guard != "" {
 		m.prefs.Guard = options.Guard
 	}
-	switch m.prefs.Guard {
-	case "ask":
-		m.guard = GuardAsk
-	case "plan":
-		m.guard = GuardPlan
+	if g, ok := guardNamed(m.prefs.Guard); ok {
+		m.guard = g
 	}
 	m.dark = true
 	if options.Dark != nil {
 		m.dark = *options.Dark
 	}
 	m.editor.SetVim(m.prefs.Vim)
+	m.editor.SetVimEscape(m.prefs.VimEscape)
+	m.keys = newKeymap(m.keysFile())
+	m.openedAt = options.Now()
 	m.history = m.store.History(options.Cwd)
 	m.histPos = len(m.history)
 	m.applyTheme()
 	m.session = SessionInfo{Cwd: options.Cwd}
-	m.blocks = []*block{{kind: blockWelcome, text: options.Cwd}}
+	m.resetTranscript()
+	for _, problem := range m.keys.problems {
+		m.addNotice(NoticeWarning, "keybindings.json: "+problem)
+	}
 	return m
 }
 
 func (m *Model) applyTheme() {
-	m.theme = theme.New(theme.Options{Name: m.prefs.Theme, Dark: m.dark, Plain: m.options.Plain, ASCII: m.options.ASCII, Platform: m.options.Platform})
+	custom := ""
+	if dir := m.configHome(); dir != "" {
+		custom = filepath.Join(dir, "themes")
+	}
+	m.theme = theme.New(theme.Options{
+		Name: m.prefs.Theme, Dark: m.dark, Plain: m.options.Plain, Platform: m.options.Platform,
+		ASCII: m.options.ASCII || m.prefs.ScreenReader, Custom: theme.LoadCustom(custom),
+	})
 	m.md = markdown.New(m.theme)
+	m.look++
 	for _, b := range m.blocks {
 		if b.stream != nil {
 			b.stream = rebind(b.stream, m.md)
 		}
-		b.cache.valid = false
 	}
 }
 
@@ -246,6 +296,9 @@ func (m *Model) applyTheme() {
 func rebind(s *markdown.Stream, r *markdown.Renderer) *markdown.Stream {
 	fresh := markdown.NewStream(r)
 	fresh.Append(s.Text())
+	if s.Closed() {
+		fresh.Close()
+	}
 	return fresh
 }
 
@@ -253,7 +306,7 @@ func (m *Model) now() time.Time { return m.options.Now() }
 
 // Init starts the session and the event reader.
 func (m *Model) Init() tea.Cmd {
-	cmds := []tea.Cmd{m.startSession(m.options.Start), m.readEvents(), m.detectBranch(), m.loadCommands(), m.startRemote()}
+	cmds := []tea.Cmd{m.startSession(m.options.Start), m.readEvents(), m.detectBranch(), m.loadCommands(), m.loadModels(), m.startRemote()}
 	if m.options.Dark == nil {
 		cmds = append(cmds, tea.RequestBackgroundColor)
 	}
@@ -274,6 +327,7 @@ type (
 		err error
 	}
 	commandsMsg struct{ commands []Command }
+	modelsMsg   struct{ models []ModelOption }
 	branchMsg   struct{ branch string }
 	indexMsg    struct{ index *files.Index }
 	shellMsg    struct {
@@ -283,7 +337,9 @@ type (
 	}
 	withdrawMsg struct {
 		text string
-		err  error
+		// now sends the text at once instead of putting it into the prompt.
+		now bool
+		err error
 	}
 	imageMsg struct {
 		image Image
@@ -326,6 +382,17 @@ func (m *Model) loadCommands() tea.Cmd {
 	}
 }
 
+// loadModels gets the models early: their names stand in the header and complete after /model.
+func (m *Model) loadModels() tea.Cmd {
+	return func() tea.Msg {
+		models, err := m.backend.Models(m.ctx)
+		if err != nil {
+			return nil
+		}
+		return modelsMsg{models}
+	}
+}
+
 func (m *Model) detectBranch() tea.Cmd {
 	cwd := m.options.Cwd
 	return func() tea.Msg {
@@ -362,12 +429,26 @@ func (m *Model) tick() tea.Cmd {
 func (m *Model) animating() bool {
 	now := m.now()
 	return m.running || m.compacting || m.conn == Connecting || m.conn == Reconnecting ||
-		m.hasLiveTool() || m.remoteWaiting() || now.Before(m.toastUntil) || now.Before(m.hintUntil)
+		m.hasLiveTool() || now.Before(m.toastUntil) || now.Before(m.hintUntil) || len(m.asks) > 0 || m.animatedDialog()
+}
+
+func (m *Model) animatedDialog() bool {
+	switch d := m.dialog.(type) {
+	case *loginDialog:
+		return true
+	case *asideDialog:
+		return d.waiting
+	case *providerDialog:
+		return d.checking
+	case *remoteDialog:
+		return m.remoteWaiting()
+	}
+	return false
 }
 
 func (m *Model) hasLiveTool() bool {
 	for i := len(m.blocks) - 1; i >= 0 && i >= len(m.blocks)-20; i-- {
-		if m.blocks[i].kind == blockTool && m.blocks[i].live() {
+		if (m.blocks[i].kind == blockTool || m.blocks[i].kind == blockShell) && m.blocks[i].live() {
 			return true
 		}
 	}
@@ -393,20 +474,52 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tickMsg:
 		m.ticking = false
 		m.frame++
+		m.nextAsk()
 		if m.animating() {
 			return m, m.tick()
 		}
 		return m, nil
+	case statusDueMsg:
+		return m, m.runStatus(msg.wanted)
+	case statusDoneMsg:
+		m.statusDone(msg)
+		if every := m.prefs.StatusLine; every != nil && every.RefreshInterval > 0 {
+			wanted := m.status.wanted
+			return m, tea.Tick(time.Duration(every.RefreshInterval)*time.Second, func(time.Time) tea.Msg { return statusDueMsg{wanted} })
+		}
+		return m, nil
+	case modelsMsg:
+		m.models = msg.models
+		m.touchHeader()
+		return m, nil
+	case sideMsg:
+		return m, m.sideDone(msg)
 	case eventMsg:
 		cmd := m.applyEvent(msg.event, false)
-		return m, tea.Batch(cmd, m.readEvents(), m.commit(), m.tickIfNeeded())
+		return m, tea.Batch(cmd, m.readEvents(), m.commit(), m.tickIfNeeded(), m.statusFor(msg.event))
 	case eventsClosedMsg:
 		m.conn = Offline
 		return m, nil
 	case startedMsg:
 		return m, m.started_(msg)
+	case previewMsg:
+		m.showPreview(msg)
+		return m, m.tickIfNeeded()
+	case rewoundMsg:
+		return m, m.rewound(msg)
+	case keysEditedMsg:
+		return m, m.keysEdited(msg.line)
+	case contextMsg:
+		if msg.err != nil {
+			return m, m.answer(msg.line, "That did not work: "+msg.err.Error())
+		}
+		return m, m.drawContext(msg.line, msg.usage)
 	case resultMsg:
 		if msg.err != nil {
+			if msg.op == "send" && m.turnChars == 0 && m.turnTokens == 0 {
+				// The turn was shown before anybody had agreed to it.
+				m.running = false
+			}
 			m.addNotice(NoticeError, msg.op+": "+msg.err.Error())
 		}
 		return m, m.commit()
@@ -423,6 +536,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case shellMsg:
 		return m, m.shellDone(msg)
 	case withdrawMsg:
+		if msg.err == nil && msg.now {
+			return m, m.sendNow(msg.text)
+		}
 		if msg.err == nil && m.editor.Empty() {
 			m.editor.SetValue(msg.text)
 		} else if msg.err != nil {
@@ -449,8 +565,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.commit()
 	case remoteMsg:
 		return m, msg(m)
+	case loadMsg:
+		asker := m.dialog
+		return m, func() tea.Msg {
+			data, err := msg.fn(m.ctx)
+			return dialogMsg{kind: msg.kind, data: data, err: err, asker: asker}
+		}
 	case dialogMsg:
-		if m.dialog != nil {
+		if m.dialog != nil && (msg.asker == nil || msg.asker == m.dialog) {
 			return m, m.dialog.update(m, msg)
 		}
 		return m, nil
@@ -461,9 +583,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.pager.wheel(m, msg)
 		}
 		if msg.Button == tea.MouseWheelUp {
-			m.scrollBy(3)
-		} else if msg.Button == tea.MouseWheelDown {
 			m.scrollBy(-3)
+		} else if msg.Button == tea.MouseWheelDown {
+			m.scrollBy(3)
 		}
 		return m, nil
 	case tea.MouseClickMsg:
@@ -487,7 +609,6 @@ func (m *Model) tickIfNeeded() tea.Cmd {
 
 func (m *Model) started_(msg startedMsg) tea.Cmd {
 	if msg.err != nil {
-		m.startErr = msg.err.Error()
 		m.addNotice(NoticeError, "Could not open the session: "+msg.err.Error())
 		if strings.Contains(strings.ToLower(msg.err.Error()), "unauthor") || strings.Contains(msg.err.Error(), "401") {
 			m.addNotice(NoticeInfo, "Run /login to pair this device with the server.")
@@ -498,7 +619,11 @@ func (m *Model) started_(msg startedMsg) tea.Cmd {
 		m.resetTranscript()
 	}
 	m.loadSession(msg.session)
-	return tea.Batch(m.commit(), m.tickIfNeeded(), m.call("guard", func(ctx context.Context) error {
+	if m.conn == Connecting {
+		// An agent on this machine has no connection to speak of and never reports one.
+		m.conn = Online
+	}
+	return tea.Batch(m.commit(), m.tickIfNeeded(), m.refreshStatus(), m.call("guard", func(ctx context.Context) error {
 		return m.backend.SetGuard(ctx, m.guard)
 	}))
 }
@@ -516,6 +641,8 @@ func (m *Model) loadSession(session Session) {
 	m.usage = session.Usage
 	m.queue = session.Queue
 	m.todos = session.Todos
+	m.jobs = session.Jobs
+	m.touchHeader()
 	if session.Running {
 		m.beginTurn(m.now())
 	}
@@ -525,12 +652,29 @@ func (m *Model) loadSession(session Session) {
 }
 
 func (m *Model) resetTranscript() {
-	m.blocks = []*block{{kind: blockWelcome, text: m.options.Cwd}}
+	m.blocks, m.items = nil, nil
 	m.byID = map[string]*block{}
 	m.committed = 0
-	m.scroll, m.unseen = 0, 0
+	m.port, m.unseen = viewport{follow: true}, 0
 	m.todos, m.queue = nil, nil
-	m.running = false
+	m.running, m.retry = false, nil
+	m.appendBlock(&block{kind: blockWelcome})
+}
+
+// touchHeader draws the header anew after what it names has changed.
+func (m *Model) touchHeader() {
+	if len(m.blocks) > 0 && m.blocks[0].kind == blockWelcome {
+		m.blocks[0].touch()
+	}
+}
+
+// statusFor refreshes the person's status line after the events its JSON is made from.
+func (m *Model) statusFor(event Event) tea.Cmd {
+	switch event.(type) {
+	case SessionUpdated, MessageDone, ToolFinished, UsageChanged, ModelChanged, TurnEnded, CompactionChanged:
+		return m.refreshStatus()
+	}
+	return nil
 }
 
 func (m *Model) nextID() string {
@@ -589,12 +733,15 @@ func (m *Model) addNotice(level NoticeLevel, text string) {
 
 func (m *Model) appendBlock(b *block) {
 	m.blocks = append(m.blocks, b)
-	if m.scroll > 0 {
+	m.place(b)
+	if !m.port.follow {
 		m.unseen++
 	}
 }
 
-func (m *Model) inline() bool { return m.prefs.Inline }
+func (m *Model) screenReader() bool { return m.prefs.ScreenReader }
+
+func (m *Model) inline() bool { return m.prefs.Inline || m.prefs.ScreenReader }
 
 func (m *Model) quit() tea.Cmd {
 	m.quitting = true

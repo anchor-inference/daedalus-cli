@@ -51,6 +51,7 @@ func newHarness(t *testing.T, token string) *harness {
 		t.Fatal(err)
 	}
 	cfg.Put(config.DefaultProfile, config.Profile{Server: srv.URL, DeviceID: "dev-1"})
+	cfg.Start = "server"
 	if err := cfg.Save(); err != nil {
 		t.Fatal(err)
 	}

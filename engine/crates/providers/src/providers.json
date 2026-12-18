@@ -1,0 +1,169 @@
+{
+  "anthropic": {
+    "label": "Anthropic",
+    "wire": "anthropic",
+    "base_url": "https://api.anthropic.com/v1",
+    "api_key_env": "ANTHROPIC_API_KEY",
+    "key_url": "https://platform.claude.com/settings/keys",
+    "capabilities": {"eager_tools": true, "thinking_binding": true, "long_cache": true},
+    "list_models": true,
+    "web_search": {"by": "anthropic", "price": 0.01},
+    "default_model": "claude-opus-5-5",
+    "small_model": "claude-haiku-5-5"
+  },
+  "openai": {
+    "label": "OpenAI",
+    "wire": "responses",
+    "base_url": "https://api.openai.com/v1",
+    "api_key_env": "OPENAI_API_KEY",
+    "key_url": "https://platform.openai.com/api-keys",
+    "web_search": {"by": "openai", "price": 0.01},
+    "default_model": "gpt-6.3-astra",
+    "small_model": "gpt-6-luna"
+  },
+  "openrouter": {
+    "label": "OpenRouter",
+    "wire": "chat",
+    "base_url": "https://openrouter.ai/api/v1",
+    "api_key_env": "OPENROUTER_API_KEY",
+    "key_url": "https://openrouter.ai/settings/keys",
+    "capabilities": {
+      "thinking": "openrouter",
+      "replay_reasoning_details": true,
+      "json_schema_response": true
+    },
+    "cache_key_field": "session_id",
+    "wires": {
+      "anthropic/": {
+        "wire": "anthropic",
+        "auth": "bearer",
+        "capabilities": {"thinking_binding": true, "long_cache": true, "session_field": "session_id"}
+      }
+    },
+    "list_models": true,
+    "check_path": "/key",
+    "web_search": {"by": "openrouter"},
+    "default_model": "anthropic/claude-opus-5.5",
+    "small_model": "anthropic/claude-haiku-5.5"
+  },
+  "google": {
+    "label": "Google Gemini",
+    "wire": "chat",
+    "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+    "api_key_env": ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+    "key_url": "https://aistudio.google.com/apikey",
+    "quirk": "gemini_signatures",
+    "capabilities": {"replay_reasoning_details": true, "json_schema_response": true},
+    "default_model": "gemini-4-carbon",
+    "small_model": "gemini-3.5-flash-lite"
+  },
+  "xai": {
+    "label": "xAI",
+    "wire": "responses",
+    "base_url": "https://api.grok.com/v1",
+    "api_key_env": "XAI_API_KEY",
+    "key_url": "https://console.x.ai",
+    "capabilities": {"system_role": "system"},
+    "default_model": "grok-4.7",
+    "small_model": "grok-4.3"
+  },
+  "deepseek": {
+    "label": "DeepSeek",
+    "wire": "chat",
+    "base_url": "https://api.deepseek.com",
+    "api_key_env": "DEEPSEEK_API_KEY",
+    "key_url": "https://platform.deepseek.com/api_keys",
+    "capabilities": {
+      "thinking": "deepseek",
+      "reasoning_replay": "required",
+      "text_tool_calls": ["dsml"]
+    },
+    "default_model": "deepseek-v4-pro",
+    "small_model": "deepseek-flash"
+  },
+  "zai": {
+    "label": "Z.AI",
+    "wire": "chat",
+    "base_url": "https://api.z.ai/api/paas/v4",
+    "api_key_env": ["ZAI_API_KEY", "ZHIPU_API_KEY"],
+    "key_url": "https://z.ai/manage-apikey/apikey-list",
+    "quirk": "glm_thinking",
+    "capabilities": {"thinking": "deepseek", "reasoning_replay": "when_present"},
+    "default_model": "glm-5.4",
+    "small_model": "glm-5.3-flash"
+  },
+  "moonshot": {
+    "label": "Moonshot",
+    "wire": "chat",
+    "base_url": "https://api.moonshot.ai/v1",
+    "api_key_env": "MOONSHOT_API_KEY",
+    "key_url": "https://platform.kimi.ai/console/api-keys",
+    "capabilities": {
+      "reasoning_replay": "when_present",
+      "max_tokens_field": "max_completion_tokens"
+    },
+    "cache_key_field": "prompt_cache_key",
+    "default_model": "kimi-k3.1-pro",
+    "small_model": "kimi-k3.1-pro"
+  },
+  "alibaba": {
+    "label": "Alibaba Model Studio",
+    "wire": "chat",
+    "base_url": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+    "api_key_env": "DASHSCOPE_API_KEY",
+    "key_url": "https://modelstudio.console.alibabacloud.com/",
+    "quirk": "qwen_thinking",
+    "capabilities": {"reasoning_replay": "when_present", "reasoning_off_effort": "none"},
+    "default_model": "qwen4-max",
+    "small_model": "qwen4-35b-a3b"
+  },
+  "groq": {
+    "label": "Groq",
+    "wire": "chat",
+    "base_url": "https://api.groq.com/openai/v1",
+    "api_key_env": "GROQ_API_KEY",
+    "key_url": "https://console.groq.com/keys",
+    "capabilities": {"max_tokens_field": "max_completion_tokens"},
+    "default_model": "openai/gpt-oss-120b",
+    "small_model": "openai/gpt-oss-20b"
+  },
+  "ollama": {
+    "label": "Ollama",
+    "wire": "chat",
+    "base_url": "http://127.0.0.1:11434/v1",
+    "local": "ollama",
+    "probe": true,
+    "capabilities": {"reasoning_off_effort": "none"}
+  },
+  "lmstudio": {
+    "label": "LM Studio",
+    "wire": "chat",
+    "base_url": "http://127.0.0.1:1234/v1",
+    "local": "lm_studio",
+    "probe": true,
+    "capabilities": {"json_schema_response": true}
+  },
+  "llamacpp": {
+    "label": "llama.cpp",
+    "wire": "chat",
+    "base_url": "http://127.0.0.1:8080/v1",
+    "local": "llama_cpp",
+    "capabilities": {
+      "thinking": "llama_cpp",
+      "reasoning_replay": "when_present",
+      "cache_prompt": true,
+      "json_schema_response": true
+    }
+  },
+  "vllm": {
+    "label": "vLLM",
+    "wire": "chat",
+    "base_url": "http://127.0.0.1:8000/v1",
+    "local": "plain",
+    "capabilities": {
+      "thinking": "chat_template",
+      "reasoning_replay": "when_present",
+      "json_schema_response": true
+    }
+  }
+}

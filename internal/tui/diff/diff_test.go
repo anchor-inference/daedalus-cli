@@ -104,7 +104,7 @@ func darkTheme() *theme.Theme { return theme.New(theme.Options{Name: "dark"}) }
 
 func TestRenderShape(t *testing.T) {
 	lines := Lines("one\ntwo\nthree\n", "one\nTWO\nthree\n")
-	rows := Render(darkTheme(), lines, 30, 0)
+	rows := Render(darkTheme(), Source{}, lines, 30, 0)
 	plain := make([]string, len(rows))
 	for i, row := range rows {
 		plain[i] = ansi.Strip(row)
@@ -126,7 +126,7 @@ func TestRenderShape(t *testing.T) {
 func TestRenderTintsAndMarksWords(t *testing.T) {
 	lines := Lines("x := compute(a, b)\n", "x := compute(a, c)\n")
 	th := darkTheme()
-	rows := Render(th, lines, 40, 0)
+	rows := Render(th, Source{}, lines, 40, 0)
 	if !strings.Contains(rows[0], "48;2;") || !strings.Contains(rows[1], "48;2;") {
 		t.Fatalf("changed rows carry no background: %q", rows)
 	}
@@ -148,14 +148,22 @@ func TestUnrelatedReplacementGetsNoWordMarks(t *testing.T) {
 	}
 }
 
-func TestRenderCutsLongLinesAndRows(t *testing.T) {
+func TestRenderWrapsLongLinesAndCutsRows(t *testing.T) {
 	th := darkTheme()
-	long := strings.Repeat("abcdefghij", 10)
-	rows := Render(th, Lines("", long+"\n"), 20, 0)
-	if got := ansi.Strip(rows[0]); !strings.HasSuffix(got, "…") || ansi.StringWidth(got) != 20 {
-		t.Fatalf("long line not cut to width: %q", got)
+	long := strings.Repeat("abcdefghij", 5)
+	rows := Render(th, Source{}, Lines("", long+"\n"), 24, 0)
+	var whole string
+	for i, row := range rows {
+		plain := ansi.Strip(row)
+		if ansi.StringWidth(plain) != 24 || (i > 0 && !strings.HasPrefix(plain, "    ")) {
+			t.Fatalf("row %d of a long line is %q", i, plain)
+		}
+		whole += strings.TrimRight(plain[4:], " ")
 	}
-	rows = Render(th, Lines("", numbered(10)), 40, 4)
+	if whole != long {
+		t.Fatalf("the wrapped line reads %q", whole)
+	}
+	rows = Render(th, Source{}, Lines("", numbered(10)), 40, 4)
 	if len(rows) != 5 {
 		t.Fatalf("want 4 rows and a tail, got %d", len(rows))
 	}
@@ -166,12 +174,12 @@ func TestRenderCutsLongLinesAndRows(t *testing.T) {
 
 func TestRenderExpandsTabsAndElides(t *testing.T) {
 	th := darkTheme()
-	rows := Render(th, Lines("\tif x {\n", "\tif y {\n"), 40, 0)
+	rows := Render(th, Source{}, Lines("\tif x {\n", "\tif y {\n"), 40, 0)
 	if !strings.Contains(ansi.Strip(rows[0]), "    if x {") {
 		t.Fatalf("tab not expanded: %q", ansi.Strip(rows[0]))
 	}
 	before := strings.Replace(strings.Replace(numbered(20), "line 2\n", "two\n", 1), "line 18\n", "eighteen\n", 1)
-	rows = Render(th, Lines(before, numbered(20)), 40, 0)
+	rows = Render(th, Source{}, Lines(before, numbered(20)), 40, 0)
 	found := false
 	for _, row := range rows {
 		if strings.TrimSpace(ansi.Strip(row)) == "…" {
@@ -185,7 +193,7 @@ func TestRenderExpandsTabsAndElides(t *testing.T) {
 
 func TestRenderPlainAndASCII(t *testing.T) {
 	th := theme.New(theme.Options{Name: "dark", Plain: true, ASCII: true})
-	rows := Render(th, Lines("a\n", "b\n"), 20, 0)
+	rows := Render(th, Source{}, Lines("a\n", "b\n"), 20, 0)
 	for _, row := range rows {
 		if strings.Contains(row, "\x1b[") {
 			t.Fatalf("plain theme drew colour: %q", row)
@@ -194,8 +202,21 @@ func TestRenderPlainAndASCII(t *testing.T) {
 	if !strings.HasPrefix(rows[0], "1 - a") || !strings.HasPrefix(rows[1], "1 + b") {
 		t.Fatalf("got %q", rows)
 	}
-	rows = Render(th, Lines("", numbered(5)), 20, 2)
+	rows = Render(th, Source{}, Lines("", numbered(5)), 20, 2)
 	if strings.TrimSpace(rows[2]) != "... +3 lines" {
 		t.Fatalf("ascii tail = %q", rows[2])
+	}
+}
+
+func TestRenderColoursCodeAndKeepsWideCharacters(t *testing.T) {
+	before, after := "package a\n\nvar s = \"日本\"\n", "package a\n\nvar s = \"日本語\"\n"
+	rows := Render(darkTheme(), Source{Path: "a.go", Before: before, After: after}, Lines(before, after), 18, 0)
+	if !strings.Contains(strings.Join(rows, ""), "38;2;255;123;114") {
+		t.Fatalf("the keyword has no colour: %q", rows)
+	}
+	for _, row := range rows {
+		if ansi.StringWidth(row) > 18 {
+			t.Fatalf("a row is %d wide: %q", ansi.StringWidth(row), ansi.Strip(row))
+		}
 	}
 }
