@@ -591,3 +591,251 @@ impl Tool for SkillTool {
         protocore::ports::native(async move { Ok(self.run(Call::of(&context), arguments).await) })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{Asked, Folder, ScriptedHost};
+
+    fn load(folder: &Folder, cwd: &str, trusted: bool) -> Arc<Extensions> {
+        Extensions::load(folder.roots(cwd), trusted)
+    }
+
+    async fn use_skill(
+        extensions: &Arc<Extensions>,
+        host: Arc<ScriptedHost>,
+        input: Value,
+    ) -> ToolResult {
+        let tool = SkillTool {
+            extensions: extensions.clone(),
+            host,
+        };
+        let call = Call {
+            session_id: "s1".to_owned(),
+            call_id: "c1".to_owned(),
+        };
+        tool.run(call, input.as_object().unwrap().clone()).await
+    }
+
+    #[test]
+    fn skills_and_commands_come_from_every_folder_in_their_order() {
+        let folder = Folder::new();
+        let skill = |name: &str| format!("---\ndescription: from {name}\n---\nDo it.");
+        folder.write("repo/.claude/skills/build/SKILL.md", &skill("claude"));
+        folder.write("repo/.daedalus/skills/build/SKILL.md", &skill("ours"));
+        folder.write("repo/.agents/skills/lint/SKILL.md", &skill("agents"));
+        folder.write("repo/.claude/skills/test/SKILL.md", &skill("project"));
+        folder.write(".claude/skills/test/SKILL.md", &skill("person"));
+        folder.write("repo/.claude/commands/git/push.md", "# Push it\nNow.");
+        folder.write("repo/.claude/commands/lint.md", "the skill outweighs this");
+        let extensions = load(&folder, "repo", true);
+        let commands: Vec<String> = extensions
+            .commands()
+            .iter()
+            .map(|it| format!("{} {} {}", it.source, it.name, it.description))
+            .collect();
+        assert_eq!(
+            commands,
+            [
+                "skill test from person",
+                "skill build from ours",
+                "skill lint from agents",
+                "command git:push Push it",
+            ]
+        );
+        assert!(extensions.notices().is_empty());
+    }
+
+    #[test]
+    fn the_index_shortens_descriptions_before_it_drops_names() {
+        let folder = Folder::new();
+        for at in 0..10 {
+            let text = format!(
+                "---\ndescription: {}\n---\n",
+                format!("word{at} ").repeat(40)
+            );
+            folder.write(&format!("repo/.claude/skills/skill-{at}/SKILL.md"), &text);
+        }
+        folder.write(
+            "repo/.claude/skills/hidden/SKILL.md",
+            "---\ndescription: mine\ndisable-model-invocation: true\n---\n",
+        );
+        let extensions = load(&folder, "repo", true);
+        let whole = extensions.skill_index(100_000).unwrap();
+        assert!(whole.len() > 2_000 && !whole.contains("hidden"));
+        let short = extensions.skill_index(600).unwrap();
+        assert!(short.chars().count() <= 600);
+        assert_eq!(short.lines().count(), 10);
+        assert!(short.contains("- skill-9: word9"), "{short}");
+        let names = extensions.skill_index(60).unwrap();
+        assert!(names.ends_with("more are not listed)"), "{names}");
+        assert_eq!(load(&folder, "elsewhere", true).skill_index(100), None);
+    }
+
+    #[test]
+    fn skills_of_a_folder_below_and_for_some_files_wait_for_a_touch() {
+        let folder = Folder::new();
+        folder.write(
+            "repo/.claude/skills/deploy/SKILL.md",
+            "---\ndescription: all\n---\n",
+        );
+        folder.write(
+            "repo/.claude/skills/sql/SKILL.md",
+            "---\ndescription: queries\npaths: '**/*.sql'\n---\n",
+        );
+        folder.write(
+            "repo/web/.claude/skills/deploy/SKILL.md",
+            "---\ndescription: web\n---\n",
+        );
+        folder.write("repo/web/app.ts", "");
+        let extensions = load(&folder, "repo", true);
+        assert_eq!(extensions.skill_index(1_000).unwrap(), "- deploy: all");
+        let told = extensions.touched(Path::new("web/app.ts")).unwrap();
+        assert!(
+            told.contains("- web:deploy: web (for work in web/)"),
+            "{told}"
+        );
+        assert!(!told.contains("sql"));
+        assert_eq!(extensions.touched(Path::new("web/app.ts")), None);
+        assert!(
+            extensions
+                .touched(Path::new("db/a.sql"))
+                .unwrap()
+                .contains("- sql: queries")
+        );
+        // What the model was given at the start is as it was.
+        assert_eq!(extensions.skill_index(1_000).unwrap(), "- deploy: all");
+        extensions.forget_touched();
+        assert!(extensions.touched(Path::new("web/app.ts")).is_some());
+    }
+
+    #[tokio::test]
+    async fn a_skill_is_loaded_with_its_folder_arguments_and_output() {
+        let folder = Folder::new();
+        folder.write(
+            "repo/.claude/skills/review/SKILL.md",
+            "---\ndescription: Reviews\nallowed-tools: Bash(git *), Read\nmodel: haiku\n---\n\
+             Look at $0 in ${CLAUDE_SKILL_DIR}. State: !`git status`\n",
+        );
+        let extensions = load(&folder, "repo", true);
+        let host = ScriptedHost::allowing();
+        let input = json!({"skill": "review", "args": "main.rs"});
+        let result = use_skill(&extensions, host.clone(), input).await;
+        assert!(!result.is_error, "{}", result.content);
+        let at = folder.path("repo/.claude/skills/review");
+        assert!(
+            result
+                .content
+                .starts_with(&format!("Base directory for this skill: {}", at.display()))
+        );
+        assert!(
+            result
+                .content
+                .contains(&format!("Look at main.rs in {}.", at.display()))
+        );
+        assert!(result.content.contains("State: <git status>"));
+        let brought = &result.metadata[SKILL_METADATA_KEY];
+        assert_eq!(brought["allowed_tools"], json!(["Bash(git *)", "Read"]));
+        assert_eq!(brought["model"], "haiku");
+        let asked = host.asked();
+        assert!(matches!(&asked[0], Asked::Permit(ask) if ask.name == "Skill" && ask.read_only));
+        assert_eq!(
+            asked[1],
+            Asked::Shell(
+                "git status".into(),
+                vec!["Bash(git *)".into(), "Read".into()]
+            )
+        );
+
+        // A project nobody vouched for gives its text and no rights.
+        let extensions = load(&folder, "repo", false);
+        assert!(extensions.skills()[0].allowed_tools.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_skill_with_its_own_conversation_is_handed_over() {
+        let folder = Folder::new();
+        folder.write(
+            "repo/.claude/skills/dig/SKILL.md",
+            "---\ndescription: Digs\ncontext: fork\nagent: Explore\n---\nFind $ARGUMENTS",
+        );
+        let host = ScriptedHost::allowing();
+        let extensions = load(&folder, "repo", true);
+        let result = use_skill(
+            &extensions,
+            host.clone(),
+            json!({"skill": "dig", "args": "gold"}),
+        )
+        .await;
+        assert_eq!(result.content, "forked");
+        let Some(Asked::Fork(fork)) = host.asked().pop() else {
+            panic!("no fork")
+        };
+        assert_eq!(fork.agent, "Explore");
+        assert!(fork.prompt.ends_with("Find gold"));
+    }
+
+    #[tokio::test]
+    async fn what_is_the_persons_or_the_models_alone_stays_so() {
+        let folder = Folder::new();
+        folder.write(
+            "repo/.claude/skills/ship/SKILL.md",
+            "---\ndisable-model-invocation: true\n---\nShip",
+        );
+        folder.write(
+            "repo/.claude/skills/lore/SKILL.md",
+            "---\nuser-invocable: false\n---\nLore",
+        );
+        let extensions = load(&folder, "repo", true);
+        let host = ScriptedHost::allowing();
+        let refused = use_skill(&extensions, host.clone(), json!({"skill": "ship"})).await;
+        assert!(refused.is_error && refused.content.contains("they type /ship"));
+        assert!(host.asked().is_empty());
+        let type_it = |name| Expand {
+            session_id: "s1",
+            name,
+            args: "",
+            effort: "",
+            host: &*host,
+        };
+        assert!(
+            extensions
+                .expand(type_it("/ship"))
+                .await
+                .unwrap()
+                .text
+                .ends_with("Ship")
+        );
+        assert!(extensions.expand(type_it("lore")).await.is_err());
+        let names: Vec<_> = extensions
+            .commands()
+            .into_iter()
+            .map(|it| it.name)
+            .collect();
+        assert_eq!(names, ["ship"]);
+    }
+
+    #[tokio::test]
+    async fn a_command_whose_shell_line_fails_is_not_sent() {
+        let folder = Folder::new();
+        folder.write("repo/.claude/commands/state.md", "State: !`false`");
+        folder.write(
+            "repo/.claude/commands/fix.md",
+            "Fix #$ARGUMENTS as @notes.md says",
+        );
+        folder.write("repo/notes.md", "Carefully.");
+        let extensions = load(&folder, "repo", true);
+        let host = ScriptedHost::allowing();
+        let expand = |name, args| Expand {
+            session_id: "s1",
+            name,
+            args,
+            effort: "",
+            host: &*host,
+        };
+        assert!(extensions.expand(expand("state", "")).await.is_err());
+        let text = extensions.expand(expand("fix", "12")).await.unwrap().text;
+        assert!(text.starts_with("Fix #12 as @notes.md says"), "{text}");
+        assert!(text.contains("Carefully."), "{text}");
+    }
+}
