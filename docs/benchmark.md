@@ -49,8 +49,9 @@ each was tried twice by each agent.
   quarter more, Ouroboros twice as much.
 - Hard does not mean long here: half of the tries were over in about a minute, also where the task allows hours.
   In all but two of the 150 the agent ended by itself.
-- `dae` loses money on commands that run for more than five minutes. The provider's cache is gone by then, and the
-  whole conversation is paid for again. In one try this was about $0.24 of $0.75.
+- `dae` lost money on commands that ran for more than five minutes. The provider's cache was gone by then, and the
+  whole conversation was paid for again: in one try about $0.24 of $0.75. The released 0.1.0 renews the cache while it
+  waits. These numbers were taken before that and were not measured again.
 
 ## How it was done
 
