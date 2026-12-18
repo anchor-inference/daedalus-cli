@@ -130,7 +130,8 @@ leaves out what was read from or written to the cache. `requests` counts every m
 only those of the main conversation: the number that says how long the agent took to get there.
 
 `Context` is `{used, window, compact_at, parts: [{name, label, tokens}]}` with the parts `system`,
-`tools`, `mcp`, `instructions`, `skills`, `agents`, `messages`, `reserved` and `free`.
+`tools`, `mcp`, `instructions`, `skills`, `agents`, `messages`, `reserved` and `free`. `mcp` is there when
+servers are set up.
 
 ## Engine to client
 

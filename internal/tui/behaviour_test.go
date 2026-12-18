@@ -424,6 +424,42 @@ func TestLogoutForgetsAKeyOrThePairing(t *testing.T) {
 	h.contains("No key and no pairing is stored")
 }
 
+func TestTheContextListAgreesWithItsSquares(t *testing.T) {
+	h := newHarness(t, 100, 30)
+	g := h.m.theme.Glyphs
+	rows := strings.Split(ansi.Strip(strings.Join(contextRows(renderContext{theme: h.m.theme, width: 100}, ContextUsage{Model: "Sonnet", Window: 200_000, CompactAt: 170_000, Used: 9_050, Parts: []ContextPart{
+		{Name: "system", Label: "System prompt", Tokens: 9_000},
+		{Name: "mcp", Label: "MCP tools"},
+		{Name: "skills", Label: "Skills", Tokens: 50},
+		{Name: "reserved", Label: "Kept free", Tokens: 30_000},
+		{Name: "free", Label: "Free", Tokens: 160_950},
+	}}), "\n")), "\n")
+	squares, list := "", map[string]string{}
+	for i, row := range rows {
+		if i < 10 {
+			squares += string([]rune(row)[:20])
+		}
+		for _, label := range []string{"System prompt", "MCP tools", "Skills", "Kept free", "Free"} {
+			if right := string([]rune(row)[23:]); strings.Contains(right, " "+label+" ") {
+				list[label] = right
+			}
+		}
+	}
+	for label, mark := range map[string]string{"System prompt": g.Cell, "MCP tools": " ", "Skills": g.CellPart, "Kept free": g.CellHeld, "Free": g.CellFree} {
+		if !strings.HasPrefix(list[label], mark+" "+label) {
+			t.Errorf("%s stands as %q, not with %q", label, list[label], mark)
+		}
+	}
+	if !strings.Contains(list["Skills"], "<0.1%") {
+		t.Errorf("fifty tokens are %q", list["Skills"])
+	}
+	for mark, n := range map[string]int{g.Cell: 4, g.CellPart: 2, g.CellHeld: 15, g.CellFree: 79} {
+		if got := strings.Count(squares, mark); got != n {
+			t.Errorf("%d squares %q, not %d", got, mark, n)
+		}
+	}
+}
+
 func TestASkillIsSwitchedOffAndOn(t *testing.T) {
 	h := newHarness(t, 100, 30)
 	h.typeText("/skills")

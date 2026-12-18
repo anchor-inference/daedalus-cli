@@ -1266,23 +1266,24 @@ impl Session {
         let messages = (used - core - tools - servers - agents - instructions - skills).max(0);
         let reserved = window - compact_at;
         let part = |name: &str, label: &str, tokens: i64| json!({"name": name, "label": label, "tokens": tokens});
-        json!({
-            "used": used,
-            "window": window,
-            "compact_at": compact_at,
-            "parts": [
-                part("system", "System prompt", core),
-                part("tools", "Tools", tools),
-                // Those in the list; the schemas of the others are told on request, as messages.
-                part("mcp", "MCP tools", servers),
-                part("instructions", "Instructions", instructions),
-                part("skills", "Skills", skills),
-                part("agents", "Agents", agents),
-                part("messages", "Messages", messages),
-                part("reserved", "Kept free", reserved),
-                part("free", "Free", (window - used - reserved).max(0)),
-            ],
-        })
+        let mut parts = vec![
+            part("system", "System prompt", core),
+            part("tools", "Tools", tools),
+        ];
+        // Those in the list; the schemas of the others are told on request, as messages. Nothing is
+        // a fact worth a line only to somebody who set up servers.
+        if servers > 0 || !self.extensions.mcp().list().is_empty() {
+            parts.push(part("mcp", "MCP tools", servers));
+        }
+        parts.extend([
+            part("instructions", "Instructions", instructions),
+            part("skills", "Skills", skills),
+            part("agents", "Agents", agents),
+            part("messages", "Messages", messages),
+            part("reserved", "Kept free", reserved),
+            part("free", "Free", (window - used - reserved).max(0)),
+        ]);
+        json!({"used": used, "window": window, "compact_at": compact_at, "parts": parts})
     }
 
     pub fn toolbox(&self) -> Toolbox {

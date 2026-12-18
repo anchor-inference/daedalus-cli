@@ -349,14 +349,22 @@ func contextRows(ctx renderContext, u ContextUsage) []string {
 	}
 	var squares []square
 	reserved := 0
+	// The mark of each part in the list is the one it has in the squares: a whole one, a part of one,
+	// or none for what takes no room at all.
+	marks := make([]string, len(u.Parts))
 	for i, p := range u.Parts {
-		if p.Name == "reserved" {
-			reserved = (p.Tokens*100 + window/2) / window
+		marks[i] = " "
+		if p.Name == "reserved" && p.Tokens > 0 {
+			reserved, marks[i] = max((p.Tokens*100+window/2)/window, 1), g.CellHeld
 		}
 		if p.Name == "free" || p.Name == "reserved" || p.Tokens <= 0 {
 			continue
 		}
 		n := p.Tokens * 100 / window
+		marks[i] = g.CellPart
+		if n > 0 {
+			marks[i] = g.Cell
+		}
 		for range n {
 			squares = append(squares, square{g.Cell, partShade(t, p.Name, i)})
 		}
@@ -367,6 +375,9 @@ func contextRows(ctx renderContext, u ContextUsage) []string {
 	if len(squares) > 100 {
 		squares = squares[:100]
 	}
+	if free := slices.IndexFunc(u.Parts, func(p ContextPart) bool { return p.Name == "free" }); free >= 0 && len(squares) < 100-reserved {
+		marks[free] = g.CellFree
+	}
 	for len(squares) < 100-reserved {
 		squares = append(squares, square{g.CellFree, t.Palette.Subtle})
 	}
@@ -375,6 +386,8 @@ func contextRows(ctx renderContext, u ContextUsage) []string {
 	}
 	percent := func(n int) string {
 		switch p := float64(n) * 100 / float64(window); {
+		case p > 0 && p < 0.05:
+			return "<0.1%"
 		case p > 0 && p < 1:
 			return fmt.Sprintf("%.1f%%", p)
 		default:
@@ -393,15 +406,15 @@ func contextRows(ctx renderContext, u ContextUsage) []string {
 	// A count cut off at the window's edge reads as a smaller one; a name does not mislead.
 	labels = min(labels, max(ctx.width-15, 6))
 	for i, p := range u.Parts {
-		mark, shade := g.Cell, partShade(t, p.Name, i)
+		shade := partShade(t, p.Name, i)
 		switch p.Name {
 		case "free":
-			mark, shade = g.CellFree, t.Palette.Subtle
+			shade = t.Palette.Subtle
 		case "reserved":
-			mark, shade = g.CellHeld, t.Palette.Secondary
+			shade = t.Palette.Secondary
 		}
 		count := formatTokens(p.Tokens)
-		legend = append(legend, t.Fg(shade).Render(mark)+" "+t.Fg(t.Palette.Text).Render(padRight(ansi.Truncate(p.Label, labels, g.Ellipsis), labels))+t.Dim().Render(strings.Repeat(" ", max(7-len(count), 1))+count+"  "+percent(p.Tokens)))
+		legend = append(legend, t.Fg(shade).Render(marks[i])+" "+t.Fg(t.Palette.Text).Render(padRight(ansi.Truncate(p.Label, labels, g.Ellipsis), labels))+t.Dim().Render(strings.Repeat(" ", max(7-len(count), 1))+count+"  "+percent(p.Tokens)))
 	}
 	if u.CompactAt > 0 {
 		legend = append(legend, "", t.Dim().Render("Summarised by itself at "+formatTokens(u.CompactAt)))
