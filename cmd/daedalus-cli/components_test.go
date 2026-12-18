@@ -260,6 +260,7 @@ func TestAnInstallationOutlivesItsTerminal(t *testing.T) {
 		t.Skip("the terminal of this test is a Unix one")
 	}
 	root := withComponents(t, 3_000_000, 1_000_000, says("hello"))
+	served(t) // which the second terminal starts
 	binary := program(t, root)
 	s, cmd := onATerminal(t, nil, binary, "setup")
 	s.wait("Keep ")

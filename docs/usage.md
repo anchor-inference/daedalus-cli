@@ -63,6 +63,9 @@ worktree without changes is removed, and one with files changed or commits of it
 
 If the engine dies, the conversation goes on with your next message.
 
+Programs that stay after the conversation, prompts at a set time (`/schedule`) and prompts that repeat (`/loop`)
+are described in [In the background](background.md).
+
 ## Files and variables
 
 | | |

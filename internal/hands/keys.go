@@ -1,6 +1,7 @@
 package hands
 
 import (
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -40,3 +41,9 @@ func keysOf(environ []string, more map[string]string) *strings.Replacer {
 
 // plain is what a command printed, for the agent: as a person sees it, and without keys.
 func (h *Hands) plain(b []byte) string { return h.keys.Replace(plain(b)) }
+
+// Plain is the same for the output of something that is not one of the hands' commands. env are the
+// variables it got beside those of this process.
+func Plain(b []byte, env map[string]string) string {
+	return keysOf(os.Environ(), env).Replace(plain(b))
+}

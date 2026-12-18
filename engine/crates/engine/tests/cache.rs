@@ -250,7 +250,8 @@ fn the_beginning_of_every_conversation_is_small() {
     ];
     assert_eq!(names, own);
     assert!(
-        tools < 1_600,
+        // `CallTool` is in every list and takes 130 of them; every tool behind it costs one line.
+        tools < 1_700,
         "the engine's tools take about {tools} tokens"
     );
     assert!(

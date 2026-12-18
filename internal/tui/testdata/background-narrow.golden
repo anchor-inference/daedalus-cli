@@ -1,0 +1,24 @@
+╭─ Daedalus ───────────────────────────────────────────────╮
+│                                                          │
+│   ▚▖ ▟▙ ▗▞   claude-sonnet · medium · http://127.0.0.1:… │
+│   ▝▜▛▘▝▜▛▘   /work/project                               │
+│     ▜▄▄▛     / commands  @ files  ! shell  ? shortcuts   │
+│                                                          │
+╰──────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Background   Programs  Schedules  Log
+
+  ❯ dev-server   http://localhost:5173  running for 3h 12m
+    $ npm run dev -- --port 5173
+    tests-watch                ✘ failed: exit code 1; it …
+    $ npx vitest --watch
+
+  enter for the output · r to restart · x to stop · esc to…

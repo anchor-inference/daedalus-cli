@@ -82,6 +82,9 @@ func installing(words []string) bool {
 		return true
 	case "skills", "packages", "mcp", "config":
 		return !slices.Contains([]string{"", "list", "get", "path", "help"}, verb)
+	case "schedule", "service":
+		// What runs later, or whether anything does, is for the person as well.
+		return !slices.Contains([]string{"", "list", "show", "status", "logs", "help"}, verb)
 	}
 	return false
 }

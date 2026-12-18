@@ -179,7 +179,7 @@ func (b *Backend) deliver(ctx context.Context, prompt tui.Prompt, as func(engine
 	if prompt.ClientID == "" {
 		prompt.ClientID = b.newID("prompt")
 	}
-	send := engine.SendTurn{SessionID: id, Text: prompt.Text, ClientID: prompt.ClientID, Mode: "auto"}
+	send := engine.SendTurn{SessionID: id, Text: prompt.Text, ClientID: prompt.ClientID, Mode: "auto", Display: prompt.Display}
 	if prompt.Mode == tui.SendQueue {
 		send.Mode = "queue"
 	}
@@ -302,6 +302,11 @@ func (b *Backend) Withdraw(ctx context.Context, id string) (string, error) {
 		Text string `json:"text"`
 	}
 	err := b.call(ctx, "queue.withdraw", map[string]any{"id": id}, &out)
+	if err == nil {
+		b.mu.Lock()
+		b.settleTurns(func(a *awaited) bool { return a.item == id }, "interrupted")
+		b.mu.Unlock()
+	}
 	return out.Text, err
 }
 

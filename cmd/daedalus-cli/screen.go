@@ -29,6 +29,11 @@ func (s *session) show(ctx context.Context, request tui.StartRequest, plain bool
 	if isTerminalWriter(out) {
 		newer = newRelease(ctx)
 	}
+	if s.background != nil && isTerminal(in) {
+		ctx, leave := context.WithCancel(ctx)
+		defer leave()
+		s.background.attach(ctx)
+	}
 	if plain {
 		p := &app.Plain{Backend: shown, Cwd: s.cwd, In: in, Out: app.Safe(out)}
 		if err := p.Run(ctx, request); err != nil {
@@ -47,6 +52,7 @@ func (s *session) show(ctx context.Context, request tui.StartRequest, plain bool
 			}
 			defer control.Close()
 			shown = control
+			options.Background = s.background
 		}
 		if err := tui.Run(ctx, shown, options); err != nil {
 			return err

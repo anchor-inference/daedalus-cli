@@ -477,13 +477,17 @@ impl Session {
         let compaction = chosen.map(|chosen| Record::Compaction {
             chosen: Some(chosen),
         });
+        // Given before the first prompt, as `dae --name` does.
+        let title = Some(state.transcript.title.clone()).filter(|title| !title.is_empty());
+        let title = title.map(|title| Record::Title { title });
         let goal = state.transcript.goal.clone();
         let goal = goal.map(|goal| Record::Goal {
             goal: Some(goal),
             note: None,
         });
         let first = [Record::Session(header), model_record(&state.choice)];
-        let first: Vec<Record> = first.into_iter().chain(compaction).chain(goal).collect();
+        let first = first.into_iter().chain(compaction).chain(title);
+        let first: Vec<Record> = first.chain(goal).collect();
         let begun = state.journal.start().and_then(|()| {
             first
                 .iter()
@@ -761,6 +765,7 @@ impl Session {
             client_id,
             mode: SendMode::Auto,
             context: Vec::new(),
+            display: None,
         };
         let line = format!("/{} {args}", name.trim_start_matches('/'));
         let typed = Typed {
@@ -779,7 +784,7 @@ impl Session {
         }
         let (display, skill) = match typed {
             Some(typed) => (Some(typed.line), typed.skill),
-            None => (None, None),
+            None => (params.display, None),
         };
         let sent = Queued {
             id: new_id(),
