@@ -404,10 +404,12 @@ fn a_rewind_can_leave_a_summary_of_what_it_cut() {
     client.turn(&id, "One");
     client.turn(&id, "Two");
     let prompts = client.ask("session.prompts", json!({"session_id": id}))["prompts"].clone();
-    client.ask(
+    let back = client.ask(
         "session.rewind",
         json!({"session_id": id, "prompt_id": prompts[1]["id"], "summarize": true}),
     );
+    let shown = back["history"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(shown["kind"], "compaction", "{shown}");
     client.turn(&id, "Three");
     let sent = client.requests("main").pop().unwrap()["messages"].to_string();
     assert!(sent.contains("took the conversation back"), "{sent}");
@@ -541,6 +543,74 @@ fn headless_turns_wait_for_their_helpers() {
     let ended = client.turn(&id, "Dig");
     assert_eq!(ended["usage"]["steps"], 3, "{ended}");
     assert_eq!(client.ask("session.list", json!({}))["sessions"], json!([]));
+}
+
+#[test]
+fn a_headless_run_does_not_wait_for_a_helper_longer_than_it_has_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut client = Client::start(
+        dir.path(),
+        json!({"replies": {
+            "main": [{"tools": [{"name": "Task", "input":
+                    {"description": "dig", "prompt": "p", "background": true}}]},
+                {"text": "It runs."}, {"text": "No report yet.", "expect": "will not be waited for"}],
+            "task": [{"text": "gold", "delay_ms": 60_000}],
+        }}),
+    );
+    let deadline = common::now_ms() + 4_000;
+    let id = id_of(&client.open(json!({"headless": true, "deadline_ms": deadline})));
+    let ended = client.turn(&id, "Dig");
+    assert_eq!(ended["outcome"], "limit", "{ended}");
+    assert!(common::now_ms() < deadline);
+    assert_eq!(client.requests("main").len(), 3);
+}
+
+#[test]
+fn an_answer_for_a_program_fits_its_schema_or_the_turn_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut client = Client::start(
+        dir.path(),
+        json!({"replies": {"main": [
+            {"text": "All is fine.", "expect": "one JSON value that fits this JSON schema"},
+            {"text": "{\"failed\": \"none\"}", "expect": "not one JSON value"},
+            {"text": "```json\n{\"failed\": []}\n```", "expect": "at /failed"},
+            {"text": "no"}, {"text": "no"}, {"text": "no"}, {"text": "no"}, {"text": "never asked for"},
+        ]}}),
+    );
+    let schema = json!({"type": "object", "required": ["failed"],
+        "properties": {"failed": {"type": "array", "items": {"type": "string"}}}});
+    let id = id_of(&client.open(json!({"headless": true, "answer_schema": schema})));
+    let ended = client.turn(&id, "Which tests fail?");
+    assert_eq!(ended["outcome"], "completed");
+    assert_eq!(ended["structured_output"], json!({"failed": []}));
+    let ended = client.turn(&id, "And now?");
+    assert_eq!(ended["error"]["reason"], "unfit_answer", "{ended}");
+    assert_eq!(client.requests("main").len(), 7);
+    common::check(&client);
+    let wrong = json!({"cwd": "/w", "tools": [], "answer_schema": {"type": "nothing"}});
+    let error = client.try_ask("session.open", wrong).unwrap_err();
+    assert_eq!(error["data"]["reason"], "invalid");
+}
+
+/// Whoever runs a headless session counts one turn for each message.
+#[test]
+fn a_headless_session_begins_no_turn_by_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut client = Client::start(
+        dir.path(),
+        json!({"replies": {"main": [{"text": "One."}, {"text": "Two.", "expect": "The background job j1 ended"}]}}),
+    );
+    let id = id_of(&client.open(json!({"headless": true})));
+    client.turn(&id, "First");
+    let job = json!({"session_id": id, "job_id": "j1", "command": "make", "state": "exited"});
+    client.notify("job.changed", job);
+    assert_eq!(client.turn(&id, "Second")["outcome"], "completed");
+    let begun = client
+        .events()
+        .iter()
+        .filter(|(kind, _)| kind == "turn.started")
+        .count();
+    assert_eq!(begun, 2);
 }
 
 #[test]
@@ -756,4 +826,54 @@ fn a_resumed_session_knows_whether_plan_mode_is_on() {
     );
     client.turn(&id, "Do it");
     assert!(last_message(&client).contains("Plan mode is off"));
+}
+
+#[test]
+fn the_next_prompt_is_predicted_where_it_costs_next_to_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = |id: &str, input: f64| {
+        json!({"id": id, "label": id, "context_window": 200_000, "max_output_tokens": 8_000,
+               "price": {"input": input, "output": input * 5.0}})
+    };
+    let mut script = json!({
+        "models": [model("script/claude-big", 5.0), model("script/claude-small", 0.05)],
+        "replies": {
+            "main": [
+                {"text": "Fixed. Shall I run the tests?"}, {"text": "They pass."},
+                {"text": "Yes."}, {"text": "Fine."},
+            ],
+            "suggest": [{"text": "\"yes, run the tests\""}, {"text": "NONE"},
+                        {"text": "a", "usage": {"input_tokens": 900_000, "output_tokens": 1}}],
+        },
+    });
+    let config = json!({"small_model": "script/claude-small"});
+    let mut client = Client::start_with(dir.path(), &mut script, config);
+    let session = client.open(json!({}));
+    let id = session["session"]["id"].as_str().unwrap().to_owned();
+    let next = |client: &mut Client, prompt: &str| {
+        client.turn(&id, prompt);
+        let found = client.ask("prompt.suggest", json!({"session_id": id}));
+        found["text"].as_str().unwrap().to_owned()
+    };
+    // A turn has to have cost something before there is a hundredth of it.
+    let long = "the whole file is here ".repeat(400);
+    assert_eq!(next(&mut client, &long), "yes, run the tests");
+    assert_eq!(next(&mut client, &long), "");
+    assert_eq!(next(&mut client, &long), "a");
+    // That one was dear, so the next is not asked for.
+    assert_eq!(next(&mut client, &long), "");
+    let asked = client.requests("suggest");
+    assert_eq!(asked.len(), 3);
+    let said = asked[0].to_string();
+    assert!(
+        said.contains("Shall I run the tests?") && said.len() < 4_000,
+        "{said}"
+    );
+    let spent = client.ask("session.usage", json!({"session_id": id}));
+    let rows = spent["by_model"].as_array().unwrap();
+    let small = rows
+        .iter()
+        .find(|row| row["model"] == "script/claude-small");
+    assert!(small.unwrap()["cost_usd"].as_f64().unwrap() > 0.0);
+    common::check(&client);
 }

@@ -24,7 +24,8 @@ The first time, `dae` asks who provides the model. Providers whose key is alread
 (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, …) and model servers that answer on this machine (Ollama, LM
 Studio) stand first. A key you type is not shown, is checked with one cheap request and goes into the
 system's keychain, or into a file only you can read where there is none. `dae login <provider>` adds
-another, `dae logout <provider>` forgets one. Other providers are written into the configuration:
+another, `dae logout <provider>` forgets one; `/login` and `/logout` do the same in a conversation, and
+`/doctor` shows there what `dae doctor` prints. Other providers are written into the configuration:
 
 ```sh
 dae config set providers.work '{"label": "Work", "base_url": "https://models.example.com/v1", "api_key_env": "WORK_KEY"}'
@@ -35,11 +36,16 @@ In a folder you have not used before it asks whether you trust the project. Unti
 own settings can only narrow what is allowed: its allow rules, hooks, variables and MCP servers are left
 out. `-p` never asks; it goes on without them and says so.
 
+`/skills` lists the skills and switches one off or on for the folder, as `/mcp` does with servers. After a
+turn the empty prompt shows, dim, what you may want to say next, and Tab or → takes it over. The small model
+is asked for it, and only when that costs at most a hundredth of the turn; `/config` turns it off.
+
 ## What it may do
 
 Shift+Tab goes through the modes, `--permission-mode` starts in one, and `permissions.default_mode` in
 the settings makes it yours. A mode changes when you say so, and never what the agent is told or able
-to do, except that plan mode is announced to it.
+to do, except that plan mode is announced to it. A subagent's definition may name a `permissionMode`
+(`plan`, `default`, `acceptEdits`), which narrows the mode for that subagent and never widens it.
 
 | Mode | What runs without asking |
 |---|---|
@@ -85,8 +91,13 @@ out. `dae config --help` and `dae mcp --help` change ours.
 
 Each is a file on this machine. Prompts you send while the agent works reach it at its next step. `!`
 runs a command of yours, `@file` attaches a file. Before a tool changes a file, the file is kept as it
-was, so `/rewind` can take back the conversation, the files, or both. A file somebody else has changed
-since is left alone and named. What a shell command changed is not covered: that is what git is for.
+was, so `/rewind` can take back the conversation, the files, or both, or put a summary in place of what
+was said before a prompt, or from it on. A file somebody else has changed since is left alone and named. What a shell command changed is not covered: that is what git is for.
+
+`dae -w [name]` works in a git worktree: the last commit once more in a folder of its own, under the
+program's data, on the branch `worktree-<name>`. What is not committed here is not in it. On leaving, a
+worktree without changes is removed, and one with files changed or commits of its own is kept and named;
+`dae -w` with the same name goes on in it.
 
 If the engine dies, the conversation goes on with your next message.
 
@@ -191,8 +202,16 @@ refused and the agent is told why: allow what the task needs with `--allowedTool
 `--max-turns`, `--max-cost-usd` and `--timeout 10m` bound the run. The agent knows of the last two, and is
 asked for its answer shortly before one is reached.
 
+The answer waits for the subagents the agent left working in the background, and has their reports.
+Commands it left running in the background are stopped with the run and named in the result.
+
+`--json-schema '{"type": "object", …}'`, or a file with one, makes the answer JSON that fits the schema:
+`dae -p "which tests fail?" --json-schema tests.json | jq .failed`. An answer that does not fit goes back
+to the agent with what is wrong, three times at most; then the run fails.
+
 `--input-format stream-json` takes one message a line on stdin,
-`{"type":"user","message":{"role":"user","content":"…"}}`, and runs a turn for each.
+`{"type":"user","message":{"role":"user","content":"…"}}`, and runs a turn for each. Commands in the
+background go on from one to the next there.
 
 `--output-format`:
 
@@ -207,7 +226,9 @@ asked for its answer shortly before one is reached.
 A `result` carries `subtype` (`success`, `error`, `unauthorized`, `unreachable`, `waiting_for_operator`,
 `timeout`, `limit`, `interrupted`, `usage`), `is_error`, `result` (the answer), `session_id`, `run_id`,
 `exit_code`, `duration_ms`, `tool_calls` and, on failure, `error`. On this machine also `num_turns` (model
-requests), `total_cost_usd` (left out when a price is not known), `usage` and `permission_denials`.
+requests), `total_cost_usd` (left out when a price is not known), `usage`, `permission_denials` and
+`background_commands`: what still ran, each with its `id`, `command` and `state`, `stopped` or `running`.
+With `--json-schema` the value itself is in `structured_output`.
 
 ### Exit codes
 

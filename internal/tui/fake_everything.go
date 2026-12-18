@@ -85,6 +85,45 @@ func (f *Fake) startJob(command, description string) string {
 	return id
 }
 
+func (f *Fake) Suggest(ctx context.Context) (string, error) {
+	if !f.sleep(ctx, 10) {
+		return "", ctx.Err()
+	}
+	return f.Suggestion, nil
+}
+
+func (f *Fake) skills() []SkillInfo {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return []SkillInfo{
+		{Name: "review", Description: "Review the changes on this branch", Scope: "project", Source: "/work/project/.claude/skills/review/SKILL.md", Enabled: !f.skillsOff["review"], Typed: true},
+		{Name: "release-notes", Description: "Draft release notes from the commits since the last tag", Scope: "user", Source: "/home/you/.claude/skills/release-notes/SKILL.md", Enabled: !f.skillsOff["release-notes"], Typed: true},
+		{Name: "house-style", Description: "How text in this project is written", Scope: "project", Source: "/work/project/.claude/skills/house-style/SKILL.md", Enabled: !f.skillsOff["house-style"]},
+	}
+}
+
+func (f *Fake) Skills(context.Context) ([]SkillInfo, error) { return f.skills(), nil }
+
+func (f *Fake) EnableSkill(_ context.Context, name string, enabled bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.skillsOff == nil {
+		f.skillsOff = map[string]bool{}
+	}
+	f.skillsOff[name] = !enabled
+	return nil
+}
+
+func (f *Fake) Checkup(ctx context.Context) ([]Check, error) {
+	return []Check{
+		{Label: "version", OK: true, Text: "dae 0.1.0-dev (linux/amd64)"},
+		{Label: "settings", OK: true, Text: "4 permission rules"},
+		{Label: "engine", OK: true, Text: "0.1.0 (process 4211)"},
+		{Label: "anthropic", OK: true, Text: "answers; the key is in the keychain"},
+		{Label: "openai", Text: "The provider did not accept this key (401). Add another with /login."},
+	}, nil
+}
+
 // FakeLocal is the fake as an agent on this machine, which keeps the person's own keys in place of a
 // pairing.
 type FakeLocal struct {

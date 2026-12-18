@@ -134,7 +134,7 @@ impl Gate for Lender {
             "title": ask.title,
         });
         if let Some(running) = self.running.lock().unwrap().get(&ask.call_id) {
-            rights(&mut params, running.hook, &running.granted);
+            rights(&mut params, &running.agent, running.hook, &running.granted);
         }
         let peer = &session.engine.peer;
         match peer.request("permission.request", params).await {
@@ -146,7 +146,10 @@ impl Gate for Lender {
 }
 
 /// What a hook and the skills in use said of a call, for the client's guard.
-pub fn rights(params: &mut Value, hook: Option<Permission>, granted: &[String]) {
+pub fn rights(params: &mut Value, by: &Agent, hook: Option<Permission>, granted: &[String]) {
+    if let Some(mode) = by.mode {
+        params["mode"] = json!(mode.name());
+    }
     if let Some(hook) = hook {
         params["hook"] = json!(hook);
     }

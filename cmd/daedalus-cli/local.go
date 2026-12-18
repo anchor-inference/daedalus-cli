@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,6 +34,8 @@ type session struct {
 	// local is the same backend when the agent runs on this machine.
 	local *local.Backend
 	end   func()
+	// tree is the worktree it runs in, nil without one.
+	tree *worktree
 	// remote is --remote-control with its name, nil without it; globals say where to connect.
 	remote  *string
 	globals globals
@@ -207,6 +208,11 @@ func openLocal(ctx context.Context, c *chat, t terminal) (*session, error) {
 			return nil, usageError{err}
 		}
 	}
+	if c.schema != "" {
+		if o.AnswerSchema, err = fileOrJSON(c.schema); err != nil {
+			return nil, usageError{fmt.Errorf("--json-schema: %w", err)}
+		}
+	}
 	if deadline, ok := ctx.Deadline(); ok {
 		o.Deadline = deadline
 	}
@@ -223,6 +229,21 @@ func openLocal(ctx context.Context, c *chat, t terminal) (*session, error) {
 		}
 	}
 
+	var tree *worktree
+	if c.worktree.value != nil {
+		// Everything the command line names was read by now, from where it was typed.
+		if tree, err = openWorktree(o.Cwd, o.DataDir, *c.worktree.value, o.State, o.Trusted, t.err); err != nil {
+			return nil, err
+		}
+		o.Cwd = permission.Real(tree.cwd)
+	}
+	failed := func(err error) (*session, error) {
+		if tree != nil {
+			tree.leave(t.err)
+		}
+		return nil, err
+	}
+
 	// Before any command can run: a client killed outright takes its commands with it, and the engine.
 	if tie, err := tether.Start(); err != nil {
 		o.Log.Warn("commands will not end with this client", "err", err)
@@ -231,12 +252,12 @@ func openLocal(ctx context.Context, c *chat, t terminal) (*session, error) {
 	}
 	b, err := local.New(o)
 	if err != nil {
-		return nil, err
+		return failed(err)
 	}
-	s := &session{Backend: b, local: b, cwd: o.Cwd, guard: b.GuardName(), end: b.Close}
+	s := &session{Backend: b, local: b, cwd: o.Cwd, guard: b.GuardName(), end: b.Close, tree: tree}
 	if err := firstRun(ctx, &t, b, o, c); err != nil {
 		b.Close()
-		return nil, err
+		return failed(err)
 	}
 	return s, nil
 }
@@ -365,7 +386,7 @@ func addProvider(ctx context.Context, t *terminal, b *local.Backend, providers [
 		if id == "" {
 			fmt.Fprintln(t.out)
 			for i, p := range providers {
-				fmt.Fprintf(t.out, "  %2d. %-22s %s\n", i+1, p.Label, providerState(p))
+				fmt.Fprintf(t.out, "  %2d. %-22s %s\n", i+1, p.Label, p.State())
 			}
 			n, err := t.choose("\n  > ", len(providers), 0)
 			if err != nil {
@@ -383,20 +404,6 @@ func addProvider(ctx context.Context, t *terminal, b *local.Backend, providers [
 		}
 		fmt.Fprintf(t.out, "\n  That did not work: %v\n", err)
 	}
-}
-
-func providerState(p tui.ProviderInfo) string {
-	switch {
-	case p.Variable != "":
-		return "uses " + p.Variable + " from the environment"
-	case p.Stored:
-		return "its key is stored"
-	case p.Ready:
-		return "runs on this machine"
-	case !p.NeedsKey:
-		return "does not answer on this machine"
-	}
-	return ""
 }
 
 func connect(ctx context.Context, t *terminal, b *local.Backend, p tui.ProviderInfo) error {
@@ -631,7 +638,7 @@ func localStatus(ctx context.Context, stdout, stderr io.Writer) int {
 	}
 	for _, p := range providers {
 		if p.Ready {
-			fmt.Fprintf(w, "Provider\t%s (%s)\n", p.Label, providerState(p))
+			fmt.Fprintf(w, "Provider\t%s (%s)\n", p.Label, p.State())
 		}
 	}
 	if models, err := b.Models(ctx); err == nil {
@@ -645,92 +652,41 @@ func localStatus(ctx context.Context, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// localDoctor checks what a conversation here needs, in order.
+// localDoctor checks what a conversation here needs, in order. What /doctor shows in a conversation is the
+// same; only what would keep one from starting is looked at here first.
 func localDoctor(ctx context.Context, stdout io.Writer) int {
-	failed := false
-	check := func(label string, err error, ok string) bool {
-		if err != nil {
-			failed = true
-			fmt.Fprintf(stdout, "✗ %-18s %v\n", label, err)
-			return false
+	code := 0
+	say := func(c tui.Check) {
+		mark := "✓"
+		if !c.OK {
+			mark, code = "✗", app.ExitFailed
 		}
-		fmt.Fprintf(stdout, "✓ %-18s %s\n", label, ok)
-		return true
+		fmt.Fprintf(stdout, "%s %-18s %s\n", mark, c.Label, c.Text)
 	}
-	result := func() int {
-		if failed {
-			return app.ExitFailed
-		}
-		return 0
-	}
-	fmt.Fprintf(stdout, "  %-18s dae %s (%s/%s)\n", "version", version, runtime.GOOS, runtime.GOARCH)
 	o, err := localOptions()
-	if !check("configuration", err, o.ConfigDir) {
-		return result()
+	if err != nil {
+		say(tui.Check{Label: "configuration", Text: err.Error()})
+		return code
 	}
-	sealed := o.Store.Backend()
-	if !o.Store.Sealed() {
-		sealed += " (a file only you can read, not sealed by the system)"
-	}
-	check("keys", nil, sealed)
-	check("data", writable(o.DataDir), o.DataDir)
-	loaded := settings.Load(settings.Places{Cwd: o.Cwd, ConfigDir: o.ConfigDir, Trusted: o.Trusted})
-	for _, n := range loaded.Notices {
-		check("settings", errors.New(n), "")
-	}
-	if len(loaded.Notices) == 0 {
-		check("settings", nil, fmt.Sprintf("%d permission rules", len(loaded.Rules)))
-	}
-	trust := "trusted"
-	if !o.Trusted {
-		trust = "not trusted yet: its own settings are left out until you say so at the start"
-	}
-	check("folder", nil, o.Cwd+", "+trust)
-	path, err := engine.Find()
-	if !check("engine", err, path) {
-		return result()
+	if _, err := engine.Find(); err != nil {
+		say(tui.Check{Label: "engine", Text: err.Error()})
+		return code
 	}
 	o.Headless = true
 	b, err := local.New(o)
 	if err != nil {
-		check("shell", err, "")
-		return result()
+		say(tui.Check{Label: "shell", Text: err.Error()})
+		return code
 	}
 	defer b.Close()
-	providers, err := b.Providers(ctx)
-	st, _ := b.Status(ctx)
-	for _, item := range st.Items {
-		if item.Label == "Engine" || item.Label == "Shell" {
-			check(strings.ToLower(item.Label), err, item.Value)
-		}
+	checks, err := b.Checkup(ctx)
+	for _, c := range checks {
+		say(c)
 	}
 	if err != nil {
-		return result()
+		say(tui.Check{Label: "engine", Text: err.Error()})
 	}
-	any := false
-	for _, p := range providers {
-		if !p.Ready {
-			continue
-		}
-		any = true
-		check(p.ID, b.CheckProvider(ctx, p.ID), "answers; "+providerState(p))
-	}
-	if !any {
-		check("provider", errNoProvider, "")
-	}
-	return result()
-}
-
-func writable(dir string) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, ".check-")
-	if err != nil {
-		return err
-	}
-	_ = f.Close()
-	return os.Remove(f.Name())
+	return code
 }
 
 // usageError is a command line that asks for something that cannot be.

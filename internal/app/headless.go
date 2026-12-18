@@ -69,6 +69,8 @@ type Headless struct {
 	enc     *json.Encoder
 	sid     string
 	denials int
+	// goesOn is true while another turn may follow: what runs in the background is left alone then.
+	goesOn bool
 }
 
 // Record is one object of the json and stream-json formats. Type says which fields mean something:
@@ -99,7 +101,18 @@ type Record struct {
 	CostUSD    *float64       `json:"total_cost_usd,omitempty"`
 	Usage      *Tokens        `json:"usage,omitempty"`
 	Denials    []local.Denial `json:"permission_denials,omitempty"`
-	Error      string         `json:"error,omitempty"`
+	Background []Job          `json:"background_commands,omitempty"`
+	// Structured is the answer as the schema of --json-schema wants it.
+	Structured json.RawMessage `json:"structured_output,omitempty"`
+	Error      string          `json:"error,omitempty"`
+}
+
+// Job is a command that still ran in the background when the turn ended. State is "stopped", or
+// "running" in a stream of messages, where it goes on for the next one.
+type Job struct {
+	ID      string `json:"id"`
+	Command string `json:"command"`
+	State   string `json:"state"`
 }
 
 // Tokens is the use of a turn, named as the Messages API names it.
@@ -190,6 +203,7 @@ func (h *Headless) RunStream(ctx context.Context, in io.Reader) int {
 		}
 	}()
 	code := ExitOK
+	h.goesOn = true
 	for {
 		select {
 		case <-ctx.Done():
@@ -274,8 +288,11 @@ type end struct {
 	code   int
 	limit  bool
 	answer string
-	usage  *tui.Usage
-	err    error
+	// structured is the answer as the schema wants it; a script that reads text gets this and not what
+	// stands around it.
+	structured json.RawMessage
+	usage      *tui.Usage
+	err        error
 }
 
 func (h *Headless) turn(ctx context.Context, prompt tui.Prompt) int {
@@ -408,7 +425,7 @@ func (h *Headless) turn(ctx context.Context, prompt tui.Prompt) int {
 			if !started || (run != "" && e.RunID != "" && e.RunID != run) {
 				continue
 			}
-			out.answer = answer()
+			out.answer, out.structured = answer(), e.Structured
 			if e.Usage.Requests > 0 {
 				out.usage = &e.Usage
 			}
@@ -438,24 +455,59 @@ func orElse(s, other string) string {
 	return s
 }
 
+// background gives account of the commands that still run in the background. Nobody is left to see
+// what they do after a single run, so they are ended here, before the result names them, and not
+// silently with the process.
+func (h *Headless) background() []Job {
+	b, ok := h.Backend.(interface {
+		tui.JobKeeper
+		Jobs() []tui.Job
+	})
+	if !ok {
+		return nil
+	}
+	var out []Job
+	for _, j := range b.Jobs() {
+		if j.State != tui.JobRunning {
+			continue
+		}
+		state := "running"
+		if !h.goesOn {
+			if b.KillJob(context.Background(), j.ID) != nil {
+				continue
+			}
+			state = "stopped"
+		}
+		out = append(out, Job{ID: j.ID, Command: j.Command, State: state})
+	}
+	return out
+}
+
 func (h *Headless) finish(e end) int {
+	background := h.background()
 	subtype := map[int]string{ExitOK: "success", ExitFailed: "error", ExitAuth: "unauthorized", ExitUnreachable: "unreachable",
 		ExitWaiting: "waiting_for_operator", ExitTimeout: "timeout", ExitInterrupted: "interrupted", ExitUsage: "usage"}[e.code]
 	if e.limit {
 		subtype = "limit"
 	}
 	if h.Format == FormatText {
+		if len(e.structured) > 0 {
+			e.answer = string(e.structured)
+		}
 		if e.answer != "" {
 			fmt.Fprintln(h.Stdout, strings.TrimRight(e.answer, "\n"))
 		}
 		if e.err != nil {
 			fmt.Fprintln(h.Stderr, "dae: "+e.err.Error())
 		}
+		for _, j := range background {
+			fmt.Fprintf(h.Stderr, "dae: stopped in the background: %s\n", firstLine(j.Command))
+		}
 		return e.code
 	}
 	code, isErr := e.code, e.code != ExitOK
 	r := Record{Type: "result", Subtype: subtype, SessionID: h.sid, RunID: e.run, Result: e.answer, IsError: &isErr,
-		ExitCode: &code, DurationMs: time.Since(e.start).Milliseconds(), ToolCalls: e.tools}
+		ExitCode: &code, DurationMs: time.Since(e.start).Milliseconds(), ToolCalls: e.tools, Background: background, Structured: e.structured}
 	if u := e.usage; u != nil {
 		r.NumTurns = u.Requests
 		r.Usage = &Tokens{Input: u.InputTokens, Output: u.OutputTokens, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite}

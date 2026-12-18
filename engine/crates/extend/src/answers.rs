@@ -3,10 +3,10 @@
 use serde_json::{Value, json};
 
 use crate::hooks::{HookEvent, Outcome, Permission};
-use crate::{Extensions, held, instructions};
+use crate::{Extensions, Kind, held, instructions};
 
 impl Extensions {
-    /// Answers `commands.list`, `agents.list`, `hooks.list`, `memory.files` and the `mcp.` methods.
+    /// Answers `commands.list`, `agents.list`, `hooks.list`, `memory.files`, the `skills.` and the `mcp.` methods.
     /// The error is a sentence for the person. `None` when the method is another's.
     pub async fn call(&self, method: &str, params: &Value) -> Option<Result<Value, String>> {
         let name = params["name"].as_str().unwrap_or_default();
@@ -28,6 +28,18 @@ impl Extensions {
                 });
                 Ok(json!({"files": files.collect::<Vec<_>>()}))
             }
+            "skills.list" => {
+                let skills = self.skills();
+                let skills = skills.iter().filter(|skill| skill.kind == Kind::Skill);
+                Ok(json!({"skills": skills.map(|skill| json!({
+                    "name": skill.name, "description": skill.description, "scope": skill.scope,
+                    "path": skill.path, "enabled": skill.on, "typed": skill.for_person,
+                })).collect::<Vec<_>>()}))
+            }
+            "skills.set_enabled" => match params["enabled"].as_bool() {
+                Some(on) => done(self.set_skill(name, on)),
+                None => Err("`enabled` must be true or false.".to_owned()),
+            },
             "mcp.list" => Ok(json!({"servers": self.mcp.list()})),
             "mcp.restart" => done(self.mcp.restart(name)),
             "mcp.set_enabled" => match params["enabled"].as_bool() {

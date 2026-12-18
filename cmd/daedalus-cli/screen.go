@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/anchor-inference/daedalus-cli/internal/app"
 	"github.com/anchor-inference/daedalus-cli/internal/auth"
 	"github.com/anchor-inference/daedalus-cli/internal/client"
 	"github.com/anchor-inference/daedalus-cli/internal/config"
+	"github.com/anchor-inference/daedalus-cli/internal/local"
 	"github.com/anchor-inference/daedalus-cli/internal/remote"
 	"github.com/anchor-inference/daedalus-cli/internal/tui"
 )
@@ -20,8 +22,7 @@ func startRequest(resume string, cont bool, prompt string) tui.StartRequest {
 }
 
 // show shows a session: the full interface on a terminal, line mode with --plain or when stdin or
-// stdout is not one (a pipe, an editor's shell), since the interface needs cursor control. Leaving a
-// conversation of this machine says how to come back to it.
+// stdout is not one (a pipe, an editor's shell), since the interface needs cursor control.
 func (s *session) show(ctx context.Context, request tui.StartRequest, plain bool, in io.Reader, out io.Writer) error {
 	shown := tui.Backend(s.Backend)
 	var newer <-chan string
@@ -51,9 +52,6 @@ func (s *session) show(ctx context.Context, request tui.StartRequest, plain bool
 			return err
 		}
 	}
-	if s.local != nil && s.local.Resumable() {
-		fmt.Fprintf(out, "Go on with this conversation:\n  %s --resume %s\n", name(), s.local.SessionID())
-	}
 	// Said on leaving, and only if the answer is there: an update is never worth a wait, nor a line
 	// in the conversation.
 	select {
@@ -65,6 +63,27 @@ func (s *session) show(ctx context.Context, request tui.StartRequest, plain bool
 	default:
 	}
 	return nil
+}
+
+// farewell looks after the worktree and says how to come back to the conversation. A headless run says
+// the first only, and where it does not mix with the answer.
+func (s *session) farewell(headless bool, stdout, stderr io.Writer) {
+	out := stdout
+	if headless {
+		out = stderr
+	}
+	back := name()
+	if s.tree != nil {
+		if s.tree.leave(out) {
+			back = "cd " + local.ShellQuote(s.cwd) + " && " + back
+		} else {
+			// The same name makes the same folder, which is where the conversation belongs.
+			back += " --worktree " + s.tree.name
+		}
+	}
+	if !headless && s.local != nil && s.local.Resumable() {
+		fmt.Fprintf(out, "Go on with this conversation:\n  %s --resume %s\n", back, s.local.SessionID())
+	}
 }
 
 // remoteControl puts remote control over a backend whose agent runs on this machine. The server it
@@ -87,21 +106,43 @@ func remoteControl(inner tui.Backend, g globals) (remote.Controller, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The screen and the connection both come here.
+	var mu sync.Mutex
+	token := func(server string) string {
+		// The stored token belongs to the server the profile was paired with, and is told to no other.
+		if server == "" || server != cfg.Profiles[sel.Name].Server {
+			return ""
+		}
+		token, _, err := auth.Token(store, sel.Name)
+		if err != nil || !client.IsDeviceToken(token) {
+			return ""
+		}
+		return token
+	}
 	return remote.Wrap(inner, remote.Options{
 		Version: version, Server: sel.Profile.Server, Log: logger(),
 		Token: func(server string) string {
-			// The stored token belongs to the server the profile was paired with, and is told to no other.
-			if server != cfg.Profiles[sel.Name].Server {
-				return ""
+			mu.Lock()
+			defer mu.Unlock()
+			return token(server)
+		},
+		Paired: func() string {
+			mu.Lock()
+			defer mu.Unlock()
+			if _, err := store.Get(sel.Name); err != nil {
+				return "" // one from the environment is not ours to forget
 			}
-			token, _, err := auth.Token(store, sel.Name)
-			if err != nil || !client.IsDeviceToken(token) {
-				return ""
-			}
-			return token
+			return cfg.Profiles[sel.Name].Server
 		},
 		Save: func(server string, approved auth.Approved) error {
+			mu.Lock()
+			defer mu.Unlock()
 			return app.SaveLogin(store, cfg, sel.Name, server, approved)
+		},
+		Forget: func() error {
+			mu.Lock()
+			defer mu.Unlock()
+			return app.ForgetLogin(store, cfg, sel.Name)
 		},
 	}), nil
 }

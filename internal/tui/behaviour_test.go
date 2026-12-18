@@ -388,6 +388,147 @@ func TestLoginOfALocalAgentNeverShowsTheKey(t *testing.T) {
 	}
 }
 
+// paired is an agent on this machine that is paired with a server as well.
+type paired struct {
+	*FakeLocal
+	server string
+}
+
+func (p *paired) PairedWith() string { return p.server }
+
+func (p *paired) Unpair(context.Context) error { p.server = ""; return nil }
+
+func TestLogoutForgetsAKeyOrThePairing(t *testing.T) {
+	h := newHarness(t, 100, 30)
+	k := &paired{NewFakeLocal("/work/project"), "http://127.0.0.1:8765"}
+	h.m.backend = k
+	h.typeText("/logout")
+	h.key("enter")
+	h.golden("logout")
+	h.key("down", "enter")
+	h.contains("no longer paired with http://127.0.0.1:8765")
+	if k.server != "" || !k.stored["openai"] {
+		t.Fatalf("%+v %v", k.server, k.stored)
+	}
+	h.typeText("/logout anthropic")
+	h.key("enter")
+	h.contains("stored are: openai")
+	h.typeText("/logout OpenAI")
+	h.key("enter")
+	h.contains("It still works until you revoke it")
+	if k.stored["openai"] {
+		t.Fatal("the key was kept")
+	}
+	h.typeText("/logout")
+	h.key("enter")
+	h.contains("No key and no pairing is stored")
+}
+
+func TestTheContextListAgreesWithItsSquares(t *testing.T) {
+	h := newHarness(t, 100, 30)
+	g := h.m.theme.Glyphs
+	rows := strings.Split(ansi.Strip(strings.Join(contextRows(renderContext{theme: h.m.theme, width: 100}, ContextUsage{Model: "Sonnet", Window: 200_000, CompactAt: 170_000, Used: 9_050, Parts: []ContextPart{
+		{Name: "system", Label: "System prompt", Tokens: 9_000},
+		{Name: "mcp", Label: "MCP tools"},
+		{Name: "skills", Label: "Skills", Tokens: 50},
+		{Name: "reserved", Label: "Kept free", Tokens: 30_000},
+		{Name: "free", Label: "Free", Tokens: 160_950},
+	}}), "\n")), "\n")
+	squares, list := "", map[string]string{}
+	for i, row := range rows {
+		if i < 10 {
+			squares += string([]rune(row)[:20])
+		}
+		for _, label := range []string{"System prompt", "MCP tools", "Skills", "Kept free", "Free"} {
+			if right := string([]rune(row)[23:]); strings.Contains(right, " "+label+" ") {
+				list[label] = right
+			}
+		}
+	}
+	for label, mark := range map[string]string{"System prompt": g.Cell, "MCP tools": " ", "Skills": g.CellPart, "Kept free": g.CellHeld, "Free": g.CellFree} {
+		if !strings.HasPrefix(list[label], mark+" "+label) {
+			t.Errorf("%s stands as %q, not with %q", label, list[label], mark)
+		}
+	}
+	if !strings.Contains(list["Skills"], "<0.1%") {
+		t.Errorf("fifty tokens are %q", list["Skills"])
+	}
+	for mark, n := range map[string]int{g.Cell: 4, g.CellPart: 2, g.CellHeld: 15, g.CellFree: 79} {
+		if got := strings.Count(squares, mark); got != n {
+			t.Errorf("%d squares %q, not %d", got, mark, n)
+		}
+	}
+}
+
+func TestThePredictedPromptIsTakenOrForgotten(t *testing.T) {
+	h := newHarness(t, 100, 30)
+	h.fake.Suggestion = "say\u200b it\x1b[31m again"
+	prompt := func(text string) {
+		h.typeText(text)
+		h.key("enter")
+		h.pumpTurn()
+	}
+	prompt("hello")
+	h.contains("❯ say it again")
+	if !h.m.editor.Empty() {
+		t.Fatal("it is in the input before anybody took it")
+	}
+	h.key("enter")
+	if h.m.running {
+		t.Fatal("enter sent what nobody typed")
+	}
+	h.key("tab")
+	if got := h.m.editor.Value(); got != "say it again" {
+		t.Fatalf("tab gave %q", got)
+	}
+	h.key("enter")
+	h.pumpTurn()
+	h.key("right")
+	if got := h.m.editor.Value(); got != "say it again" {
+		t.Fatalf("right gave %q", got)
+	}
+	h.key("ctrl+u")
+	prompt("once more")
+	h.typeText("x")
+	h.key("backspace")
+	h.lacks("❯ say it again\n")
+	if h.m.suggestion.text != "" {
+		t.Fatal("typing did not forget it")
+	}
+	off := false
+	h.m.prefs.Suggestions = &off
+	prompt("and again")
+	if h.m.suggestion.text != "" {
+		t.Fatal("it is asked for although it is off")
+	}
+}
+
+func TestASkillIsSwitchedOffAndOn(t *testing.T) {
+	h := newHarness(t, 100, 30)
+	h.typeText("/skills")
+	h.key("enter")
+	h.key("space")
+	h.golden("skills")
+	h.key("esc")
+	h.typeText("/rev")
+	h.lacks("Review the changes on this branch")
+	h.key("esc", "ctrl+u")
+	h.typeText("/skills")
+	h.key("enter", "enter")
+	h.contains("Skills")
+	h.key("space", "enter")
+	if got := h.m.editor.Value(); got != "/review " {
+		t.Fatalf("the prompt is %q", got)
+	}
+}
+
+func TestDoctorSaysWhatIsWrong(t *testing.T) {
+	h := newHarness(t, 100, 30)
+	h.typeText("/doctor")
+	h.key("enter")
+	h.golden("doctor")
+}
+
 func TestALateAnswerDoesNotLandInAnotherDialog(t *testing.T) {
 	h := newHarness(t, 100, 30)
 	asked := h.m.openMCP()

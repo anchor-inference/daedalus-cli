@@ -200,7 +200,7 @@ func (b *Backend) translate(e engine.Event, stream map[string]bool) []tui.Event 
 		})
 	case "turn.ended":
 		return decode(e, func(p engine.TurnEnded) []tui.Event {
-			out := tui.TurnEnded{RunID: p.RunID, At: at(p.At), Usage: usageOf(p.Usage, 0, 0),
+			out := tui.TurnEnded{RunID: p.RunID, At: at(p.At), Usage: usageOf(p.Usage, 0, 0), Structured: p.Structured,
 				Outcome: map[string]tui.TurnOutcome{"interrupted": tui.TurnInterrupted, "failed": tui.TurnFailed, "limit": tui.TurnLimited}[p.Outcome]}
 			out.Usage.Duration = time.Duration(p.DurationMs) * time.Millisecond
 			if p.Error != nil {
@@ -302,7 +302,7 @@ func (b *Backend) onOutput(callID, text string) {
 
 // onJob tells the screen of a background job, and the agent when it ended and it does not know.
 func (b *Backend) onJob(e hands.JobEvent) {
-	b.emit(tui.JobsChanged{Items: b.jobs()})
+	b.emit(tui.JobsChanged{Items: b.Jobs()})
 	b.mu.Lock()
 	p, id, live, closed := b.proc, b.session.ID, b.live, b.closed
 	if e.State == hands.JobRunning {
@@ -316,7 +316,8 @@ func (b *Backend) onJob(e hands.JobEvent) {
 	_ = p.Notify("job.changed", engine.JobChanged{SessionID: id, JobID: e.ID, Command: e.Command, State: string(e.State), ExitCode: e.ExitCode, Tail: e.Tail})
 }
 
-func (b *Backend) jobs() []tui.Job {
+// Jobs are the background commands, ended ones too.
+func (b *Backend) Jobs() []tui.Job {
 	var out []tui.Job
 	for _, j := range b.hands.Jobs() {
 		job := tui.Job{ID: j.ID, Command: j.Command, Description: j.Description, State: tui.JobState(j.State), Started: j.Started, Ended: j.Ended}

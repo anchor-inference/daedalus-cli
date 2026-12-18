@@ -152,18 +152,11 @@ func cmdLogout(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, err)
 	}
-	if err := store.Delete(sel.Name); err != nil && !errors.Is(err, auth.ErrNotFound) {
+	server := cfg.Profiles[sel.Name].Server
+	if err := app.ForgetLogin(store, cfg, sel.Name); err != nil {
 		return fail(stderr, err)
 	}
-	p := cfg.Profiles[sel.Name]
-	p.DeviceID, p.DeviceName = "", ""
-	if sel.Known {
-		cfg.Profiles[sel.Name] = p
-		if err := cfg.Save(); err != nil {
-			return fail(stderr, err)
-		}
-	}
-	fmt.Fprintf(stdout, "Logged out of %s. The device stays in the app's Settings → Devices until you revoke it there.\n", orNone(p.Server))
+	fmt.Fprintf(stdout, "Logged out of %s. The device stays in the app's Settings → Devices until you revoke it there.\n", orNone(server))
 	return 0
 }
 

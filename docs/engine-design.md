@@ -103,6 +103,7 @@ impl Extensions {
     pub fn searches(&self) -> bool;                        // a search service is set up
 
     pub fn skills(&self) -> Vec<Skill>;                    // commands are skills of kind Command
+    pub fn set_skill(&self, name: &str, on: bool) -> Result<(), String>;           // for this folder
     pub fn commands(&self) -> Vec<CommandInfo>;            // what a person can type, MCP prompts too
     pub async fn expand(&self, request: Expand<'_>) -> Result<Expanded, String>;   // command.run
     pub fn agents(&self) -> Vec<AgentDefinition>;          // built-ins `general-purpose`, `explore` too

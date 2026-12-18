@@ -728,6 +728,12 @@ func (m *Model) placeholder() string {
 		return "Press up to edit queued messages"
 	case m.running:
 		return ""
+	case m.suggestion.text != "":
+		if m.screenReader() {
+			// Nobody hears that it is dim.
+			return "suggested, tab to take it: " + m.suggestion.text
+		}
+		return m.suggestion.text
 	case !m.hasPrompted():
 		return `Try "explain what this project does"`
 	}

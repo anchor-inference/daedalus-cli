@@ -35,7 +35,7 @@ in both directions; an answer may come in any order. A line may be up to 64 MiB 
 Errors use JSON-RPC's `error` with a `code`, a `message` a person can read, and `data.reason`, one of
 `unauthorized` (no or refused credentials; `data.provider`), `rate_limited` (`data.retry_after_ms`),
 `overloaded`, `context_too_long`, `unreachable`, `unknown_model`, `unknown_session`, `busy`,
-`not_running`, `cancelled`, `invalid`, `internal`.
+`not_running`, `cancelled`, `invalid`, `unfit_answer`, `internal`.
 
 ## Client to engine
 
@@ -46,13 +46,13 @@ Errors use JSON-RPC's `error` with a `code`, a `message` a person can read, and 
 | `providers.list` | → `{providers: [{id, label, wire, configured, env, key_url}]}`: every provider that could be used, and whether it has a credential |
 | `providers.check` | `{provider, key?}` → `{ok, models?, error?}`: one cheap authenticated request; `models` is how many the provider lists, where it says |
 | `models.list` | `{session_id?}` → `{default, small, models: [Model]}`: the models of configured providers; with a session, of those its folder configures too. Those that list their own are asked again when their list is old, for at most a second and a half |
-| `session.open` | `{cwd, trusted, resume?: <id>, continue?: bool, fork?: bool, model?, effort?, tools: [ToolSpec], append_system_prompt?, headless?, ephemeral?, max_turns?, max_cost_usd?, deadline_ms?, settings?, mcp_servers?}` → `{session: SessionInfo, history: [Event], queue, todos, usage, context}` |
+| `session.open` | `{cwd, trusted, resume?: <id>, continue?: bool, fork?: bool, model?, effort?, tools: [ToolSpec], append_system_prompt?, headless?, ephemeral?, max_turns?, max_cost_usd?, deadline_ms?, answer_schema?, settings?, mcp_servers?}` → `{session: SessionInfo, history: [Event], queue, todos, usage, context}` |
 | `session.close` | `{session_id}` → `{}`: what still runs is interrupted |
 | `session.list` | `{cwd?, query?, limit?}` → `{sessions: [{id, title, cwd, branch, created_at, updated_at, messages, last_prompt, cost_usd}]}`, newest first |
 | `session.history` | `{session_id}` → `{history: [Event]}`: a saved conversation read from its file, for a preview. The session is not opened: no hook and no MCP server starts |
 | `session.rename`, `session.delete` | `{session_id, title}` / `{session_id}` → `{}` |
 | `session.messages` | `{session_id, after?: int}` → `{messages: [Message], next: int}`: the core's message records, for export and for mirroring the conversation in the app |
-| `session.rewind` | `{session_id, prompt_id, summarize?: bool}` → `{session, history}`: cuts the conversation before that prompt; with `summarize` the cut part is replaced by a summary of it |
+| `session.rewind` | `{session_id, prompt_id, summarize?: bool}` → `{session, history}`: cuts the conversation before that prompt; with `summarize` the cut part is replaced by a summary of it, shown by a `compaction` event at the end of `history` |
 | `session.prompts` | `{session_id}` → `{prompts: [{id, text, at}]}`, oldest first |
 | `session.clear` | `{session_id}` → `{session, history: []}`: a new session in the same folder |
 | `turn.send` | `{session_id, text, images?: [{mime, data_b64, name}], client_id, mode: "auto" \| "queue", context?: [{title, text}]}` → `{queued: bool}`. `auto` starts a turn, or steers the running one at its next model request; `queue` waits for the turn to end. `context` is what the client attaches: files named with `@`, the output of `!` commands |
@@ -60,16 +60,19 @@ Errors use JSON-RPC's `error` with a `code`, a `message` a person can read, and 
 | `queue.withdraw` | `{session_id, id}` → `{text}` |
 | `session.set_model` | `{session_id, model, effort?}` → `{model, effort}`; from the next request on |
 | `session.set_guard` | `{session_id, guard}` → `{}`: so the prompt can say plan mode is on |
-| `session.compact` | `{session_id, focus?}` → `{}`; progress comes as events |
+| `session.compact` | `{session_id, focus?, prompt_id?}` → `{}`; progress comes as events. With `prompt_id` what came before that prompt is summarised, and the prompt and everything after it stay as they are; not while a turn runs, nor when the prompt is in a summary itself |
 | `session.context` | `{session_id}` → `Context`: what fills the window, by part |
 | `session.usage` | `{session_id}` → `Usage` |
 | `commands.list` | `{session_id}` → `{commands: [{name, description, args, source: "command" \| "skill" \| "mcp", scope: "user" \| "project"}]}` |
 | `command.run` | `{session_id, name, args, client_id}` → `{}`: expands a custom command or a skill into a prompt and sends it. Commands it holds run as `Bash` calls of the client before it answers. A skill that asks for a conversation of its own runs as a subagent at the start of the turn |
 | `hook.run` | `{session_id, event: "PermissionRequest" \| "Notification", tool_name?, tool_input?, message?, title?, notification_type?}` → `{decision?: "allow" \| "deny", message?, input?}`: the hooks of a moment only the client sees, a question put to the person. It asks before it draws the question |
 | `agents.list`, `hooks.list`, `memory.files` | `{session_id}` → what is loaded and from which file |
+| `skills.list` | `{session_id}` → `{skills: [{name, description, scope, path, enabled, typed}]}`: those that are switched off too. `typed` is false for one that only the model starts |
+| `skills.set_enabled` | `{session_id, name, enabled}` → `{}`: kept per folder. One that is off is not listed for the model, is not in `commands.list` and does not start. The list in the system prompt of a running session stays as it is |
 | `mcp.list` | `{session_id}` → `{servers: [{name, scope, state, tools, error?, needs_auth}]}` |
 | `mcp.restart`, `mcp.set_enabled`, `mcp.login` | `{session_id, name}`, with `enabled` for the second, kept per folder. `mcp.login` → `{url}`: the client opens it; the engine waits for the browser to come back on a loopback address and reports by `mcp.changed` |
 | `btw.ask` | `{session_id, text}` → `{text}`: a side question answered from the conversation and not added to it |
+| `prompt.suggest` | `{session_id}` → `{text}`: the prompt the person probably types next, asked of the small model after a turn with the end of it alone. Empty when none is likely, in a `headless` session, when a model's price is not known, and when the request would cost more than a hundredth of the turn. Its cost counts in the session's usage |
 | `shutdown` | → `{}`, then the process exits |
 
 `$/cancel {id}` as a notification cancels a request in flight, in either direction; the cancelled
@@ -80,7 +83,12 @@ ignores that answer.
 exit_code?, tail}` is a notification from the client: a background job, which lives in the client,
 changed. A job that ended is told to the model at its next request, with `tail` (the last lines of
 its output); when no turn is running, one is started for it, with `turn.started` and no
-`user.message`. A job the model itself just read to its end, or killed, should not be reported.
+`user.message`, but not in a `headless` session, where a turn begins with a message only. A job the model itself just read to its end, or killed, should not be reported.
+
+`answer_schema` is a JSON schema (one that stands alone: nothing it refers to is fetched). The model is
+told of it in the conversation, an answer that does not fit goes back to it with what is wrong, three
+times at most, and then the turn fails with the reason `unfit_answer`. `turn.ended` has the value as
+`structured_output`; after a `limit` only when the last answer fits. A schema that is none is `invalid`.
 
 `settings` is an object with the keys of the settings files, laid over all of them; `mcp_servers` has
 the shape of `.mcp.json`, `{mcpServers: {<name>: {…}}}`, and its servers replace those of the same
@@ -125,7 +133,8 @@ leaves out what was read from or written to the cache. `requests` counts every m
 only those of the main conversation: the number that says how long the agent took to get there.
 
 `Context` is `{used, window, compact_at, parts: [{name, label, tokens}]}` with the parts `system`,
-`tools`, `mcp`, `instructions`, `skills`, `agents`, `messages`, `reserved` and `free`.
+`tools`, `mcp`, `instructions`, `skills`, `agents`, `messages`, `reserved` and `free`. `mcp` is there when
+servers are set up.
 
 ## Engine to client
 
@@ -133,8 +142,8 @@ Requests, which the client answers:
 
 | Method | Params → result |
 |---|---|
-| `tool.call` | `{session_id, call_id, name, input, parent?, hook?, granted?, asked?}` → `{content: [{type: "text", text} \| {type: "image", mime, data_b64}], is_error, meta?}`. One of the client's tools. The client applies the guard, asks the person if it must, and answers a refusal as an error result whose text is what the model should read. `meta` is stored beside the result and given back in history, for drawing (a file's change). Two of its fields the engine reads: `changed_files: [path]`, the files this call changed, and `exit_code: int` of a command that ran to its end. `hook` and `granted` as below. `asked` is the input the model gave, when a `PreToolUse` hook put `input` in its place: `input` is run, and the rules and the person decide about `asked`; what is forbidden is forbidden in either form |
-| `permission.request` | `{session_id, call_id, name, input, read_only, title, hook?, granted?}` → `{decision: "allow" \| "deny", message?}`. A tool the engine runs itself (an MCP tool, a web request): the client's rules decide it the same way. `hook` is `"allow"` or `"ask"` when a `PreToolUse` hook said so: `allow` skips the question but no deny rule, `ask` puts it even where a rule allows. `granted` is the permission rules a skill in use brings, `["Bash(git *)"]` |
+| `tool.call` | `{session_id, call_id, name, input, parent?, mode?, hook?, granted?, asked?}` → `{content: [{type: "text", text} \| {type: "image", mime, data_b64}], is_error, meta?}`. One of the client's tools. The client applies the guard, asks the person if it must, and answers a refusal as an error result whose text is what the model should read. `meta` is stored beside the result and given back in history, for drawing (a file's change). Two of its fields the engine reads: `changed_files: [path]`, the files this call changed, and `exit_code: int` of a command that ran to its end. `mode`, `hook` and `granted` as below. `asked` is the input the model gave, when a `PreToolUse` hook put `input` in its place: `input` is run, and the rules and the person decide about `asked`; what is forbidden is forbidden in either form |
+| `permission.request` | `{session_id, call_id, name, input, read_only, title, mode?, hook?, granted?}` → `{decision: "allow" \| "deny", message?}`. A tool the engine runs itself (an MCP tool, a web request): the client's rules decide it the same way. `mode` is `"plan"`, `"ask"` or `"accept-edits"` when the definition of the subagent that calls has such a `permissionMode`: it narrows the guard for this call and never widens it. `hook` is `"allow"` or `"ask"` when a `PreToolUse` hook said so: `allow` skips the question but no deny rule, `ask` puts it even where a rule allows. `granted` is the permission rules a skill in use brings, `["Bash(git *)"]` |
 | `question.ask` | `{session_id, call_id, questions: [{header, question, options: [{label, description, preview?}], multi}]}` → `{answers: [{selected: [label], custom}]}` or `{declined: true}` |
 
 Notifications. Everything that happens in a session is `event` with `{session_id, seq, kind,
@@ -161,7 +170,7 @@ payload}`; `seq` grows by one within a session while the engine runs.
 | `mcp.changed` | `{servers: […]}` |
 | `hook` | `{event, command, outcome, message?}` |
 | `notice` | `{level: "info" \| "warning" \| "error", text}` |
-| `turn.ended` | `{run_id, outcome: "completed" \| "interrupted" \| "failed" \| "limit", error?: {reason, message, provider?}, at, duration_ms, usage}`: the usage of this turn alone |
+| `turn.ended` | `{run_id, outcome: "completed" \| "interrupted" \| "failed" \| "limit", error?: {reason, message, provider?}, at, duration_ms, usage, structured_output?}`: the usage of this turn alone |
 
 `history` in a result is the same events, without deltas, as they would be replayed: `user.message`,
 `message.done` (with `channel: "thinking"` for reasoning), `tool.started`, `tool.finished`,

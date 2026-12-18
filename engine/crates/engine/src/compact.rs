@@ -21,7 +21,7 @@ use crate::prompt;
 use crate::protocol::{Problem, Reason, now_ms};
 use crate::side;
 use crate::tools::{Toolbox, save, todo};
-use crate::transcript::{Messages, Record, arguments, calls, results, user_message};
+use crate::transcript::{Record, arguments, calls, results, user_message};
 use crate::tuning;
 use crate::weight;
 
@@ -46,7 +46,7 @@ pub async fn make_room(agent: &Arc<Agent>, model: &Model) -> Result<(), Problem>
             return Ok(());
         }
     }
-    summarise(agent, model, "", "auto").await
+    summarise(agent, model, "", "auto", None).await
 }
 
 pub fn definitions(
@@ -119,19 +119,21 @@ fn evict(agent: &Agent, history: &[Arc<Message>], batch: &[String]) {
     agent.memory.lock().unwrap().changed("eviction");
 }
 
-/// Replace all but the latest messages by a summary.
+/// Replace all but the latest messages by a summary, or those before `until` when the person says
+/// where to stop.
 pub async fn summarise(
     agent: &Arc<Agent>,
     model: &Model,
     focus: &str,
     reason: &str,
+    until: Option<usize>,
 ) -> Result<(), Problem> {
     let history = agent.stage.history();
     let unanswered = history
         .iter()
         .rposition(|message| message.role != MessageRole::User)
         .map_or(0, |last| last + 1);
-    if unanswered == 0 {
+    if until.unwrap_or(unanswered) == 0 {
         // All there is has just been said. Nothing can be left out of it.
         return Err(if reason == "auto" {
             Problem::new(Reason::ContextTooLong, "the message is too long")
@@ -159,7 +161,8 @@ pub async fn summarise(
     );
     let started = json!({"state": "started", "reason": reason, "before": before});
     agent.stage.event("compaction", started);
-    let summary = match write(agent, model, &focus, &history, before).await {
+    let read = &history[..until.unwrap_or(history.len())];
+    let summary = match write(agent, model, &focus, read, before).await {
         Ok(summary) => summary,
         Err(problem) => {
             let failed = json!({"state": "failed", "reason": reason, "error": problem.message});
@@ -167,12 +170,11 @@ pub async fn summarise(
             return Err(problem);
         }
     };
-    let total = weight::messages(&history);
-    let from = tail(
-        &history,
-        tuning::tail_tokens(model.context_window).min(total / 4),
-    )
-    .min(unanswered);
+    let from = until.unwrap_or_else(|| {
+        let share = weight::messages(&history) / 4;
+        let budget = tuning::tail_tokens(model.context_window).min(share);
+        tail(&history, budget).min(unanswered)
+    });
     let head = Arc::new(head(agent, &history[..from], &summary));
     let fixed = weight::text(&agent.system) + weight::tools(&offered);
     let after = fixed + weight::message(&head) + weight::messages(&history[from..]);
@@ -200,7 +202,7 @@ async fn write(
     agent: &Arc<Agent>,
     model: &Model,
     focus: &str,
-    history: &Messages,
+    history: &[Arc<Message>],
     used: i64,
 ) -> Result<String, Problem> {
     let opened = agent.open(&model.id)?;

@@ -1,0 +1,30 @@
+
+ ▚▖ ▟▙ ▗▞  Daedalus
+ ▝▜▛▘▝▜▛▘  claude-sonnet · http://127.0.0.1:8765
+   ▜▄▄▛    /work/project
+
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Go back
+
+  Prompt: Split the cursor logic out of the store
+
+  ❯ 1. The files and the conversation
+    2. The conversation only
+    3. The files only
+    4. Summarise from here
+    5. Summarise up to here
+    6. Never mind
+
+  internal/store/store.go +4 -61
+  internal/store/cursor.go +72 -0
+
+  ⚠ Files changed by hand or by a command are not put back.
+
+  enter to choose · esc to cancel

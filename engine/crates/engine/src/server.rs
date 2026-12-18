@@ -322,7 +322,10 @@ impl Server {
             "session.context" => return Ok(session.context()),
             "session.messages" => return Ok(session.messages(asked.after)),
             "session.prompts" => return Ok(session.prompts()),
-            "session.compact" => session.compact(asked.focus.unwrap_or_default())?,
+            "session.compact" => {
+                let until = Some(asked.prompt_id.as_str()).filter(|id| !id.is_empty());
+                session.compact(asked.focus.unwrap_or_default(), until)?;
+            }
             "session.rename" => session.rename(asked.title),
             "session.delete" => {
                 return Err(Problem::new(
@@ -373,6 +376,11 @@ impl Server {
                 let text = self.session(&asked.session_id)?.aside(&asked.text).await?;
                 Ok(json!({"text": text}))
             }
+            "prompt.suggest" => {
+                let asked: Named = params(value)?;
+                let text = self.session(&asked.session_id)?.suggest().await;
+                Ok(json!({"text": text.unwrap_or_default()}))
+            }
             "providers.check" => {
                 let provider = value["provider"].as_str().unwrap_or_default();
                 let key = value["key"].as_str();
@@ -392,8 +400,9 @@ impl Server {
                     .await?;
                 Ok(json!({}))
             }
-            "commands.list" | "agents.list" | "hooks.list" | "memory.files" | "mcp.list"
-            | "mcp.restart" | "mcp.set_enabled" | "mcp.login" => {
+            "commands.list" | "agents.list" | "hooks.list" | "memory.files" | "skills.list"
+            | "skills.set_enabled" | "mcp.list" | "mcp.restart" | "mcp.set_enabled"
+            | "mcp.login" => {
                 let asked: Named = params(value.clone())?;
                 let session = self.session(&asked.session_id)?;
                 let answer = session.extensions.call(method, &value).await;

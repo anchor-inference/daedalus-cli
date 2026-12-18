@@ -68,6 +68,10 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 
 	if m.editor.Empty() && m.editor.VimMode() != "NORMAL" {
 		switch strokeOf(msg) {
+		case "right":
+			if m.takeSuggestion() {
+				return nil
+			}
 		case "?":
 			if !m.shell {
 				m.help = true
@@ -100,6 +104,9 @@ func (m *Model) edit(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	case textedit.Handled:
 		m.pendingKey = ""
+		if !m.editor.Empty() {
+			m.suggestion.drop()
+		}
 		m.refreshCompletion()
 		if removed := m.editor.Removed(); removed != "" {
 			m.slot = "ctrl+y brings back " + removed
@@ -139,6 +146,7 @@ func (m *Model) act(action string, msg tea.KeyPressMsg) (cmd tea.Cmd, done bool)
 		switch {
 		case m.shell:
 			m.completeShell()
+		case strokeOf(msg) == "tab" && m.takeSuggestion():
 		case m.running && !m.editor.Empty():
 			return m.submit(SendQueue), true
 		case strokeOf(msg) != "tab":

@@ -36,6 +36,15 @@ func says(text string, tools ...m) m { return m{"text": text, "tools": append([]
 // replies are given.
 func alone(t *testing.T, replies ...m) (root string) {
 	t.Helper()
+	if len(replies) == 0 {
+		return aloneWith(t, nil)
+	}
+	return aloneWith(t, m{"main": replies})
+}
+
+// aloneWith is alone with the replies of each queue of the scripted engine.
+func aloneWith(t *testing.T, replies m) (root string) {
+	t.Helper()
 	// On macOS the folder for temporary files is a link, and dae goes by where a folder really is.
 	home := permission.Real(t.TempDir())
 	root = filepath.Join(home, "project")
@@ -52,7 +61,7 @@ func alone(t *testing.T, replies ...m) (root string) {
 		t.Setenv(engine.Variable, enginetest.Path(t))
 		return root
 	}
-	raw, _ := json.Marshal(m{"replies": m{"main": replies}, "record": filepath.Join(home, "requests.jsonl")})
+	raw, _ := json.Marshal(m{"replies": replies, "record": filepath.Join(home, "requests.jsonl")})
 	script := filepath.Join(home, "script.json")
 	_ = os.WriteFile(script, raw, 0o600)
 	t.Setenv(engine.Variable, enginetest.Scripted(t, home, script))
@@ -115,6 +124,61 @@ func TestLocalStreamOfMessages(t *testing.T) {
 	}
 	if strings.Count(out, `"type":"init"`) != 1 {
 		t.Fatal(out)
+	}
+}
+
+// What works in the background when the answer is given: a subagent is waited for and its report is in
+// the answer, a command is ended and named.
+func TestLocalBackgroundWork(t *testing.T) {
+	root := aloneWith(t, m{
+		"main": []m{
+			says("", tool("Task", m{"description": "dig", "prompt": "look", "background": true}), tool("Bash", m{"command": "sleep 300; touch late", "run_in_background": true})),
+			says("Both run."), {"text": "It found gold.", "expect": "the vein is here"}},
+		"task": []m{{"text": "the vein is here", "delay_ms": 300}},
+	})
+	code, out, errOut := dae(t, "", "-p", "dig", "--output-format", "json")
+	var r app.Record
+	if err := json.Unmarshal([]byte(out), &r); err != nil {
+		t.Fatal(err, out, errOut)
+	}
+	if code != 0 || r.Result != "It found gold." || len(r.Background) != 1 || r.Background[0].State != "stopped" || r.Background[0].Command != "sleep 300; touch late" {
+		t.Fatalf("%d %s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(root, "late")); err == nil {
+		t.Fatal("the command ran on")
+	}
+}
+
+func TestLocalBackgroundInAStream(t *testing.T) {
+	alone(t, says("", tool("Bash", m{"command": "read line; sleep 300", "run_in_background": true})), says("It serves."), says("Still."))
+	in := `{"type":"user","message":{"role":"user","content":"first"}}` + "\n" + `{"type":"user","message":{"role":"user","content":"second"}}` + "\n"
+	code, out, errOut := dae(t, in, "-p", "--input-format", "stream-json", "--output-format", "stream-json")
+	if code != 0 || strings.Count(out, `"state":"running"}]`) == 0 || !strings.Contains(out, `"result":"Still."`) {
+		t.Fatalf("%d %s %s", code, out, errOut)
+	}
+}
+
+func TestLocalAnswerForAProgram(t *testing.T) {
+	root := alone(t, says("Two of them."), says("```json\n{\"failed\": [\"a\", \"b\"]}\n```"))
+	if err := os.WriteFile(filepath.Join(root, "schema.json"), []byte(`{"type":"object","properties":{"failed":{"type":"array"}},"required":["failed"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := dae(t, "", "-p", "which fail?", "--json-schema", "schema.json", "--output-format", "json")
+	var r app.Record
+	if err := json.Unmarshal([]byte(out), &r); err != nil {
+		t.Fatal(err, out, errOut)
+	}
+	if code != 0 || string(r.Structured) != `{"failed":["a","b"]}` || r.NumTurns != 2 {
+		t.Fatalf("%d %s", code, out)
+	}
+	// Each run starts the script again.
+	if code, out, errOut := dae(t, "", "-p", "which fail?", "--json-schema", `{"type":"object","required":["failed"]}`); code != 0 || out != `{"failed":["a","b"]}`+"\n" {
+		t.Fatal(code, out, errOut)
+	}
+	for _, args := range [][]string{{"-p", "x", "--json-schema", `{"type":"nothing"}`}, {"-p", "x", "--json-schema", "no-such-file"}, {"x", "--json-schema", "{}"}} {
+		if code, _, errOut := dae(t, "", args...); code != app.ExitUsage || errOut == "" {
+			t.Errorf("%v: %d %s", args, code, errOut)
+		}
 	}
 }
 

@@ -23,13 +23,13 @@ type chat struct {
 	timeout                                          time.Duration
 
 	// What follows is for the agent on this machine.
-	model, effort, mode, system, systemFile, settings string
-	bypass, ephemeral                                 bool
-	folders, allow, deny, mcpConfig                   list
-	maxTurns                                          int
-	maxCost                                           float64
-	remote                                            optional
-	scripted                                          bool
+	model, effort, mode, system, systemFile, settings, schema string
+	bypass, ephemeral                                         bool
+	folders, allow, deny, mcpConfig                           list
+	maxTurns                                                  int
+	maxCost                                                   float64
+	remote, worktree                                          optional
+	scripted                                                  bool
 }
 
 // list is a flag that may be given more than once.
@@ -47,7 +47,7 @@ const pick = "?"
 
 // localOnly are the flags a conversation on a server has no use for.
 var localOnly = []string{"effort", "dangerously-skip-permissions", "no-session-persistence", "add-dir", "allowedTools", "allowed-tools", "disallowedTools", "disallowed-tools",
-	"append-system-prompt", "append-system-prompt-file", "settings", "mcp-config", "max-turns", "max-cost-usd", "max-budget-usd", "model", "fork-session", "input-format"}
+	"append-system-prompt", "append-system-prompt-file", "settings", "mcp-config", "max-turns", "max-cost-usd", "max-budget-usd", "model", "fork-session", "input-format", "json-schema", "worktree", "w"}
 
 func (c *chat) register(fs *flag.FlagSet) {
 	c.globals.register(fs)
@@ -70,6 +70,8 @@ func (c *chat) register(fs *flag.FlagSet) {
 	fs.StringVar(&c.title, "name", "", "")
 	fs.Var(&c.remote, "remote-control", "")
 	fs.Var(&c.remote, "rc", "")
+	fs.Var(&c.worktree, "worktree", "")
+	fs.Var(&c.worktree, "w", "")
 	// Not in the help: the scripted agent of the tests, for trying the interface without a model.
 	fs.BoolVar(&c.scripted, "fake-backend", false, "")
 	fs.DurationVar(&c.timeout, "timeout", 0, "")
@@ -79,6 +81,7 @@ func (c *chat) register(fs *flag.FlagSet) {
 	fs.StringVar(&c.system, "append-system-prompt", "", "")
 	fs.StringVar(&c.systemFile, "append-system-prompt-file", "", "")
 	fs.StringVar(&c.settings, "settings", "", "")
+	fs.StringVar(&c.schema, "json-schema", "", "")
 	fs.Var(&c.mcpConfig, "mcp-config", "")
 	fs.BoolVar(&c.bypass, "dangerously-skip-permissions", false, "")
 	fs.BoolVar(&c.ephemeral, "no-session-persistence", false, "")
@@ -198,6 +201,9 @@ func cmdMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if c.print && !messages && strings.TrimSpace(prompt) == "" {
 		return wrong(errors.New("-p needs a prompt, as an argument or on stdin"))
 	}
+	if c.schema != "" && !c.print {
+		return wrong(errors.New("--json-schema goes with -p: it is for an answer a program reads"))
+	}
 	if c.resume == pick && c.print {
 		return wrong(errors.New("-p with --resume needs the session's id or title"))
 	}
@@ -248,7 +254,11 @@ func cmdMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return fail(stderr, err)
 	}
-	defer s.Close()
+	defer func() {
+		// After the engine and the commands: until then something may still be written there.
+		s.Close()
+		s.farewell(c.print, stdout, stderr)
+	}()
 
 	request := startRequest(c.resume, c.cont, "")
 	request.Fork = c.fork

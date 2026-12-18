@@ -53,6 +53,10 @@ fn a_full_window_is_summarised_in_the_middle_of_a_turn() {
         context["used"].as_i64() < context["compact_at"].as_i64(),
         "{context}"
     );
+    assert!(
+        !context.to_string().contains("MCP"),
+        "no servers are set up"
+    );
 }
 
 #[test]

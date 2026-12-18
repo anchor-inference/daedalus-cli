@@ -95,6 +95,7 @@ type OpenSession struct {
 	MaxTurns           int        `json:"max_turns,omitempty"`
 	MaxCostUSD         float64    `json:"max_cost_usd,omitempty"`
 	DeadlineMs         int64      `json:"deadline_ms,omitempty"`
+	AnswerSchema       any        `json:"answer_schema,omitempty"`
 	// Settings and MCPServers come from the command line and count for this session alone.
 	Settings   any `json:"settings,omitempty"`
 	MCPServers any `json:"mcp_servers,omitempty"`
@@ -202,6 +203,16 @@ type CommandInfo struct {
 	Scope       string `json:"scope"`
 }
 
+// SkillInfo is a line of skills.list.
+type SkillInfo struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Scope       string `json:"scope"`
+	Path        string `json:"path"`
+	Enabled     bool   `json:"enabled"`
+	Typed       bool   `json:"typed"`
+}
+
 type MCPServer struct {
 	Name      string   `json:"name"`
 	Scope     string   `json:"scope"`
@@ -231,6 +242,8 @@ type ToolCall struct {
 	// Hook is "allow" or "ask" when a hook said so; Granted are the rules a skill in use brings.
 	Hook    string   `json:"hook"`
 	Granted []string `json:"granted"`
+	// Mode is the permission mode in the definition of the subagent that calls.
+	Mode string `json:"mode"`
 	// Asked is the input the model gave, when a hook put Input in its place.
 	Asked map[string]any `json:"asked"`
 }
@@ -459,4 +472,6 @@ type TurnEnded struct {
 	At         int64    `json:"at"`
 	DurationMs int64    `json:"duration_ms"`
 	Usage      Usage    `json:"usage"`
+	// Structured is the answer as the schema of the session wanted it.
+	Structured json.RawMessage `json:"structured_output"`
 }

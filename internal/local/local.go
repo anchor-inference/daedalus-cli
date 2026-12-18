@@ -54,6 +54,8 @@ type Options struct {
 	MaxTurns           int
 	MaxCostUSD         float64
 	Deadline           time.Time
+	// AnswerSchema is the JSON schema the answer of every turn must fit.
+	AnswerSchema *config.Object
 	// Title names the conversation.
 	Title string
 	// Headless is a run with nobody to ask.
@@ -441,6 +443,9 @@ func (b *Backend) open(ctx context.Context, request engine.OpenSession) (engine.
 	if b.opt.Settings != nil {
 		request.Settings = b.opt.Settings
 	}
+	if b.opt.AnswerSchema != nil {
+		request.AnswerSchema = b.opt.AnswerSchema
+	}
 	if len(b.opt.MCPServers) > 0 {
 		request.MCPServers = map[string]any{"mcpServers": b.opt.MCPServers}
 	}
@@ -457,13 +462,14 @@ func (b *Backend) open(ctx context.Context, request engine.OpenSession) (engine.
 	err = p.Call(ctx, "session.open", request, &opened)
 	if err == nil && permission.Real(opened.Session.Cwd) != b.opt.Cwd {
 		_ = p.Call(ctx, "session.close", map[string]any{"session_id": opened.Session.ID}, nil)
-		err = fmt.Errorf("this conversation belongs to another folder. Go on with it there:\n  cd %s && dae --resume %s", shellQuote(opened.Session.Cwd), opened.Session.ID)
+		err = fmt.Errorf("this conversation belongs to another folder. Go on with it there:\n  cd %s && dae --resume %s", ShellQuote(opened.Session.Cwd), opened.Session.ID)
 	}
 	b.adopt(p, opened, err)
 	return opened, err
 }
 
-func shellQuote(s string) string {
+// ShellQuote writes a path as a shell reads it back.
+func ShellQuote(s string) string {
 	if !strings.ContainsAny(s, " '\"$&()[]{}*?;<>|`\\!#~\t") {
 		return s
 	}

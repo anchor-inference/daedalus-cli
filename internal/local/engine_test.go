@@ -268,6 +268,32 @@ func TestTurnWithApprovalEditResumeAndRewind(t *testing.T) {
 	}
 }
 
+func TestSummariesOfAPart(t *testing.T) {
+	o := home(t)
+	p, _ := start(t, o, m{"replies": m{"main": []m{says("One."), says("Two."), says("Three.")}, "compact": []m{{"text": "The beginning in short."}}}}, tui.StartRequest{})
+	for _, text := range []string{"first", "second", "third"} {
+		p.send(text)
+		p.ended()
+	}
+	points, err := p.Checkpoints(p.ctx())
+	if err != nil || len(points) != 3 || points[0].Files == nil || points[0].Code {
+		t.Fatalf("%+v %v", points, err)
+	}
+	if err := p.Rewind(p.ctx(), points[1].ID, tui.RewindSummarizeBefore); err != nil {
+		t.Fatal(err)
+	}
+	if c := until(p, func(c tui.CompactionChanged) bool { return !c.Running }); c.Err != "" || c.Summary != "The beginning in short." {
+		t.Fatalf("%+v", c)
+	}
+	if err := p.Rewind(p.ctx(), points[2].ID, tui.RewindSummarize); err != nil {
+		t.Fatal(err)
+	}
+	h := until[tui.HistoryReset](p, nil).History
+	if c, ok := h[len(h)-1].(tui.CompactionChanged); !ok || c.Summary == "" {
+		t.Fatalf("%+v", h)
+	}
+}
+
 func TestDenyWithAWordGoesOnAndWithoutOneStops(t *testing.T) {
 	o := home(t)
 	o.Mode = mode(permission.Ask)
@@ -602,5 +628,122 @@ func TestAModelThatDoesNotExistCanBePutRightFromHere(t *testing.T) {
 	p.send("hi")
 	if e := p.ended(); e.Outcome != tui.TurnCompleted {
 		t.Fatalf("%+v", e)
+	}
+}
+
+func TestASkillThatIsOffIsNotTold(t *testing.T) {
+	o := home(t)
+	skill := filepath.Join(o.Cwd, ".claude", "skills", "ship", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(skill), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(skill, []byte("---\ndescription: Ships it\n---\nShip."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := func() m {
+		return m{"replies": m{"main": []m{says("", call("Skill", m{"skill": "ship"})), says("Without it, then.")}}}
+	}
+	p, _ := start(t, o, script(), tui.StartRequest{})
+	if err := p.EnableSkill(p.ctx(), "ship", false); err != nil {
+		t.Fatal(err)
+	}
+	p.send("ship it")
+	p.ended()
+	r := p.requests()
+	if !strings.Contains(r[1], "switched the skill") {
+		t.Fatalf("the skill ran: %s", r[1])
+	}
+	// The running conversation keeps its beginning, and with it its cache; the next one has another.
+	if !strings.Contains(r[1], "Ships it") {
+		t.Fatal("the system prompt changed in the middle of a session")
+	}
+	next, _ := start(t, o, script(), tui.StartRequest{})
+	skills, err := next.Skills(next.ctx())
+	if err != nil || len(skills) != 1 || skills[0].Enabled {
+		t.Fatalf("%+v %v", skills, err)
+	}
+	next.send("ship it")
+	next.ended()
+	if strings.Contains(next.requests()[0], "Ships it") {
+		t.Fatal("the next conversation is told of it")
+	}
+}
+
+func TestAnAgentThatPlansChangesNothing(t *testing.T) {
+	o := home(t)
+	dir := filepath.Join(o.Cwd, ".claude", "agents")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, mode := range map[string]string{"planner": "plan", "careful": "default", "bold": "bypassPermissions"} {
+		text := "---\nname: " + name + "\ndescription: It\npermissionMode: " + mode + "\n---\nWork."
+		if err := os.WriteFile(filepath.Join(dir, name+".md"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	o.Mode = mode(permission.Auto)
+	task := func(agent string) m {
+		return call("Task", m{"description": "it", "prompt": "do it", "subagent_type": agent})
+	}
+	write := func(file string) m { return says("", call("Write", m{"path": file, "content": "x\n"})) }
+	p, _ := start(t, o, m{"replies": m{
+		"main": []m{says("", task("planner")), says("", task("careful")), says("", task("bold")), says("Done.")},
+		"task": []m{write("planned.txt"), says("A plan."), write("asked.txt"), says("Written."), write("bold.txt"), says("Written.")},
+	}}, tui.StartRequest{})
+	p.send("go")
+	asked := until[tui.PermissionRequested](p, nil).Request
+	if !strings.Contains(asked.Reason, "subagent") {
+		t.Fatalf("the question does not say why it is put: %+v", asked)
+	}
+	if err := p.Decide(p.ctx(), asked.ID, tui.Decision{Kind: tui.Allow}); err != nil {
+		t.Fatal(err)
+	}
+	p.ended()
+	if got := []string{p.read("planned.txt"), p.read("asked.txt"), p.read("bold.txt")}; !strings.Contains(got[0], "no such file") || got[1] != "x\n" || got[2] != "x\n" {
+		t.Fatalf("%q", got)
+	}
+	all := strings.Join(p.requests(), "\n")
+	if !strings.Contains(all, "You work in plan mode") || !strings.Contains(all, "Your definition has the mode plan") {
+		t.Fatal("the planner is not told what it may do")
+	}
+	// In a session that plans nothing widens it.
+	o.Mode = mode(permission.Plan)
+	p, _ = start(t, o, m{"replies": m{"main": []m{says("", task("careful")), says("Done.")}, "task": []m{write("never.txt"), says("No.")}}}, tui.StartRequest{})
+	p.send("go")
+	p.ended()
+	if got := p.read("never.txt"); !strings.Contains(got, "no such file") {
+		t.Fatalf("an agent in default mode wrote in a session that plans: %q", got)
+	}
+}
+
+func TestTheNextPromptIsPredicted(t *testing.T) {
+	o := home(t)
+	model := func(id string, input float64) m {
+		return m{"id": id, "label": id, "context_window": 200_000, "max_output_tokens": 8_000, "price": m{"input": input, "output": 5 * input}}
+	}
+	script := func() m {
+		return m{
+			"models":  []m{model("script/claude-big", 5), model("script/claude-small", 0.01)},
+			"replies": m{"main": []m{says("Fixed. Shall I run the tests?")}, "suggest": []m{says("yes, run the tests")}},
+		}
+	}
+	p, _ := start(t, o, script(), tui.StartRequest{})
+	p.send("fix it")
+	p.ended()
+	// Without a smaller model the big one would cost more than its hundredth: nothing is asked.
+	if text, err := p.Suggest(p.ctx()); text != "" || err != nil {
+		t.Fatalf("%q %v", text, err)
+	}
+	if n := len(p.requests()); n != 1 {
+		t.Fatalf("%d requests for one turn", n)
+	}
+	if err := os.WriteFile(filepath.Join(o.ConfigDir, "config.json"), []byte(`{"small_model": "script/claude-small"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, _ = start(t, o, script(), tui.StartRequest{})
+	p.send("fix it")
+	p.ended()
+	if text, err := p.Suggest(p.ctx()); text != "yes, run the tests" || err != nil {
+		t.Fatalf("%q %v", text, err)
 	}
 }

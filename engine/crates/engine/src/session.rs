@@ -9,6 +9,7 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 use dae_extend::{Expand, Extensions, Fork, HookEvent, Skill};
+use dae_providers::TokenUsage;
 use protocore::contracts::types::{IMAGE_REFS_METADATA_KEY, ImageRefBlock, Message, MessageRole};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
@@ -28,6 +29,7 @@ use crate::protocol::{
     TodoStatus, now_ms,
 };
 use crate::server::Engine;
+use crate::shape::Shape;
 use crate::side;
 use crate::tools::ask::AskUser;
 use crate::tools::call_tool::CallTool;
@@ -35,8 +37,8 @@ use crate::tools::task::{self, Task};
 use crate::tools::todo::{self, TodoWrite};
 use crate::tools::{ExtensionTool, Hand, Toolbox};
 use crate::transcript::{
-    Header, ImageName, Messages, Prompt, Record, Transcript, interrupted, result_message,
-    unanswered, user_message,
+    Header, ImageName, Messages, Prompt, Record, Transcript, interrupted, last_answer,
+    result_message, unanswered, user_message,
 };
 use crate::tuning;
 use crate::usage::{Spent, Usage};
@@ -102,11 +104,15 @@ struct State {
     finished: HashSet<String>,
     /// What this turn used.
     turn: Usage,
+    /// What the last predicted prompt cost.
+    suggestion_cost: f64,
     choice: Choice,
     guard: String,
     guard_told: String,
     date_told: String,
     announced: BTreeSet<String>,
+    /// The model knows what its answer must look like.
+    shape_told: bool,
     limits: Limits,
     /// Set when the last answer was asked for: the count of answers at that moment.
     closing: Option<u64>,
@@ -131,6 +137,8 @@ pub struct Session {
     headless: bool,
     ephemeral: bool,
     system: SystemPrompt,
+    /// What an answer must look like when a program reads it.
+    pub shape: Option<Shape>,
     /// The client's tools and the engine's own: the list without the extensions'.
     hands: Vec<Arc<dyn Hand>>,
     toolbox: Mutex<Toolbox>,
@@ -172,6 +180,7 @@ impl Session {
             }
             from => from,
         };
+        let shape = params.answer_schema.as_ref().map(Shape::new).transpose()?;
         let extensions = engine.extensions(&params);
         let config = extensions.config();
         let catalogue = engine.catalogue_for(&config.providers);
@@ -288,6 +297,7 @@ impl Session {
             ephemeral: params.ephemeral,
             asked: params.clone(),
             system,
+            shape,
             hands,
             toolbox: Mutex::default(),
             settled: Once::new(),
@@ -305,11 +315,13 @@ impl Session {
                 discarded: 0,
                 finished: HashSet::new(),
                 turn: Usage::default(),
+                suggestion_cost: 0.0,
                 choice: choice.clone(),
                 guard: String::new(),
                 guard_told,
                 date_told: date,
                 announced: BTreeSet::new(),
+                shape_told: false,
                 limits: Limits::new(&params),
                 closing: None,
                 summary_wanted: None,
@@ -663,12 +675,25 @@ impl Session {
         json!({"prompts": prompts})
     }
 
-    pub fn compact(&self, focus: String) -> Result<(), Problem> {
+    /// Replace the conversation by a summary: all but its end, or what came before the prompt `until`.
+    pub fn compact(&self, focus: String, until: Option<&str>) -> Result<(), Problem> {
         let mut state = self.state.lock().unwrap();
         if state.running.is_some() {
+            if until.is_some() {
+                return Err(Problem::new(Reason::Busy, "a turn is running"));
+            }
             state.summary_wanted = Some(focus);
             return Ok(());
         }
+        let until = match until {
+            Some(prompt) => Some(
+                state
+                    .transcript
+                    .place_of(prompt)
+                    .map_err(Problem::invalid)?,
+            ),
+            None => None,
+        };
         if state.transcript.history.len() < 2 {
             return Err(Problem::invalid("there is nothing to summarise yet"));
         }
@@ -682,7 +707,7 @@ impl Session {
         tokio::spawn(async move {
             let agent = session.agent(new_id(), cancel);
             // How it went is told as an event.
-            let _ = compact::summarise(&agent, &model, &focus, "manual").await;
+            let _ = compact::summarise(&agent, &model, &focus, "manual", until).await;
             session.next_turn(true);
         });
         Ok(())
@@ -702,6 +727,7 @@ impl Session {
             (cut, state.choice.clone())
         };
         let mut head = Messages::new();
+        let mut event = None;
         if summarize {
             let agent = self.arc().agent(new_id(), self.closed.child_token());
             let opened = agent.open(&choice.model)?;
@@ -710,6 +736,7 @@ impl Session {
                 "The person took the conversation back to this point. What happened after it, and was cut, in short (files may have been put back as well, so look before you rely on it):\n\n{summary}"
             );
             head.push(Arc::new(user_message(prompt::note(&text))));
+            event = Some(json!({"state": "finished", "reason": "manual", "summary": summary}));
         }
         let mut state = self.state.lock().unwrap();
         idle(&state)?;
@@ -717,6 +744,7 @@ impl Session {
             at: now_ms(),
             prompt_id: prompt_id.to_owned(),
             head,
+            event,
         };
         self.keep(&mut state, record);
         self.history_changed(&mut state, "rewind");
@@ -733,6 +761,7 @@ impl Session {
 
     fn forget_told(&self, state: &mut State) {
         state.announced.clear();
+        state.shape_told = false;
         self.extensions.forget_touched();
         self.offered.forget_instructions();
     }
@@ -760,6 +789,68 @@ impl Session {
         side::once(self, &opened, request, "side")
             .await
             .map_err(|failure| models::problem_of(&failure, &opened.model.provider))
+    }
+
+    /// The prompt the person probably types next, or nothing: when none is likely, and when asking
+    /// the small model for it would cost more than a hundredth of the turn that ended. A model without
+    /// a price is never asked.
+    pub async fn suggest(&self) -> Option<String> {
+        let (asked, answer, model, turn, before) = {
+            let state = self.state.lock().unwrap();
+            let history = &state.transcript.history;
+            let last = history.last()?;
+            let over = last.role == MessageRole::Assistant && unanswered(history).is_empty();
+            if self.headless || !over || !state.queue.is_empty() || !state.turn.cost_known {
+                return None;
+            }
+            let prompt = state.transcript.prompts.last()?;
+            (
+                prompt.text.clone(),
+                last_answer(history)?,
+                state.choice.model.clone(),
+                state.turn.cost_usd,
+                state.suggestion_cost,
+            )
+        };
+        let small = self.small_model(&model).unwrap_or(model);
+        let key = format!("{}-suggest", self.id);
+        let opened = models::open(self.catalogue.as_ref(), &small, &key, None).ok()?;
+        let price = opened.model.price.as_ref()?;
+        let asked: String = asked
+            .trim()
+            .chars()
+            .take(tuning::SUGGESTION_PROMPT_CHARS)
+            .collect();
+        let answer = answer.trim();
+        let skip = answer.chars().count();
+        let skip = skip.saturating_sub(tuning::SUGGESTION_ANSWER_CHARS);
+        let end: String = answer.chars().skip(skip).collect();
+        let text = format!("<person>\n{asked}\n</person>\n<agent>\n{end}\n</agent>");
+        let thinks = !opened.model.efforts.is_empty();
+        let [long, short] = tuning::SUGGESTION_OUTPUT_TOKENS;
+        let expected = TokenUsage {
+            input: weight::text(prompt::SUGGEST) + weight::text(&text),
+            output: if thinks { long } else { short },
+            ..TokenUsage::default()
+        };
+        // What the last one really cost corrects the guess: some models think longer than others.
+        let expected = dae_providers::cost(price, &expected).max(before);
+        if expected > turn * tuning::SUGGESTION_SHARE {
+            return None;
+        }
+        let system = Message::text_message(MessageRole::System, prompt::SUGGEST.trim());
+        let name = models::wire_name(&opened.model.id);
+        let messages = vec![system, user_message(text)];
+        let mut request = protocore::contracts::llm::LLMRequest::new(name, messages);
+        let most = if thinks { 2_000 } else { 100 };
+        request.max_tokens = opened.model.max_output_tokens.min(most);
+        let answered = tokio::select! {
+            answered = side::priced(self, &opened, request, "suggest") => answered.ok()?,
+            () = self.closed.cancelled() => return None,
+        };
+        let (text, cost) = answered;
+        self.state.lock().unwrap().suggestion_cost = cost.unwrap_or(0.0);
+        predicted(&text)
     }
 
     /// A background job of the client changed.
@@ -799,6 +890,8 @@ impl Session {
     }
 
     /// Tell the model something at its next request, or now when nothing is running.
+    /// A headless session begins no turn by itself: whoever runs it counts one for each message, and
+    /// would take the answer of such a turn for that of the next.
     pub fn tell(&self, text: String, event: Option<(&'static str, Value)>) {
         let mut state = self.state.lock().unwrap();
         state.notes.push(Note {
@@ -806,7 +899,7 @@ impl Session {
             event,
             wakes: true,
         });
-        if state.running.is_none() && !self.closed.is_cancelled() {
+        if state.running.is_none() && !self.headless && !self.closed.is_cancelled() {
             self.start(&mut state, None);
         }
     }
@@ -847,7 +940,7 @@ impl Session {
             let what = HookEvent::SessionEnd {
                 reason: reason.to_owned(),
             };
-            self.hook(&self.extensions.hooks(), None, what).await;
+            self.hook(&self.extensions.hooks(), None, None, what).await;
         }
     }
 
@@ -939,9 +1032,11 @@ impl Session {
             hooks: self.extensions.hooks(),
             who: None,
             definition: None,
+            mode: None,
             brought: Arc::clone(&self.state.lock().unwrap().brought),
             halted: OnceLock::new(),
             stopped: AtomicUsize::new(0),
+            corrected: AtomicUsize::new(0),
         })
     }
 
@@ -963,6 +1058,12 @@ impl Session {
         if let Some(error) = error {
             payload["error"] = error;
         }
+        if let (Some(shape), End::Completed | End::Limit) = (&self.shape, &end) {
+            let answer = last_answer(&state.transcript.history).unwrap_or_default();
+            if let Ok(value) = shape.read(&answer) {
+                payload["structured_output"] = value;
+            }
+        }
         self.emit("turn.ended", payload);
         drop(state);
         // After a failure the same would happen to the next message: it waits for the person.
@@ -979,7 +1080,7 @@ impl Session {
         }
         if let Some(focus) = state.summary_wanted.take() {
             drop(state);
-            let _ = self.compact(focus);
+            let _ = self.compact(focus, None);
             return;
         }
         if !go_on {
@@ -988,7 +1089,7 @@ impl Session {
         if let Some(next) = state.queue.pop_front() {
             self.start(&mut state, Some(next));
             self.emit("queue.changed", json!({"items": queue_of(&state)}));
-        } else if state.notes.iter().any(|note| note.wakes) {
+        } else if !self.headless && state.notes.iter().any(|note| note.wakes) {
             self.start(&mut state, None);
         }
     }
@@ -1012,6 +1113,11 @@ impl Session {
             .collect();
         facts.extend(task::announced(&new));
         facts.extend(self.offered.take_instructions());
+        if let Some(shape) = &self.shape
+            && !std::mem::replace(&mut state.shape_told, true)
+        {
+            facts.push(shape.told());
+        }
         for note in std::mem::take(&mut state.notes) {
             facts.push(note.text);
             if let Some((kind, payload)) = note.event {
@@ -1031,6 +1137,10 @@ impl Session {
         if state.closing.is_none() {
             if let Some(text) = state.limits.last_answer(state.turn.steps, cost) {
                 facts.push(text);
+                if self.shape.is_some() {
+                    let text = "It must be the JSON value that was asked for all the same.";
+                    facts.push(text.to_owned());
+                }
                 state.closing = Some(self.memory.lock().unwrap().answered);
             } else if let Some(text) = state.limits.notice(cost) {
                 facts.push(text);
@@ -1222,23 +1332,24 @@ impl Session {
         let messages = (used - core - tools - servers - agents - instructions - skills).max(0);
         let reserved = window - compact_at;
         let part = |name: &str, label: &str, tokens: i64| json!({"name": name, "label": label, "tokens": tokens});
-        json!({
-            "used": used,
-            "window": window,
-            "compact_at": compact_at,
-            "parts": [
-                part("system", "System prompt", core),
-                part("tools", "Tools", tools),
-                // Those in the list; the schemas of the others are told on request, as messages.
-                part("mcp", "MCP tools", servers),
-                part("instructions", "Instructions", instructions),
-                part("skills", "Skills", skills),
-                part("agents", "Agents", agents),
-                part("messages", "Messages", messages),
-                part("reserved", "Kept free", reserved),
-                part("free", "Free", (window - used - reserved).max(0)),
-            ],
-        })
+        let mut parts = vec![
+            part("system", "System prompt", core),
+            part("tools", "Tools", tools),
+        ];
+        // Those in the list; the schemas of the others are told on request, as messages. Nothing is
+        // a fact worth a line only to somebody who set up servers.
+        if servers > 0 || !self.extensions.mcp().list().is_empty() {
+            parts.push(part("mcp", "MCP tools", servers));
+        }
+        parts.extend([
+            part("instructions", "Instructions", instructions),
+            part("skills", "Skills", skills),
+            part("agents", "Agents", agents),
+            part("messages", "Messages", messages),
+            part("reserved", "Kept free", reserved),
+            part("free", "Free", (window - used - reserved).max(0)),
+        ]);
+        json!({"used": used, "window": window, "compact_at": compact_at, "parts": parts})
     }
 
     pub fn toolbox(&self) -> Toolbox {
@@ -1585,7 +1696,7 @@ impl Stage for Session {
             let returned = self.returned.notified();
             tokio::pin!(returned);
             returned.as_mut().enable();
-            {
+            let left = {
                 let state = self.open_turn();
                 if state.notes.iter().any(|note| note.wakes) {
                     return true;
@@ -1594,8 +1705,17 @@ impl Stage for Session {
                 if !self.headless || state.background.is_empty() {
                     return false;
                 }
+                let last_answer = state.limits.deadlines().map(|(last, _)| last);
+                last_answer.map(|last| (last - now_ms()).max(0) as u64)
+            };
+            let time = std::time::Duration::from_millis(left.unwrap_or(0));
+            tokio::select! {
+                () = returned => {}
+                () = tokio::time::sleep(time), if left.is_some() => {
+                    let text = "The time is nearly up. The background tasks have not come back, and their reports will not be waited for.";
+                    self.tell(text.to_owned(), None);
+                }
             }
-            returned.await;
         }
     }
 }
@@ -1653,6 +1773,19 @@ fn model_record(choice: &Choice) -> Record {
 
 pub fn new_id() -> String {
     uuid::Uuid::now_v7().to_string()
+}
+
+/// What a model predicted, when it is a prompt: one line of some words.
+fn predicted(text: &str) -> Option<String> {
+    let text = text
+        .trim()
+        .trim_matches(['"', '\'', '«', '»', '“', '”', '`'])
+        .trim();
+    let fits = !text.is_empty()
+        && text.trim_end_matches('.') != "NONE"
+        && text.chars().count() <= tuning::SUGGESTION_CHARS
+        && !text.chars().any(char::is_control);
+    fits.then(|| text.to_owned())
 }
 
 /// The first line, cut at a word.

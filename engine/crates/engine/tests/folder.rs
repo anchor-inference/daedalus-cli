@@ -170,6 +170,8 @@ fn a_folder_set_up_for_claude_code_works_as_it_is() {
     std::fs::write(root.join("late"), "").unwrap();
     connected(&mut client, "late");
     let ended = client.turn(&id, "Go on");
+    let context = client.ask("session.context", json!({"session_id": id}));
+    assert!(context.to_string().contains("MCP tools"), "{context}");
     assert_eq!(ended["outcome"], "completed", "{ended}");
     let sent = client.requests("main");
     assert!(

@@ -58,6 +58,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	fake.Suggestion = "commit this and open a pull request"
 	options := tui.Options{Cwd: folder, Theme: *themeName, Guard: *guard, Store: store, Version: "demo"}
 	if *inline {
 		options.Inline = inline

@@ -184,8 +184,10 @@ async fn send_out(by: &Arc<Agent>, errand: Errand) -> Outcome {
         },
         who: Some((errand.id.clone(), agent.name.clone())),
         brought: Arc::new(Mutex::new(brought)),
+        mode: [by.mode, agent.permission_mode].into_iter().flatten().min(),
         halted: OnceLock::new(),
         stopped: AtomicUsize::new(0),
+        corrected: AtomicUsize::new(0),
         definition: Some(agent),
     });
     child.changed("");
@@ -248,6 +250,9 @@ async fn begin(helper: &Arc<Agent>, prompt: &str) -> Message {
                 helper.session.emit("notice", notice);
             }
         }
+    }
+    if helper.guard() == "plan" {
+        notes.push(prompt::PLANS.to_owned());
     }
     notes.extend(announced(&helper.deferred()));
     if let Some((id, agent)) = helper.who.clone() {

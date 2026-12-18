@@ -1,0 +1,30 @@
+
+ ▚▖ ▟▙ ▗▞  Daedalus
+ ▝▜▛▘▝▜▛▘  claude-sonnet · http://127.0.0.1:8765
+   ▜▄▄▛    /work/project
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Doctor
+
+  ✔ version         dae 0.1.0-dev (linux/amd64)
+  ✔ settings        4 permission rules
+  ✔ engine          0.1.0 (process 4211)
+  ✔ anthropic       answers; the key is in the keychain
+  ✘ openai          The provider did not accept this key (401). Add another with /login.
+
+  esc to close

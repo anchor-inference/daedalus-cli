@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use dae_extend::{HookEvent, Hooks, Moment, Outcome};
+use dae_extend::{AgentMode, HookEvent, Hooks, Moment, Outcome};
 use serde_json::json;
 
 use crate::agent::Agent;
@@ -21,17 +21,19 @@ impl Session {
         &self,
         hooks: &Arc<Hooks>,
         agent: Option<(String, String)>,
+        mode: Option<AgentMode>,
         what: HookEvent,
     ) -> Outcome {
         if !hooks.any(what.event()) {
             return Outcome::default();
         }
         let (guard, prompt_id, choice, transcript_path) = self.at_the_moment();
+        let guard = mode.map_or(&*guard, |mode| mode.within(&guard));
         let moment = Moment {
             session_id: self.id.clone(),
             transcript_path,
             cwd: PathBuf::from(&self.cwd),
-            permission_mode: permission_mode(&guard).to_owned(),
+            permission_mode: permission_mode(guard).to_owned(),
             prompt_id,
             effort: choice.effort,
             agent,
@@ -49,7 +51,7 @@ impl Session {
             source: source.to_owned(),
             model: self.choice_now().model,
         };
-        let outcome = self.hook(&self.extensions.hooks(), None, what).await;
+        let outcome = self.hook(&self.extensions.hooks(), None, None, what).await;
         for text in outcome.context {
             self.note(text);
         }
@@ -67,7 +69,7 @@ impl Session {
         params: &serde_json::Value,
     ) -> Result<serde_json::Value, String> {
         let what = HookEvent::of_client(params)?;
-        let outcome = self.hook(&self.extensions.hooks(), None, what).await;
+        let outcome = self.hook(&self.extensions.hooks(), None, None, what).await;
         Ok(outcome.for_client())
     }
 }
@@ -83,8 +85,18 @@ fn permission_mode(guard: &str) -> &str {
 }
 
 impl Agent {
+    /// The guard its calls are judged by.
+    pub fn guard(&self) -> String {
+        let (guard, ..) = self.session.at_the_moment();
+        self.mode
+            .map_or(&*guard, |mode| mode.within(&guard))
+            .to_owned()
+    }
+
     pub async fn hook(&self, what: HookEvent) -> Outcome {
-        let outcome = self.session.hook(&self.hooks, self.who.clone(), what).await;
+        let session = &self.session;
+        let who = self.who.clone();
+        let outcome = session.hook(&self.hooks, who, self.mode, what).await;
         if let Some(why) = &outcome.halt {
             self.halt(why);
         }

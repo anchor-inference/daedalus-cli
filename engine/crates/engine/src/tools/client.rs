@@ -58,7 +58,7 @@ impl Hand for ClientTool {
         if let Some(parent) = call.agent.stage.parent() {
             params["parent"] = json!(parent);
         }
-        rights(&mut params, call.hook, &call.granted);
+        rights(&mut params, &call.agent, call.hook, &call.granted);
         if let Some(asked) = &call.asked {
             params["asked"] = json!(asked);
         }

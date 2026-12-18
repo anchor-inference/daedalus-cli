@@ -84,7 +84,7 @@ func (b *Backend) closeSession(ctx context.Context, id string) error {
 
 func (b *Backend) snapshotOf(o engine.OpenedSession) tui.Session {
 	var jobs []tui.Job
-	for _, j := range b.jobs() {
+	for _, j := range b.Jobs() {
 		if j.State == tui.JobRunning {
 			jobs = append(jobs, j)
 		}
@@ -293,6 +293,24 @@ func (b *Backend) Commands(ctx context.Context) ([]tui.Command, error) {
 	return out, nil
 }
 
+func (b *Backend) Skills(ctx context.Context) ([]tui.SkillInfo, error) {
+	var found struct {
+		Skills []engine.SkillInfo `json:"skills"`
+	}
+	if err := b.call(ctx, "skills.list", nil, &found); err != nil {
+		return nil, err
+	}
+	out := make([]tui.SkillInfo, 0, len(found.Skills))
+	for _, s := range found.Skills {
+		out = append(out, tui.SkillInfo{Name: s.Name, Description: s.Description, Scope: s.Scope, Source: s.Path, Enabled: s.Enabled, Typed: s.Typed})
+	}
+	return out, nil
+}
+
+func (b *Backend) EnableSkill(ctx context.Context, name string, enabled bool) error {
+	return b.call(ctx, "skills.set_enabled", map[string]any{"name": name, "enabled": enabled}, nil)
+}
+
 func (b *Backend) RunCommand(ctx context.Context, line string) error {
 	name, args, _ := strings.Cut(strings.TrimPrefix(strings.TrimSpace(line), "/"), " ")
 	return b.call(ctx, "command.run", map[string]any{"name": name, "args": strings.TrimSpace(args), "client_id": b.newID("command")}, nil)
@@ -408,9 +426,7 @@ func (b *Backend) Checkpoints(ctx context.Context) ([]tui.Checkpoint, error) {
 		if snap != nil {
 			files, ok := snap.Files(p.ID)
 			c.Code = ok
-			if ok {
-				c.Files = []tui.FileCount{}
-			}
+			c.Files = []tui.FileCount{}
 			for _, f := range files {
 				c.Files = append(c.Files, tui.FileCount{Path: b.show(f.Path), Added: f.Added, Removed: f.Removed})
 			}
@@ -457,6 +473,9 @@ func (b *Backend) Rewind(ctx context.Context, id string, scope tui.RewindScope) 
 		if scope == tui.RewindCode {
 			return nil
 		}
+	}
+	if scope == tui.RewindSummarizeBefore {
+		return b.call(ctx, "session.compact", map[string]any{"prompt_id": id}, nil)
 	}
 	var out engine.OpenedSession
 	if err := b.call(ctx, "session.rewind", map[string]any{"prompt_id": id, "summarize": scope == tui.RewindSummarize}, &out); err != nil {
@@ -564,6 +583,15 @@ func (b *Backend) AskAside(ctx context.Context, text string) (string, error) {
 		Text string `json:"text"`
 	}
 	err := b.call(ctx, "btw.ask", map[string]any{"text": text}, &out)
+	return out.Text, err
+}
+
+// Suggest asks for the prompt that probably comes next.
+func (b *Backend) Suggest(ctx context.Context) (string, error) {
+	var out struct {
+		Text string `json:"text"`
+	}
+	err := b.call(ctx, "prompt.suggest", nil, &out)
 	return out.Text, err
 }
 

@@ -386,7 +386,7 @@ func (p *picker) cancel(m *Model) tea.Cmd {
 }
 
 func (p *picker) update(m *Model, msg dialogMsg) tea.Cmd {
-	p.loading = false
+	p.loading, p.err = false, ""
 	if msg.err != nil {
 		p.err = msg.err.Error()
 		return nil

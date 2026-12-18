@@ -119,6 +119,7 @@ type Model struct {
 
 	running    bool
 	turnStart  time.Time
+	suggestion suggestion
 	turnChars  int
 	turnTokens int
 	verb       [2]string
@@ -566,7 +567,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case commitMsg:
 		m.commitPending = false
 		return m, m.commit()
-	case remoteMsg:
+	case thenMsg:
 		return m, msg(m)
 	case loadMsg:
 		asker := m.dialog
@@ -635,6 +636,7 @@ func (m *Model) started_(msg startedMsg) tea.Cmd {
 // loadSession draws a session's snapshot: its history, then whatever waits for the person.
 func (m *Model) loadSession(session Session) {
 	m.started, m.shut = true, false
+	m.suggestion.drop()
 	m.session = session.Info
 	if m.session.Cwd == "" {
 		m.session.Cwd = m.options.Cwd

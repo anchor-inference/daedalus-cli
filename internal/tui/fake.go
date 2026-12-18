@@ -33,6 +33,8 @@ type Fake struct {
 	Now func() time.Time
 	// History is what Start returns for a resumed session.
 	History []Event
+	// Suggestion is the next prompt it predicts after each turn.
+	Suggestion string
 
 	events chan Event
 
@@ -52,6 +54,7 @@ type Fake struct {
 	usage     Usage
 	jobs      []Job
 	mcp       []MCPServer
+	skillsOff map[string]bool
 	rules     Permissions
 	plans     map[string]chan PlanDecision
 	// background is closed to move the command that runs to the background.
@@ -236,11 +239,13 @@ func (f *Fake) Answer(ctx context.Context, requestID string, answers []Answer) e
 }
 
 func (f *Fake) Commands(ctx context.Context) ([]Command, error) {
-	return []Command{
-		{Name: "review", Description: "Review the changes on this branch", Source: CommandSkill, Scope: "project"},
-		{Name: "release-notes", Description: "Draft release notes from the commits since the last tag", Source: CommandSkill, Args: "[version]", Scope: "user"},
-		{Name: "sync", Description: "Bring this folder up to date with the server", Source: CommandServer},
-	}, nil
+	var out []Command
+	for _, s := range f.skills() {
+		if s.Enabled && s.Typed {
+			out = append(out, Command{Name: s.Name, Description: s.Description, Source: CommandSkill, Scope: s.Scope, Args: map[string]string{"release-notes": "[version]"}[s.Name]})
+		}
+	}
+	return append(out, Command{Name: "sync", Description: "Bring this folder up to date with the server", Source: CommandServer}), nil
 }
 
 func (f *Fake) RunCommand(ctx context.Context, line string) error {
@@ -306,14 +311,18 @@ func (f *Fake) Checkpoints(ctx context.Context) ([]Checkpoint, error) {
 		return []Checkpoint{
 			{ID: "cp1", Prompt: "Read the session store and tell me what it does", At: now.Add(-20 * time.Minute), Code: true, Files: []FileCount{}},
 			{ID: "cp2", Prompt: "Split the cursor logic out of the store", At: now.Add(-12 * time.Minute), Code: true, Files: []FileCount{{Path: f.info.Cwd + "/internal/store/store.go", Added: 4, Removed: 61}, {Path: f.info.Cwd + "/internal/store/cursor.go", Added: 72}}},
-			{ID: "cp3", Prompt: "Now run the tests", At: now.Add(-4 * time.Minute), Code: false},
+			{ID: "cp3", Prompt: "Now run the tests", At: now.Add(-4 * time.Minute), Files: []FileCount{}},
 		}, nil
 	}
 	return append([]Checkpoint(nil), f.prompts...), nil
 }
 
 func (f *Fake) Rewind(ctx context.Context, checkpointID string, scope RewindScope) error {
-	if scope != RewindCode {
+	switch scope {
+	case RewindCode:
+	case RewindSummarizeBefore:
+		go f.summarise(context.Background(), false)
+	default:
 		f.emit(HistoryReset{History: sampleHistory(f.now())[:5]})
 	}
 	return nil

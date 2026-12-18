@@ -180,6 +180,46 @@ func (m *Model) showPreview(msg previewMsg) {
 	m.pager.port.follow = true
 }
 
+// rewindTo is a prompt with what going back to it would put back: the changes made after it as well.
+type rewindTo struct {
+	Checkpoint
+	changes []FileCount
+	// earlier is true when something was said before it.
+	earlier bool
+}
+
+// changedFiles is what a prompt did to the files, in a few words; empty when that is not known.
+func changedFiles(files []FileCount) string {
+	added, removed := lineCounts(files)
+	switch {
+	case files == nil:
+		return ""
+	case len(files) == 0:
+		return "No code changes"
+	case len(files) == 1:
+		return fmt.Sprintf("%s +%d -%d", baseName(files[0].Path), added, removed)
+	}
+	return fmt.Sprintf("%d files +%d -%d", len(files), added, removed)
+}
+
+// changesSince adds up what the prompts of points did, file by file.
+func changesSince(points []Checkpoint) []FileCount {
+	var out []FileCount
+	at := map[string]int{}
+	for _, c := range points {
+		for _, f := range c.Files {
+			i, known := at[f.Path]
+			if !known {
+				i, at[f.Path] = len(out), len(out)
+				out = append(out, FileCount{Path: f.Path})
+			}
+			out[i].Added += f.Added
+			out[i].Removed += f.Removed
+		}
+	}
+	return out
+}
+
 func lineCounts(files []FileCount) (added, removed int) {
 	for _, f := range files {
 		added, removed = added+f.Added, removed+f.Removed
@@ -189,29 +229,20 @@ func lineCounts(files []FileCount) (added, removed int) {
 
 // openRewind lists the prompts of the session, the latest last and under the pointer.
 func (m *Model) openRewind() tea.Cmd {
-	p := &picker{title: "Go back", loading: true, subtitle: "Choose the prompt to go back to. What came after it is undone.", empty: "There is nothing to go back to yet.", footer: "enter to choose " + m.theme.Glyphs.Separator + " esc to cancel"}
+	p := &picker{title: "Go back", loading: true, subtitle: "Choose a prompt, then what to do from there.", empty: "There is nothing to go back to yet.", footer: "enter to choose " + m.theme.Glyphs.Separator + " esc to cancel"}
 	p.loaded = func(m *Model, p *picker, data any) {
 		points, _ := data.([]Checkpoint)
-		for _, c := range points {
-			about := relativeTime(m.now(), c.At) + " " + m.theme.Glyphs.Separator + " "
-			switch added, removed := lineCounts(c.Files); {
-			case !c.Code:
-				about += "no files to put back"
-			case c.Files == nil:
-				about += "files can be restored"
-			case len(c.Files) == 0:
-				about += "no files changed"
-			case len(c.Files) == 1:
-				about += fmt.Sprintf("%s +%d -%d", baseName(c.Files[0].Path), added, removed)
-			default:
-				about += fmt.Sprintf("%d files +%d -%d", len(c.Files), added, removed)
+		for i, c := range points {
+			about := relativeTime(m.now(), c.At)
+			if what := changedFiles(c.Files); what != "" {
+				about += " " + m.theme.Glyphs.Separator + " " + what
 			}
-			p.items = append(p.items, pickItem{label: oneLine(c.Prompt), second: about, value: c})
+			p.items = append(p.items, pickItem{label: oneLine(c.Prompt), second: about, value: rewindTo{c, changesSince(points[i:]), i > 0}})
 		}
 		p.cursor = max(len(p.items)-1, 0)
 	}
 	p.choose = func(m *Model, item pickItem) tea.Cmd {
-		m.openRewindScope(item.value.(Checkpoint))
+		m.openRewindScope(item.value.(rewindTo))
 		return nil
 	}
 	m.dialog = p
@@ -219,8 +250,8 @@ func (m *Model) openRewind() tea.Cmd {
 }
 
 // openRewindScope asks what to restore.
-func (m *Model) openRewindScope(c Checkpoint) {
-	p := &picker{title: "Go back", numbered: true, subtitle: "To before: " + ansiTruncate(m, c.Prompt, m.width-20)}
+func (m *Model) openRewindScope(c rewindTo) {
+	p := &picker{title: "Go back", numbered: true, subtitle: "Prompt: " + ansiTruncate(m, c.Prompt, m.width-20)}
 	if c.Code {
 		p.items = append(p.items, pickItem{label: "The files and the conversation", value: RewindBoth})
 	}
@@ -228,15 +259,19 @@ func (m *Model) openRewindScope(c Checkpoint) {
 	if c.Code {
 		p.items = append(p.items, pickItem{label: "The files only", value: RewindCode})
 	}
-	p.items = append(p.items, pickItem{label: "Summarise from here on", value: RewindSummarize}, pickItem{label: "Never mind"})
+	p.items = append(p.items, pickItem{label: "Summarise from here", value: RewindSummarize})
+	if c.earlier {
+		p.items = append(p.items, pickItem{label: "Summarise up to here", value: RewindSummarizeBefore})
+	}
+	p.items = append(p.items, pickItem{label: "Never mind"})
 	p.below = func(m *Model, item *pickItem) []string {
 		t := m.theme
 		var out []string
-		if len(c.Files) > 0 {
+		if len(c.changes) > 0 {
 			out = append(out, "")
-			for i, f := range c.Files {
+			for i, f := range c.changes {
 				if i == 5 {
-					out = append(out, t.Dim().Render(fmt.Sprintf("and %d more", len(c.Files)-i)))
+					out = append(out, t.Dim().Render(fmt.Sprintf("and %d more", len(c.changes)-i)))
 					break
 				}
 				out = append(out, t.Dim().Render(relPath(f.Path, m.cwdForDisplay())+" ")+t.Fg(t.Palette.Success).Render(fmt.Sprintf("+%d", f.Added))+t.Fg(t.Palette.Error).Render(fmt.Sprintf(" -%d", f.Removed)))
@@ -256,9 +291,13 @@ func (m *Model) openRewindScope(c Checkpoint) {
 		if !ok {
 			return nil
 		}
-		return func() tea.Msg {
-			return rewoundMsg{point: c, scope: scope, err: m.backend.Rewind(m.ctx, c.ID, scope)}
+		if scope == RewindSummarize {
+			// A model reads the part that goes, which takes a while.
+			m.compacting, m.compactAt = true, m.now()
 		}
+		return tea.Batch(m.tick(), func() tea.Msg {
+			return rewoundMsg{point: c.Checkpoint, scope: scope, err: m.backend.Rewind(m.ctx, c.ID, scope)}
+		})
 	}
 	m.dialog = p
 }
@@ -272,14 +311,24 @@ type rewoundMsg struct {
 // rewound puts the prompt that was gone back to into the editor: most often the person wants to say it
 // differently.
 func (m *Model) rewound(msg rewoundMsg) tea.Cmd {
+	if msg.scope == RewindSummarize {
+		m.compacting = false
+	}
 	if msg.err != nil {
 		m.addNotice(NoticeError, "Going back did not work: "+msg.err.Error())
 		return m.commit()
 	}
-	if (msg.scope == RewindBoth || msg.scope == RewindConversation) && m.editor.Empty() {
+	m.suggestion.drop()
+	if msg.scope == RewindSummarizeBefore {
+		return nil // how it goes comes as events
+	}
+	if msg.scope != RewindCode && m.editor.Empty() {
 		m.editor.SetValue(msg.point.Prompt)
 	}
-	m.flash(map[RewindScope]string{RewindBoth: "The files and the conversation are back", RewindConversation: "The conversation is back", RewindCode: "The files are back", RewindSummarize: "The conversation was summarised"}[msg.scope])
+	if msg.scope == RewindSummarize {
+		return m.tick()
+	}
+	m.flash(map[RewindScope]string{RewindBoth: "The files and the conversation are back", RewindConversation: "The conversation is back", RewindCode: "The files are back"}[msg.scope])
 	return m.tick()
 }
 

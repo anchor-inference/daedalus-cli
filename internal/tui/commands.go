@@ -40,7 +40,7 @@ var builtins = []Command{
 	{Name: "memory", Description: "See and edit the files of instructions and memory"},
 	{Name: "mcp", Description: "Look after the MCP servers"},
 	{Name: "agents", Description: "See the agents a task can be given to"},
-	{Name: "skills", Description: "See the skills"},
+	{Name: "skills", Description: "See the skills, and switch them off and on"},
 	{Name: "hooks", Description: "See the hooks"},
 	{Name: "add-dir", Description: "Let the agent work in another folder too", Args: "<folder>"},
 	{Name: "export", Description: "Save or copy the conversation as Markdown", Args: "[file]"},
@@ -53,6 +53,8 @@ var builtins = []Command{
 	{Name: "vim", Description: "Switch vim editing in the prompt on or off"},
 	remoteBuiltin,
 	{Name: "login", Description: "Add a provider's key, or pair this terminal"},
+	{Name: "logout", Description: "Forget a provider's key, or the pairing with a server", Args: "[provider]"},
+	{Name: "doctor", Description: "Check the settings, the engine, the keys and the providers"},
 	{Name: "exit", Description: "Leave", Aliases: []string{"quit"}},
 }
 
@@ -76,6 +78,12 @@ func (m *Model) offered(name string) bool {
 		_, has = m.backend.(RuleKeeper)
 	case "rename":
 		_, has = m.backend.(SessionKeeper)
+	case "doctor":
+		_, has = m.backend.(Doctor)
+	case "logout":
+		if _, has = m.backend.(ProviderKeeper); !has {
+			_, has = m.backend.(Unpairer)
+		}
 	}
 	return has
 }
@@ -211,7 +219,7 @@ func (m *Model) runSlash(line string) tea.Cmd {
 	case "agents":
 		return m.openAgents()
 	case "skills":
-		m.openSkills()
+		return m.openSkills()
 	case "hooks":
 		return m.openHooks()
 	case "add-dir":
@@ -257,6 +265,10 @@ func (m *Model) runSlash(line string) tea.Cmd {
 		return m.remoteCommand(args)
 	case "login":
 		return m.openLogin()
+	case "logout":
+		return m.logout(line, args)
+	case "doctor":
+		return m.openDoctor()
 	case "exit":
 		return m.quit()
 	}

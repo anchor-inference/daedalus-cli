@@ -26,6 +26,29 @@ type Everything interface {
 	PlanReviewer
 	SessionKeeper
 	GuardLister
+	Doctor
+	SkillKeeper
+	Suggester
+}
+
+// Doctor answers /doctor: whether what a conversation needs is there, each part with what is wrong.
+type Doctor interface {
+	Checkup(ctx context.Context) ([]Check, error)
+}
+
+// Check is one part that was looked at. Text is what was found, or what is wrong when OK is false.
+type Check struct {
+	Label string
+	OK    bool
+	Text  string
+}
+
+// Unpairer forgets the pairing of this machine with a Daedalus server, which /logout offers beside the
+// keys of a ProviderKeeper.
+type Unpairer interface {
+	// PairedWith is the server's address, empty when there is no pairing.
+	PairedWith() string
+	Unpair(ctx context.Context) error
 }
 
 // ContextSource answers /context: what fills the window, by part.
@@ -57,6 +80,28 @@ type MCPKeeper interface {
 	// LoginMCP starts a server's sign-in and returns the address to open, empty when the backend has
 	// opened the browser itself.
 	LoginMCP(ctx context.Context, name string) (string, error)
+}
+
+// Suggester predicts the prompt that comes next, after a turn. The text is empty when none is likely
+// or when finding one would cost too much.
+type Suggester interface {
+	Suggest(ctx context.Context) (string, error)
+}
+
+// SkillKeeper lists every skill, and switches one off and on for this folder.
+type SkillKeeper interface {
+	Skills(ctx context.Context) ([]SkillInfo, error)
+	EnableSkill(ctx context.Context, name string, enabled bool) error
+}
+
+// SkillInfo is one skill. One with Typed false is the model's alone to start.
+type SkillInfo struct {
+	Name        string
+	Description string
+	Scope       string
+	Source      string
+	Enabled     bool
+	Typed       bool
 }
 
 // AgentLister lists the agents a subagent can be started as.

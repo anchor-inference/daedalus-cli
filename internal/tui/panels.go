@@ -183,6 +183,7 @@ func (m *Model) configPage() *picker {
 			{label: "Answer the output of ! commands", right: onOff[m.prefs.AnswerShellOn()], value: "shell"},
 			{label: "Notify when the window is in the background", right: onOff[m.prefs.NotifyOn()], value: "notify"},
 			{label: "Tips under the spinner", right: onOff[m.prefs.TipsOn()], value: "tips"},
+			{label: "Suggest the next prompt", right: onOff[m.prefs.SuggestionsOn()], value: "suggestions"},
 			{label: "Reduce motion", right: onOff[m.prefs.ReducedMotion], value: "motion"},
 			{label: "Screen reader", right: onOff[m.prefs.ScreenReader], value: "reader"},
 		}
@@ -221,6 +222,9 @@ func (m *Model) configPage() *picker {
 			m.prefs.Notify = flip(m.prefs.NotifyOn())
 		case "tips":
 			m.prefs.Tips = flip(m.prefs.TipsOn())
+		case "suggestions":
+			m.prefs.Suggestions = flip(m.prefs.SuggestionsOn())
+			m.suggestion.drop()
 		case "motion":
 			m.prefs.ReducedMotion = !m.prefs.ReducedMotion
 		case "reader":
@@ -349,14 +353,22 @@ func contextRows(ctx renderContext, u ContextUsage) []string {
 	}
 	var squares []square
 	reserved := 0
+	// The mark of each part in the list is the one it has in the squares: a whole one, a part of one,
+	// or none for what takes no room at all.
+	marks := make([]string, len(u.Parts))
 	for i, p := range u.Parts {
-		if p.Name == "reserved" {
-			reserved = (p.Tokens*100 + window/2) / window
+		marks[i] = " "
+		if p.Name == "reserved" && p.Tokens > 0 {
+			reserved, marks[i] = max((p.Tokens*100+window/2)/window, 1), g.CellHeld
 		}
 		if p.Name == "free" || p.Name == "reserved" || p.Tokens <= 0 {
 			continue
 		}
 		n := p.Tokens * 100 / window
+		marks[i] = g.CellPart
+		if n > 0 {
+			marks[i] = g.Cell
+		}
 		for range n {
 			squares = append(squares, square{g.Cell, partShade(t, p.Name, i)})
 		}
@@ -367,6 +379,9 @@ func contextRows(ctx renderContext, u ContextUsage) []string {
 	if len(squares) > 100 {
 		squares = squares[:100]
 	}
+	if free := slices.IndexFunc(u.Parts, func(p ContextPart) bool { return p.Name == "free" }); free >= 0 && len(squares) < 100-reserved {
+		marks[free] = g.CellFree
+	}
 	for len(squares) < 100-reserved {
 		squares = append(squares, square{g.CellFree, t.Palette.Subtle})
 	}
@@ -375,6 +390,8 @@ func contextRows(ctx renderContext, u ContextUsage) []string {
 	}
 	percent := func(n int) string {
 		switch p := float64(n) * 100 / float64(window); {
+		case p > 0 && p < 0.05:
+			return "<0.1%"
 		case p > 0 && p < 1:
 			return fmt.Sprintf("%.1f%%", p)
 		default:
@@ -393,15 +410,15 @@ func contextRows(ctx renderContext, u ContextUsage) []string {
 	// A count cut off at the window's edge reads as a smaller one; a name does not mislead.
 	labels = min(labels, max(ctx.width-15, 6))
 	for i, p := range u.Parts {
-		mark, shade := g.Cell, partShade(t, p.Name, i)
+		shade := partShade(t, p.Name, i)
 		switch p.Name {
 		case "free":
-			mark, shade = g.CellFree, t.Palette.Subtle
+			shade = t.Palette.Subtle
 		case "reserved":
-			mark, shade = g.CellHeld, t.Palette.Secondary
+			shade = t.Palette.Secondary
 		}
 		count := formatTokens(p.Tokens)
-		legend = append(legend, t.Fg(shade).Render(mark)+" "+t.Fg(t.Palette.Text).Render(padRight(ansi.Truncate(p.Label, labels, g.Ellipsis), labels))+t.Dim().Render(strings.Repeat(" ", max(7-len(count), 1))+count+"  "+percent(p.Tokens)))
+		legend = append(legend, t.Fg(shade).Render(marks[i])+" "+t.Fg(t.Palette.Text).Render(padRight(ansi.Truncate(p.Label, labels, g.Ellipsis), labels))+t.Dim().Render(strings.Repeat(" ", max(7-len(count), 1))+count+"  "+percent(p.Tokens)))
 	}
 	if u.CompactAt > 0 {
 		legend = append(legend, "", t.Dim().Render("Summarised by itself at "+formatTokens(u.CompactAt)))
@@ -836,19 +853,70 @@ func (m *Model) openHooks() tea.Cmd {
 	return m.load("hooks", func(ctx context.Context) (any, error) { return lister.Hooks(ctx) })
 }
 
-func (m *Model) openSkills() {
-	p := &picker{title: "Skills", filterable: true, empty: "No skills were found. They are folders with a SKILL.md, here or in your own skills folder.", footer: "enter to use one " + m.theme.Glyphs.Separator + " esc to close"}
-	for _, c := range m.commands {
-		if c.Source == CommandSkill {
-			p.items = append(p.items, pickItem{label: "/" + c.Name, detail: c.Description, right: c.Scope, value: c.Name})
-		}
-	}
+// openSkills lists the skills, to use one or, where the backend can, to switch it off and on.
+func (m *Model) openSkills() tea.Cmd {
+	sep := " " + m.theme.Glyphs.Separator + " "
+	p := &picker{title: "Skills", filterable: true, empty: "No skills were found. They are folders with a SKILL.md, here or in your own skills folder.", footer: "enter to use one" + sep + "esc to close"}
+	m.dialog = p
 	p.choose = func(m *Model, item pickItem) tea.Cmd {
+		s := item.value.(SkillInfo)
+		if !s.Enabled || !s.Typed {
+			return nil
+		}
 		m.closeDialog()
-		m.editor.SetValue("/" + item.value.(string) + " ")
+		m.editor.SetValue("/" + s.Name + " ")
 		return nil
 	}
-	m.dialog = p
+	keeper, ok := m.backend.(SkillKeeper)
+	if !ok {
+		for _, c := range m.commands {
+			if c.Source == CommandSkill {
+				p.items = append(p.items, pickItem{label: "/" + c.Name, detail: c.Description, right: c.Scope, value: SkillInfo{Name: c.Name, Enabled: true, Typed: true}})
+			}
+		}
+		return nil
+	}
+	p.loading, p.footer = true, "enter to use one"+sep+"space to switch on or off"+sep+"esc to close"
+	reload := m.load("skills", func(ctx context.Context) (any, error) { return keeper.Skills(ctx) })
+	p.loaded = func(m *Model, p *picker, data any) {
+		skills, _ := data.([]SkillInfo)
+		p.items = nil
+		for _, s := range skills {
+			item := pickItem{label: s.Name, detail: s.Description, right: s.Scope, value: s}
+			if s.Typed {
+				item.label = "/" + s.Name
+			}
+			if !s.Enabled {
+				item.right = "off"
+			}
+			p.items = append(p.items, item)
+		}
+	}
+	p.extra = func(m *Model, msg tea.KeyPressMsg, item *pickItem) (tea.Cmd, bool) {
+		if item == nil || msg.String() != "space" {
+			return nil, false
+		}
+		s := item.value.(SkillInfo)
+		return func() tea.Msg {
+			if err := keeper.EnableSkill(m.ctx, s.Name, !s.Enabled); err != nil {
+				return dialogMsg{kind: "skills", err: err}
+			}
+			// One that is off is not in the menu of commands either.
+			return thenMsg(func(m *Model) tea.Cmd { return tea.Batch(reload, m.loadCommands()) })
+		}, true
+	}
+	p.below = func(m *Model, item *pickItem) []string {
+		s := item.value.(SkillInfo)
+		out := append([]string{""}, m.fact("From", shortPath(s.Source), 10)...)
+		switch {
+		case !s.Enabled:
+			out = append(out, m.fact("Off", "in this folder: it does not start, and the next conversation is not told of it", 10)...)
+		case !s.Typed:
+			out = append(out, m.fact("Starts", "by the model alone", 10)...)
+		}
+		return out
+	}
+	return reload
 }
 
 func (m *Model) openMemory() tea.Cmd {
@@ -990,6 +1058,7 @@ func (m *Model) openHelp() {
 		{"Sending", ""},
 		{"enter", "send; while the agent works, it reads the message at its next step"},
 		{"tab", "while the agent works, keep the message for after the turn"},
+		{"tab, right", "in the empty prompt, take over the suggested one"},
 		{"ctrl+x ctrl+s", "send now: what runs goes to the background"},
 		{"shift+enter, ctrl+j, \\ enter", "a new line"},
 		{"up", "earlier prompts; first, take back a queued message"},
