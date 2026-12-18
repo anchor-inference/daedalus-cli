@@ -225,6 +225,9 @@ func (t *toolbox) Prepare(_, name string, input map[string]any) (*hands.Prepared
 				*to = &b
 			}
 		}
+		if c.Prompt != nil {
+			c.Mode = t.feature.now().Mode
+		}
 		return does(action+" "+who, permission.Call{}, func(ctx context.Context) (string, error) {
 			s, err := Alter(ctx, t.feature.client, action, c)
 			if err != nil {
@@ -299,14 +302,20 @@ var ErrNeedsService = errors.New("a schedule needs the background service, which
 
 // Add makes a schedule with what the open conversation has.
 func (f *Feature) Add(ctx context.Context, s Schedule) (Schedule, error) {
+	m := f.now()
+	s.Model, s.Effort, s.Mode = m.Model, m.Effort, m.Mode
+	return Add(ctx, f.client, s)
+}
+
+// now is what the open conversation has at this moment.
+func (f *Feature) now() Made {
 	f.mu.Lock()
 	made := f.made
 	f.mu.Unlock()
-	if made != nil {
-		m := made()
-		s.Model, s.Effort, s.Mode = m.Model, m.Effort, m.Mode
+	if made == nil {
+		return Made{}
 	}
-	return Add(ctx, f.client, s)
+	return made()
 }
 
 var notName = regexp.MustCompile(`[^A-Za-z0-9]+`)

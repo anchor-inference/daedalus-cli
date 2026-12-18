@@ -53,8 +53,8 @@ When: %[2]s.
 
   --name NAME               what it is called (default: made from the prompt)
   --model PROVIDER/MODEL, --effort LEVEL
-  --permission-mode MODE    auto (default), ask, accept-edits or plan. Nobody is there to approve
-                            anything: what the mode does not allow by itself is refused
+  --permission-mode MODE    auto, ask, accept-edits or plan (default: that of your settings). Nobody
+                            is there to approve anything: what needs you is refused, and named
   --zone ZONE               another time zone than this machine's, such as Europe/Berlin
   --late=false              leave out a moment that was missed, instead of running it once, late
 
@@ -349,13 +349,13 @@ func cmdSchedule(args []string, stdout, stderr io.Writer) int {
 		if s.When == "" || s.Prompt == "" {
 			return fail(stderr, usageError{fmt.Errorf("schedule add: a time and a prompt are needed, as in `%s schedule add \"weekdays 09:00\" \"run the tests\"`. A time is %s", name(), schedules.Forms)})
 		}
-		if s.Mode, err = askedMode(mode); err != nil {
-			return fail(stderr, usageError{err})
-		}
 		if s.Folder, err = os.Getwd(); err != nil {
 			return fail(stderr, err)
 		}
 		s.Folder = permission.Real(s.Folder)
+		if s.Mode, err = askedMode(mode, s.Folder); err != nil {
+			return fail(stderr, usageError{err})
+		}
 		return say(schedules.Add(ctx, c, s))
 	case "show":
 		who, err := one()

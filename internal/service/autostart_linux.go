@@ -30,7 +30,8 @@ func enter(exe string) error {
 	if err != nil {
 		return err
 	}
-	// A specifier or a variable in a path is none.
+	// A specifier or a variable in a path is none. Only the service itself is ended with its unit: the
+	// programs it keeps running it ends itself, and they outlive one that was killed.
 	quoted := `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "%", "%%", "$", "$$").Replace(exe) + `"`
 	text := `# Written by dae. ` + "`dae service disable`" + ` removes it, and ` + "`dae service`" + ` shows it.
 [Unit]
@@ -40,6 +41,7 @@ Description=The background service of dae
 ExecStart=` + quoted + ` service run
 Restart=on-failure
 RestartSec=5
+KillMode=process
 
 [Install]
 WantedBy=default.target

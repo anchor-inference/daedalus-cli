@@ -228,7 +228,11 @@ func (k *Keeper) keepTime() {
 func (k *Keeper) begin(now time.Time) time.Duration {
 	k.mu.Lock()
 	var wait time.Duration
-	var due []*Schedule
+	type planned struct {
+		s  *Schedule
+		at time.Time
+	}
+	var due []planned
 	running := 0
 	for _, s := range k.all {
 		if s.Now != nil {
@@ -261,13 +265,13 @@ func (k *Keeper) begin(now time.Time) time.Duration {
 			}
 		case running+len(due) >= together:
 		default:
-			due = append(due, s)
+			due = append(due, planned{s, s.Next})
 		}
 		wait = min(cmp.Or(wait, glance), glance)
 	}
 	k.mu.Unlock()
-	for _, s := range due {
-		k.run(s, s.Next)
+	for _, p := range due {
+		k.run(p.s, p.at)
 	}
 	return min(wait, glance)
 }
@@ -581,6 +585,9 @@ type Change struct {
 	When   *string `json:"when,omitempty"`
 	Late   *bool   `json:"late,omitempty"`
 	On     *bool   `json:"on,omitempty"`
+	// Mode comes with a prompt the agent wrote: what it asks for runs with no more than the
+	// conversation it was written in.
+	Mode string `json:"mode,omitempty"`
 }
 
 func (k *Keeper) Call(_ context.Context, method string, params json.RawMessage) (any, error) {
@@ -710,6 +717,7 @@ func (k *Keeper) change(s *Schedule, c Change) (any, error) {
 			return nil, errLong
 		}
 	}
+	next.Mode = cmp.Or(c.Mode, next.Mode)
 	if c.Late != nil {
 		next.Late = *c.Late
 	}

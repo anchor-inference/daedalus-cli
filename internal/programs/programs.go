@@ -93,6 +93,8 @@ const (
 // Keeper is the part of the service that has them.
 type Keeper struct {
 	d *service.Daemon
+	// pause is before the first new start after a failure; it doubles with each one after that.
+	pause time.Duration
 
 	mu       sync.Mutex
 	programs []*program
@@ -111,7 +113,7 @@ type program struct {
 }
 
 // NewKeeper makes the part.
-func NewKeeper() *Keeper { return &Keeper{} }
+func NewKeeper() *Keeper { return &Keeper{pause: time.Second} }
 
 const file = "programs.json"
 
@@ -293,7 +295,7 @@ func (k *Keeper) ended(p *program, run int, exit detached.Exit) {
 	}
 	p.State = Waiting
 	p.Restarts++
-	wait := time.Second << (p.Restarts - 1)
+	wait := k.pause << (p.Restarts - 1)
 	time.AfterFunc(wait, func() {
 		k.mu.Lock()
 		defer k.mu.Unlock()
@@ -344,8 +346,7 @@ type Told struct {
 
 // look tries the ports and keeps the logs small, for as long as something runs.
 func (k *Keeper) look() {
-	for {
-		time.Sleep(look)
+	for ; ; time.Sleep(look) {
 		k.mu.Lock()
 		var running []*program
 		for _, p := range k.programs {

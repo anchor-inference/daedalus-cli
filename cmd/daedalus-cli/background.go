@@ -16,6 +16,7 @@ import (
 	"github.com/anchor-inference/daedalus-cli/internal/programs"
 	"github.com/anchor-inference/daedalus-cli/internal/schedules"
 	"github.com/anchor-inference/daedalus-cli/internal/service"
+	"github.com/anchor-inference/daedalus-cli/internal/settings"
 	"github.com/anchor-inference/daedalus-cli/internal/tui"
 )
 
@@ -306,8 +307,16 @@ func (bg *background) Loop(text string) (string, error) {
 
 var _ tui.Background = (*background)(nil)
 
-// askedMode reads a permission mode for a schedule.
-func askedMode(text string) (string, error) {
+// askedMode reads a permission mode for a schedule. Without one it is the mode a conversation in the
+// folder would begin with.
+func askedMode(text, folder string) (string, error) {
+	if text == "" {
+		o, err := localOptions()
+		if err != nil {
+			return "", err
+		}
+		text = settings.Load(settings.Places{Cwd: folder, ConfigDir: o.ConfigDir, Home: o.Home, Trusted: o.State.Trusts(folder)}).Mode
+	}
 	if text == "" {
 		return permission.Auto.String(), nil
 	}
